@@ -3,6 +3,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
+import { SCANNER_FILES } from './core/flags.ts'
 import { hiddenLabels } from './core/sanitize.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -38,6 +39,63 @@ function links(file: string): string[] {
 
 /** The code points of the sanitizer's hidden class that a line holds, the tab aside, as `U+XXXX` labels. */
 const hiddenIn = (line: string): string[] => hiddenLabels(line.replaceAll('\t', ''))
+
+interface Step { id?: string, name?: string, if?: string, uses?: string, with?: Record<string, unknown>, run?: string, 'continue-on-error'?: boolean }
+interface Job { if?: string, needs?: string, 'timeout-minutes'?: number, permissions: Record<string, string>, outputs?: Record<string, string>, steps: Step[] }
+interface Workflow { on: Record<string, unknown>, permissions: unknown, jobs: Record<string, Job> }
+
+/** The one YAML block under a page's `## <heading>` section, read as a workflow. */
+function workflowOf(file: string, heading: string): Workflow {
+  const section = text(file).split(`\n## ${heading}\n`)[1]?.split(/^## /m)[0] ?? ''
+  const blocks = [
+    ...section.matchAll(/^```yaml\n([\s\S]*?)^```/gm),
+  ]
+  expect(blocks).toHaveLength(1)
+  return parse(blocks[0][1]) as Workflow
+}
+
+function runs(job: Job): string[] {
+  return job.steps.flatMap(step => step.run === undefined
+    ? []
+    : [step.run])
+}
+const mentions = (job: Job, word: string): boolean => JSON.stringify(job).includes(word)
+
+/**
+ * That the post job takes the review job's result by the id of its artifact and never by a name: a job that ran before the review job, the scan job of the
+ * recipe, can create an artifact of any name, so a download by `quorum-result` could hand the post job a forged result. The review job's upload step has an
+ * `id` and the job exports its `artifact-id`, the post job's one download names that output alone, and an empty output skips the download, since an empty
+ * `artifact-ids` makes the action download every artifact of the run. No job of the workflow downloads the result's name.
+ */
+function expectResultById(workflow: Workflow): void {
+  const { review, post } = workflow.jobs
+  const uploads = review.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
+  expect(uploads.map(step => step.with?.name)).toEqual(['quorum-result'])
+  const [upload] = uploads
+  expect(typeof upload.id).toBe('string')
+  expect(upload.id).not.toBe('')
+  expect(review.outputs).toEqual({ 'result-id': '$' + `{{ steps.${upload.id}.outputs.artifact-id }}` })
+
+  const downloads = post.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'))
+  expect(downloads).toHaveLength(1)
+  const [download] = downloads
+  expect(download.with).toEqual({
+    'artifact-ids': '$' + '{{ needs.review.outputs.result-id }}',
+    path: '$' + '{{ runner.temp }}',
+  })
+  expect(download.if).toBe('$' + '{{ needs.review.outputs.result-id != \'\' }}')
+  expect(post.steps.indexOf(download)).toBeLessThan(post.steps.findIndex(step => step.run?.includes('quorum report') === true))
+  for (const job of Object.values(workflow.jobs)) {
+    for (const step of job.steps.filter(each => each.uses?.startsWith('actions/download-artifact@'))) expect(step.with?.name).not.toBe('quorum-result')
+  }
+}
+
+/** The pathspec the scan job gives git for one of `SCANNER_FILES`' patterns: a name with no `/` stands in any directory, as `exclude` reads it. */
+function pathspec(pattern: string): string {
+  return `:(glob)${pattern.includes('/')
+    ? pattern
+    : `**/${pattern}`}`
+}
 
 describe('the documentation', () => {
   it('resolves every relative link to a file, and every anchor to a heading of that file', () => {
@@ -84,20 +142,8 @@ describe('the documentation', () => {
   })
 
   it('holds a reference workflow that keeps the model key, the write token and the pull request\'s code apart', () => {
-    interface Step { uses?: string, with?: Record<string, unknown>, run?: string }
-    interface Job { if?: string, needs?: string, permissions: Record<string, string>, steps: Step[] }
-    const reports = text(join('docs', '20-using', '80-reports.md'))
-    const section = reports.split(/^## A GitHub workflow$/m)[1]?.split(/^## /m)[0] ?? ''
-    const blocks = [
-      ...section.matchAll(/^```yaml\n([\s\S]*?)^```/gm),
-    ]
-    expect(blocks).toHaveLength(1)
-    const workflow = parse(blocks[0][1]) as { on: Record<string, unknown>, permissions: unknown, jobs: Record<string, Job> }
+    const workflow = workflowOf(join('docs', '20-using', '80-reports.md'), 'A GitHub workflow')
     const { review, post } = workflow.jobs
-    const runs = (job: Job): string[] => job.steps.flatMap(step => step.run === undefined
-      ? []
-      : [step.run])
-    const mentions = (job: Job, word: string): boolean => JSON.stringify(job).includes(word)
 
     expect(Object.keys(workflow.on)).toEqual(['pull_request'])
     expect(workflow.permissions).toEqual({})
@@ -128,6 +174,97 @@ describe('the documentation', () => {
     expect(mentions(review, 'secrets.')).toBe(true)
     expect(mentions(post, 'secrets.')).toBe(false)
     expect([
+      ...runs(review),
+      ...runs(post),
+    ].filter(run => run.includes('${{'))).toEqual([])
+    expectResultById(workflow)
+  })
+
+  it('holds a scan job that runs the pull request\'s code with no secret, and a review job that reads its reports as data', () => {
+    const reference = workflowOf(join('docs', '20-using', '80-reports.md'), 'A GitHub workflow')
+    const workflow = workflowOf(join('docs', '20-using', '85-scanner-reports.md'), 'A workflow with a scan job')
+    const { scan, review, post } = workflow.jobs
+    const runner = '$' + '{{ runner.temp }}'
+    const stepUsing = (job: Job, action: string): Step | undefined => job.steps.find(step => step.uses?.startsWith(`${action}@`))
+
+    expect(Object.keys(workflow.on)).toEqual(['pull_request'])
+    expect(workflow.permissions).toEqual({})
+    expect(Object.keys(workflow.jobs)).toEqual(['scan', 'review', 'post'])
+
+    expect(scan.if).toContain('github.event.pull_request.head.repo.full_name')
+    expect(scan.if).toContain('github.repository')
+    expect(scan.permissions).toEqual({ contents: 'read' })
+    expect(stepUsing(scan, 'actions/checkout')?.with).toEqual({
+      ref: '$' + '{{ github.event.pull_request.head.sha }}',
+      'fetch-depth': 0,
+      'persist-credentials': false,
+    })
+    expect(mentions(scan, 'secrets.')).toBe(false)
+    expect(mentions(scan, 'github.token')).toBe(false)
+    expect(mentions(scan, 'GITHUB_TOKEN')).toBe(false)
+    expect(scan['timeout-minutes']).toBeGreaterThan(0)
+    expect(scan['timeout-minutes']).toBeLessThanOrEqual(60)
+    for (const step of scan.steps.filter(({ uses }) => uses !== undefined && !uses.startsWith('actions/'))) expect(step.uses).toMatch(/^[\w-]+\/[\w.-]+@[0-9a-f]{40}$/)
+    expect(scan.steps.some(step => step.uses?.startsWith('aquasecurity/setup-trivy@'))).toBe(true)
+    const upload = stepUsing(scan, 'actions/upload-artifact')
+    expect(upload?.if).toBe('$' + '{{ !cancelled() }}')
+    expect(upload?.with?.path).toBe(`${runner}/scan`)
+
+    const stepIndex = (word: string): number => scan.steps.findIndex(step => step.run?.includes(word) === true)
+    const restore = stepIndex('--diff-filter=A')
+    const tests = stepIndex('--coverage.reporter=lcovonly')
+    const trivy = stepIndex('trivy fs --format sarif')
+    const install = stepIndex('npm ci')
+    const copy = stepIndex('lcov.info')
+    expect(restore).toBeGreaterThanOrEqual(0)
+    expect(tests).toBeGreaterThan(restore)
+    expect(trivy).toBeGreaterThan(restore)
+    // every scanner runs before the install and the tests, which can write an ignore file after the restore step
+    expect(install).toBeGreaterThan(trivy)
+    expect(tests).toBeGreaterThan(install)
+    expect(scan.steps[tests].run).toContain('--coverage.reportOnFailure')
+    expect(scan.steps[trivy].run).toContain('--output "$RUNNER_TEMP/scan/trivy.sarif"')
+    const settings = scan.steps[restore].run ?? ''
+    const specs = SCANNER_FILES.flatMap(({ patterns }) => patterns).map(pathspec)
+    for (const spec of specs) expect(settings).toContain(`'${spec}'`)
+    expect(settings.match(/':\(glob\)/g)).toHaveLength(specs.length)
+    expect(settings).toMatch(/^set -euo pipefail\n/)
+    const specsArgument = '"$' + '{specs[@]}"'
+    const changed = (filter: string): string => `git diff --name-only -z --no-renames --no-ext-diff --diff-filter=${filter} "$BASE" HEAD -- ${specsArgument}`
+    expect(settings).toContain(`${changed('A')} | xargs -0 -r rm --\n`)
+    expect(settings).toContain(`${changed('DMT')} | xargs -0 -r git checkout "$BASE" --\n`)
+
+    // the tests write to a directory of their own, which Vitest empties first, and a step that runs on a failure copies the tracefile into the scan directory
+    expect(scan.steps[tests].run).toMatch(/--coverage\.reportsDirectory="\$RUNNER_TEMP\/coverage"/)
+    expect(scan.steps[tests].run).not.toContain('$RUNNER_TEMP/scan')
+    expect(copy).toBeGreaterThan(tests)
+    expect(scan.steps[copy].if).toBe('$' + '{{ !cancelled() }}')
+    expect(scan.steps[copy].run).toContain('cp "$RUNNER_TEMP/coverage/lcov.info" "$RUNNER_TEMP/scan/lcov.info"')
+    expect(scan.steps.indexOf(upload as Step)).toBeGreaterThan(copy)
+    expect(new Set(runs(scan).join('\n').match(/\$RUNNER_TEMP\/scan\/[\w.-]+/g))).toEqual(new Set(['$RUNNER_TEMP/scan/trivy.sarif', '$RUNNER_TEMP/scan/lcov.info']))
+
+    expect(review.needs).toBe('scan')
+    expect(review.if).toContain('!cancelled()')
+    expect(review.if).toContain('github.event.pull_request.head.repo.full_name')
+    expect(review.permissions).toEqual({ contents: 'read' })
+    expect(stepUsing(review, 'actions/checkout')?.with).toEqual(stepUsing(reference.jobs.review, 'actions/checkout')?.with)
+    const download = stepUsing(review, 'actions/download-artifact')
+    expect(download?.with?.path).toBe(`${runner}/scan`)
+    expect(download?.with?.name).toBe(upload?.with?.name)
+    expect(download?.['continue-on-error']).toBe(true)
+    const reviewRun = runs(review).find(run => run.includes('quorum --range')) ?? ''
+    expect(reviewRun).toContain('--profile security --profile best-practices')
+    expect(reviewRun).toContain('--sarif security="$RUNNER_TEMP/scan/trivy.sarif"')
+    expect(reviewRun).toContain('--lcov "$RUNNER_TEMP/scan/lcov.info"')
+    expect(reviewRun).toContain('--view public')
+    expect(reviewRun).toMatch(/--output json="\$RUNNER_TEMP\//)
+    expect(mentions(review, 'secrets.')).toBe(true)
+
+    expect(post).toEqual(reference.jobs.post)
+    expectResultById(workflow)
+    expectResultById(reference)
+    expect([
+      ...runs(scan),
       ...runs(review),
       ...runs(post),
     ].filter(run => run.includes('${{'))).toEqual([])

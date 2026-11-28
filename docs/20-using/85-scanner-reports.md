@@ -1,6 +1,6 @@
 # Scanner reports
 
-A scan job that ran before the review, Trivy, Semgrep, CodeQL, ESLint or SonarQube, wrote a report of what it found. `--sarif` and `--sonarqube` hand that report to a review: the issues it lists on the change go to the panel of the profile it names, as candidates, and are judged by the same blind votes as the finder's findings. This page says what quorum reads, the flags, how each format is read, how a path is placed against the change, what the panel sees, every limit that leaves a gap, and the two advisory flags that watch a change for what could silence a scan.
+A scan job that ran before the review, Trivy, Semgrep, CodeQL, ESLint or SonarQube, wrote a report of what it found. `--sarif` and `--sonarqube` hand that report to a review: the issues it lists on the change go to the panel of the profile it names, as candidates, and are judged by the same blind votes as the finder's findings. This page says what quorum reads, the flags, how each format is read, how a path is placed against the change, what the panel sees, every limit that leaves a gap, the two advisory flags that watch a change for what could silence a scan, and a CI workflow whose scan job writes the reports.
 
 ## What quorum reads, and never runs
 
@@ -201,9 +201,217 @@ A longer marker is matched first, so `eslint-disable-next-line` is named once an
 
 - **A hint, never a defense.** A marker split across two lines, a tool that reads a marker under another spelling, a file a tool is told to read by a flag, an ignore file under another name, and a scanner this list lacks are all missed. A flag says where a person should look, and a change that raises none is not thereby clean.
 - **A path review raises neither.** It reviews the files of a commit, not a change: its diff is written with every file as an added one, so nothing was added or edited, and a flag on each marker and each scanner file of the tree would bury the review's other flags. Its other flags are as they always were: [The files at a commit](./15-sources.md#the-files-at-a-commit).
+- **The reading of a section's names is generous.** `scanner-config-edited` reads the names a section writes, its own path, the words of its header and the paths its `---`, `+++`, `rename` and `copy` lines give, with no hunk parsing, so it may be raised for a section whose hunk holds a row shaped like one of those lines: a removed row `-- a/.snyk` in a Markdown file reads as a `---` line that names `.snyk`, and the flag is raised at that file. A rename away from a scanner's file raises it too, at the section's own path. It fails closed: a flag costs a person a look.
 - **What they add to a report.** A marker is no evidence that a scanner skipped the line, and a scan with no marker may still miss an issue: the report says what the scanner found, and these flags say what the change did to the scanner's inputs. Read together they show a person that a report's silence may be the change's own doing: [Suppression markers and ignore files](../30-security/10-threat-model.md#suppression-markers-and-ignore-files).
 - **A suppression in a report is not honoured either.** A SARIF result that a suppression marks is a candidate all the same, and its suppression is recorded and never obeyed: [Reading a SARIF log](#reading-a-sarif-log). The same holds for the ignore files above: quorum never reads one to drop an issue.
 - **The same words everywhere.** Both flags are in `meta.flags` with the other advisory flags, after the guideline flags of the review (the `scanner-config-edited` ones last), in a `flag` event and in the `flag:` line, the text report, the Markdown summary and the MCP result: [Advisory flags](../30-security/30-output-handling.md#advisory-flags). The JSON holds the two codes: [A flag](../95-reference/20-json-result.md#a-flag).
+
+## A workflow with a scan job
+
+[The reference workflow](./80-reports.md#a-github-workflow) reviews with no report. This one runs the scan first, in a job of its own, and hands what it wrote to the same review job: three jobs keep the pull request's code, the model key and the write token apart. The scan job runs the pull request's tests and Trivy with no secret, the review job holds the key and reads the reports as data, and the post job is the reference's, unchanged. A fork's pull request runs none of them.
+
+```yaml
+name: Quorum
+
+on:
+  pull_request:
+
+permissions: {}
+
+env:
+  QUORUM_VERSION: 0.16.0
+
+jobs:
+  scan:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+    - name: Check out the pull request's head, with the history that holds the base
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Restore the scanners' settings from the base, and delete those it lacks
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        specs=(
+          ':(glob)**/.trivyignore'
+          ':(glob)**/.trivyignore.yaml'
+          ':(glob)**/trivy.yaml'
+          ':(glob)**/trivy.yml'
+          ':(glob)**/.semgrepignore'
+          ':(glob)**/.semgrep.yml'
+          ':(glob)**/.semgrep.yaml'
+          ':(glob)**/.semgrep/**'
+          ':(glob)**/sonar-project.properties'
+          ':(glob)**/.sonarcloud.properties'
+          ':(glob)**/eslint.config.*'
+          ':(glob)**/.eslintrc*'
+          ':(glob)**/.eslintignore'
+          ':(glob).github/codeql/codeql-config.yml'
+          ':(glob).github/codeql/codeql-config.yaml'
+          ':(glob)**/.gitleaks.toml'
+          ':(glob)**/.gitleaksignore'
+          ':(glob)**/.golangci.*'
+          ':(glob)**/.hadolint.yaml'
+          ':(glob)**/.hadolint.yml'
+          ':(glob)**/.checkov.yaml'
+          ':(glob)**/.checkov.yml'
+          ':(glob)**/.snyk'
+          ':(glob)**/.nycrc*'
+          ':(glob)**/.c8rc*'
+          ':(glob)**/.coveragerc'
+          ':(glob)**/codecov.yml'
+          ':(glob)**/.codecov.yml'
+        )
+        git diff --name-only -z --no-renames --no-ext-diff --diff-filter=A "$BASE" HEAD -- "${specs[@]}" | xargs -0 -r rm --
+        git diff --name-only -z --no-renames --no-ext-diff --diff-filter=DMT "$BASE" HEAD -- "${specs[@]}" | xargs -0 -r git checkout "$BASE" --
+    - name: Install Trivy
+      uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+      with:
+        version: v0.76.2
+    - name: Scan the files with Trivy
+      run: |
+        mkdir -p "$RUNNER_TEMP/scan"
+        trivy fs --format sarif --output "$RUNNER_TEMP/scan/trivy.sarif" .
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - name: Install the project's dependencies
+      run: npm ci
+    - name: Run the tests, with an lcov reporter
+      run: npx vitest run --coverage --coverage.reporter=lcovonly --coverage.reportOnFailure --coverage.reportsDirectory="$RUNNER_TEMP/coverage"
+    - name: Copy the tracefile into the scan directory
+      if: ${{ !cancelled() }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/scan"
+        if [ -f "$RUNNER_TEMP/coverage/lcov.info" ]; then
+          cp "$RUNNER_TEMP/coverage/lcov.info" "$RUNNER_TEMP/scan/lcov.info"
+        fi
+    - name: Keep the reports for the review job
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: quorum-scan
+        path: ${{ runner.temp }}/scan
+        retention-days: 1
+
+  review:
+    needs: scan
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result-id: ${{ steps.result.outputs.artifact-id }}
+    steps:
+    - name: Check out the base, with the history the range needs
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.base.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - name: Install quorum
+      run: npm install -g "@tobi-or-not/quorum@$QUORUM_VERSION"
+    - name: Download the reports the scan job wrote
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: quorum-scan
+        path: ${{ runner.temp }}/scan
+    - name: Review the pull request's commits
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+        QUORUM_RESEARCH_PRESET: anthropic
+        QUORUM_RESEARCH_MODEL: ${{ vars.QUORUM_MODEL }}
+        QUORUM_RESEARCH_CONTEXT_TOKENS: ${{ vars.QUORUM_CONTEXT_TOKENS }}
+        ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      run: |
+        exec quorum --range "$BASE...$HEAD" \
+          --profile security --profile best-practices \
+          --sarif security="$RUNNER_TEMP/scan/trivy.sarif" \
+          --lcov "$RUNNER_TEMP/scan/lcov.info" \
+          --view public -f brief --output json="$RUNNER_TEMP/quorum-result.json"
+    - name: Keep the public view for the post job
+      id: result
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: quorum-result
+        path: ${{ runner.temp }}/quorum-result.json
+        retention-days: 1
+
+  post:
+    needs: review
+    if: ${{ !cancelled() && needs.review.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+    - name: Download the result the review job saved, by its artifact id
+      if: ${{ needs.review.outputs.result-id != '' }}
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ needs.review.outputs.result-id }}
+        path: ${{ runner.temp }}
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - name: Install quorum
+      run: npm install -g "@tobi-or-not/quorum@$QUORUM_VERSION"
+    - name: Render the summary and SARIF from the saved result
+      run: |
+        quorum report "$RUNNER_TEMP/quorum-result.json" -f brief \
+          --output markdown="$RUNNER_TEMP/quorum-summary.md" --output sarif="$RUNNER_TEMP/quorum.sarif"
+        cat "$RUNNER_TEMP/quorum-summary.md" >> "$GITHUB_STEP_SUMMARY"
+    - uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ runner.temp }}/quorum.sarif
+        category: quorum
+        ref: refs/pull/${{ github.event.pull_request.number }}/head
+        sha: ${{ github.event.pull_request.head.sha }}
+```
+
+Set `QUORUM_VERSION` to the release you run: it must be one that reads reports, since the review job uses this page's flags. The scan and test steps are the example's: use your own install, test and scan commands, and any scanner that writes SARIF, as long as each report ends up under `$RUNNER_TEMP/scan`. The model variables are the reference workflow's, and the reasons for its review job, its post job and its pinning hold here too: [A GitHub workflow](./80-reports.md#a-github-workflow).
+
+### The scan job
+
+- **It runs the pull request's code and holds nothing.** The tests, the install scripts and the files Trivy reads are the pull request's, so the job holds `contents: read`, no secret and no token left in the checkout (`persist-credentials: false`), and nothing it writes is trusted: a report is what the change made the job write, which is why the review job reads it as data.
+- **It has a deadline.** `timeout-minutes` ends a job whose pull request's code never returns, which would otherwise hold a runner for the workflow's default of six hours.
+- **Its one third-party action is named by a commit.** The installer of Trivy is `aquasecurity/setup-trivy@<commit> # v0.3.1`, with the tag in a comment, since a tag can be moved and the job runs the pull request's code beside it. The other actions keep their tags to keep the example short: pin them as [the reference workflow](./80-reports.md#what-the-workflow-settles) says.
+- **It checks out the head commit, not the merge commit.** Without `ref`, a `pull_request` run checks out `refs/pull/<number>/merge`, a tree that is neither the base nor the head, so a report would give lines the review does not read. The review's range ends at the head, and a report that states another commit is refused: [The commit](#the-commit). `fetch-depth: 0` brings the base commit into the checkout for the next step.
+- **It restores the scanners' settings from the base, and deletes those the base lacks, before it scans.** A pull request can edit the file that tells a scanner what to skip, or add one the base never had, and the scan would read it. The list is the one the `scanner-config-edited` flag reads, each of [the scanners' files](#what-each-flag-looks-for) as a pathspec (a name with no `/` in any directory, CodeQL's from the top): a file the change adds is deleted, and one it edits, deletes or changes the kind of is checked out again from the base. The names pass through `-z`, so no name is split or read as an option, and the step runs before any scanner and any test.
+- **The scan directory, `$RUNNER_TEMP/scan`, holds what the review reads and nothing else,** and lies outside the checkout: Trivy writes its SARIF there, before the install, so it scans the project's files and not its `node_modules`, with paths relative to the checkout, and a step after the tests copies the tracefile into it. **Run every scanner before the install and the tests**, as Trivy runs here: the restore step runs once, so an install script or a test can write an ignore file (a `.semgrepignore`, say) after it, and a scanner that ran later would read it. The tests write to a directory of their own, `$RUNNER_TEMP/coverage`, since Vitest empties its reports directory before it runs, which would delete the Trivy report, and its `lcovonly` reporter writes the tracefile with no HTML report beside it. A runner of another kind goes the same way: it writes wherever it likes, and the copy step takes its `lcov.info` into the scan directory, its source path (`$RUNNER_TEMP/coverage/lcov.info` above) following the runner's output directory. Both jobs check the repository out to the runner's default directory, so the paths place against the review's top level and the review needs no `--scan-root`: [The paths](#the-paths). A runner or a scanner that scans in a container names its own root: `--scan-root /src`.
+- **The copy and the upload run whatever happened** (`!cancelled()`), and the tests write their tracefile on a failure too (`--coverage.reportOnFailure`, which Vitest leaves off by default), so a failing test run still hands over its coverage and the Trivy report, which is written before the tests run. A project that tests with another runner writes its tracefile with that runner's own flags, and any runner that writes lcov is read the same way: [Test coverage](./87-test-coverage.md).
+
+### The review job
+
+- **It is the reference's review job,** after the scan: the base checkout with no token, the key, the public view, `exec` and the result in `$RUNNER_TEMP`: [The review job](./80-reports.md#the-review-job). The reports it reads are in `$RUNNER_TEMP/scan`, outside its checkout, and it reads them as data and never as configuration: [What quorum reads, and never runs](#what-quorum-reads-and-never-runs).
+- **A scan job that crashed costs its report and never the review.** The job runs after a failed scan (`!cancelled()`), and the download carries `continue-on-error`, so a missing artifact leaves the review to run and the missing report to be a gap: `report-unreadable`, `the file does not exist`. A gating profile exits `4` and `--allow-incomplete` lifts none: [The limits and the gaps](#the-limits-and-the-gaps). The scan job's own failure is its own red check.
+- **Each `--sarif` names its profile,** because two profiles run: `--sarif security=...` feeds `security` and no other. Name any other profile the same way, as `--sarif best-practices=...`, and feed a second scanner by another flag, such as a Semgrep report written with `semgrep scan --sarif --output "$RUNNER_TEMP/scan/semgrep.sarif"` and read with `--sarif security="$RUNNER_TEMP/scan/semgrep.sarif"`: [The formats and the flags](#the-formats-and-the-flags). `--lcov` takes a path alone, since a tracefile feeds every profile that reads test coverage: with `security` alone running it is a configuration error, so a workflow that runs no `best-practices` leaves it out.
+- **`--profile` repeats** to run several profiles, each its own panel: `security` is gating and `best-practices` advisory, so a gap of the second never fails the job: [Profiles](./40-profiles.md).
+
+### What the workflow settles
+
+- **A fork's pull request runs none of the three jobs.** The scan job's `if` skips a fork's, and so does the review job's: no fork's code meets the scan job or the key, and the workflow never uses `pull_request_target`. A maintainer reviews a fork from a clone of their own: [A pull request from a fork](./15-sources.md#a-pull-request-from-a-fork).
+- **No job holds two of the three: the pull request's code, the model key and the write token.** The scan job runs the code and holds nothing, the review job holds the key and runs none of it, and the post job holds the write token and a result: [The CI workflow](../30-security/10-threat-model.md#the-ci-workflow).
+- **The post job takes the review job's result by its artifact id, never by a name.** The scan job runs the pull request's code, and a process it starts, an install script of a dependency say, can read the job's runtime token and create an artifact of any name. One named `quorum-result` makes the review job's upload fail on the duplicate, and a download by that name would hand the post job its file, which it would render and send to code scanning with `security-events: write`: a repository gated by code scanning merge protection, not by the review job, would merge on a forged "no findings". So the review job's upload step has an `id`, the job exports the upload's `artifact-id` as `result-id`, and the post job downloads that id, which no artifact the scan job made has: [A saved result as input](../30-security/10-threat-model.md#a-saved-result-as-input). A download of one id extracts into `path` itself, as a download by name does, so `quorum report` reads the same file. An empty `result-id`, because the upload failed or the review wrote no result, skips the download, since an empty `artifact-ids` makes the action download every artifact of the run, and the post job then fails at `quorum report`, which finds no file. The review job downloads `quorum-scan` by name, which costs nothing: that artifact is the pull request's data whoever made it.
+- **Every value reaches a script through `env:`.** No `run:` holds a `${{ }}` expression, the restore step's `$BASE` included.
+- **What the restore step covers.** The files of the list above, and nothing else: a scanner that reads its settings from `package.json` or `pyproject.toml`, from a flag or a variable of the workflow or from a marker in the code is not restored, and a scanner this list lacks is not either. The flags say where a person should look: [Suppressions](#suppressions).
+- **The workflow is the pull request's too.** A pull request from this repository runs its own copy of the workflow, so it can edit every job and not only the scan job, the review job's key and the post job's token included, or stop it. The same-repository author is trusted with the key, as with the reference workflow: the three jobs keep the pull request's code away from the key and the token, never its author. A change to a workflow raises `scanner-config-edited` while the review reads a report, so a person reads it, and the review cannot know what the job did: [Suppressions](#suppressions).
+- **The tests and the scan are the change's.** A tracefile says which lines the tests ran and a report says what a scanner found, both as the change's own job wrote them: the panel weighs each as evidence and no code decides on one, and neither says the change is right. [What a coverage report cannot say](./87-test-coverage.md#what-a-coverage-report-cannot-say) and [the threat model](../30-security/10-threat-model.md#a-scanner-report) say what remains.
 
 ## Next
 
