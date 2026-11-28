@@ -352,9 +352,10 @@ function configured(value: number | undefined, standard: number): SettingValue {
     : { value, origin: 'config' }
 }
 
-/** One profile as the record holds it: its research provider and each lens's by config key, each lens question and prompt as its hash, and the budgets the quorum sized its replies by. */
+/** One profile as the record holds it: its research provider and each lens's by config key, each lens question and prompt as its hash, the budgets the quorum sized its replies by, and `testCoverage: true` for a profile that reads test coverage and for each lens that is sent it. */
 function profileSettings({ profile, research, voters }: ResolvedProfile, budgets: ProfileBudgets): ProfileSettings {
   const { replyTokens } = budgets.research
+  const reads = profile.testCoverage === true
   return {
     research,
     lenses: Object.fromEntries(profile.lenses.map(lens => [
@@ -362,6 +363,10 @@ function profileSettings({ profile, research, voters }: ResolvedProfile, budgets
       {
         provider: voters[lens.id],
         question: textHash(lens.question),
+        // A lens flag on a profile that reads none is the config's warning, and no lens is sent a line then.
+        ...reads && lens.testCoverage === true
+          ? { testCoverage: true as const }
+          : {},
       },
     ])),
     prompts: {
@@ -378,6 +383,9 @@ function profileSettings({ profile, research, voters }: ResolvedProfile, budgets
         budgets.lenses[lens.id].replyTokens ?? null,
       ])),
     },
+    ...reads
+      ? { testCoverage: true as const }
+      : {},
   }
 }
 

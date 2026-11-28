@@ -3,6 +3,7 @@ import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { documentSha256 } from '../core/documents.ts'
 import { defaultPolicy } from '../core/policy.ts'
+import { profileWarnings } from '../core/profile.ts'
 import type { Profile } from '../core/types.ts'
 import { BUILT_IN, BUILT_IN_IDS } from '../profiles/index.ts'
 import { securityProfile } from '../profiles/security.ts'
@@ -150,6 +151,64 @@ describe('resolveProfiles', () => {
       team: { extends: 'security', maxFindings: 5, changedLinesOnly: true },
     }).profiles
     expect(narrowed.profile).toMatchObject({ maxFindings: 5, changedLinesOnly: true })
+  })
+
+  it('starts a profile that extends best-practices with its test coverage, and lets testCoverage: false turn it off', () => {
+    const lensFlags = (profile: Profile): Array<[string, boolean | undefined]> => profile.lenses.map(lens => [lens.id, lens.testCoverage])
+    const [named, extended, off, ofItsOwn, security, rewritten, flagged, unflagged] = resolve({
+      'best-practices': {},
+      team: { extends: 'best-practices' },
+      quiet: { extends: 'best-practices', testCoverage: false },
+      plain: { ...TEAM, testCoverage: true },
+      sec: { extends: 'security' },
+      reworded: {
+        extends: 'best-practices',
+        lenses: [
+          { id: 'absent', question: 'Is it missing?', testCoverage: true },
+          { id: 'asked', question: 'Is it asked for?', testCoverage: false },
+          { id: 'other', question: 'Is it other?' },
+        ],
+      },
+      'on-top': { extends: 'security', testCoverage: true },
+      'lens-only': {
+        extends: 'security',
+        lenses: [
+          { id: 'a', question: 'Is it?', testCoverage: true },
+        ],
+      },
+    }).profiles
+    // The built-in profile's own entry and a profile that extends it start from its settings: the profile reads test coverage and its `absent` lens alone receives it.
+    for (const { profile, base } of [named, extended]) {
+      expect(profile.testCoverage).toBe(true)
+      expect(lensFlags(profile)).toEqual([
+        ['asked', undefined],
+        ['absent', true],
+        ['introduced', undefined],
+      ])
+      expect(base).toBe('best-practices')
+    }
+    // `testCoverage: false` turns the reading off, and the flag the `absent` lens would carry goes with it, so no warning is earned for a line nobody wrote.
+    expect(Object.hasOwn(off.profile, 'testCoverage')).toBe(false)
+    expect(lensFlags(off.profile).every(([, flag]) => flag === undefined)).toBe(true)
+    expect(profileWarnings(off.profile).filter(warning => warning.includes('testCoverage'))).toEqual([])
+    // A profile of its own sets both, each only when `true`, and the one that starts from a profile reading none sets the profile's alone.
+    expect(ofItsOwn.profile.testCoverage).toBe(true)
+    expect(profileWarnings(ofItsOwn.profile).filter(warning => warning.includes('testCoverage'))).toEqual([])
+    expect(Object.hasOwn(security.profile, 'testCoverage')).toBe(false)
+    expect(Object.hasOwn(security.profile.lenses[0], 'testCoverage')).toBe(false)
+    // Lenses an entry writes replace the base's, each flag as written (a `false` is no flag), and the profile's is the entry's, else the base's.
+    expect(rewritten.profile.testCoverage).toBe(true)
+    expect(lensFlags(rewritten.profile)).toEqual([
+      ['absent', true],
+      ['asked', undefined],
+      ['other', undefined],
+    ])
+    expect(Object.hasOwn(rewritten.profile.lenses[1], 'testCoverage')).toBe(false)
+    expect(flagged.profile.testCoverage).toBe(true)
+    // A lens flag on a profile that reads none is the core's warning.
+    expect(Object.hasOwn(unflagged.profile, 'testCoverage')).toBe(false)
+    expect(unflagged.profile.lenses[0].testCoverage).toBe(true)
+    expect(profileWarnings(unflagged.profile).filter(warning => warning.includes('testCoverage'))).toEqual(['lens-only.lenses.0.testCoverage: has no effect while the profile reads no test coverage'])
   })
 
   it('sets the two fields on a profile of its own, and on an entry named after a built-in profile', () => {
@@ -557,6 +616,13 @@ describe('resolveProfiles', () => {
     }).profiles[0].profile
     expect(fields.maxFindings).toBe(20)
     expect(fields.changedLinesOnly).toBe(true)
+    // A flag a prototype supplies turns nothing off, and nothing on.
+    const [practices, own] = resolve({
+      'best-practices': Object.create({ testCoverage: false }) as NonNullable<ConfigInput['profiles']>[string],
+      team: Object.assign(Object.create({ testCoverage: true }) as object, TEAM) as NonNullable<ConfigInput['profiles']>[string],
+    }).profiles
+    expect(practices.profile.testCoverage).toBe(true)
+    expect(Object.hasOwn(own.profile, 'testCoverage')).toBe(false)
   })
 
   it('prints a profile id that is not a safe name as *, in every path', () => {

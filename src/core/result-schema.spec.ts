@@ -2441,6 +2441,38 @@ describe('meta.settings', () => {
       },
     }).success).toBe(false)
   })
+
+  it('reads a profile\'s testCoverage and a lens\'s as true alone, since a record writes no false', () => {
+    const security = SETTINGS.profiles.security
+    const withCoverage = (profile: unknown, lens: unknown): Forged => saved(reportResult({
+      meta: {
+        settings: {
+          ...SETTINGS,
+          profiles: {
+            security: {
+              ...security,
+              ...profile as object,
+              lenses: {
+                ...security.lenses,
+                reachability: {
+                  ...security.lenses.reachability,
+                  ...lens as object,
+                },
+              },
+            },
+          },
+        } as typeof SETTINGS,
+      },
+    }))
+    const accepts = (value: Forged): boolean => resultSchema.safeParse(value).success
+    expect(accepts(withCoverage({ testCoverage: true }, { testCoverage: true }))).toBe(true)
+    expect(accepts(withCoverage({}, {}))).toBe(true)
+    // A hand-built record that says false, or anything but true, is refused, at its own path.
+    expect(accepts(withCoverage({ testCoverage: false }, {}))).toBe(false)
+    expect(accepts(withCoverage({ testCoverage: 'yes' }, {}))).toBe(false)
+    expect(resultSchema.safeParse(withCoverage({ testCoverage: false }, {})).error?.issues.map(issue => issue.path.join('.'))).toEqual(['meta.settings.profiles.security.testCoverage'])
+    expect(accepts(withCoverage({}, { testCoverage: false }))).toBe(false)
+  })
 })
 
 describe('settingsSchema', () => {

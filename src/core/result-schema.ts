@@ -612,12 +612,13 @@ const providerSettings = table(z.unknown()).superRefine((fields, context) => {
   }
 })
 
-/** What one profile ran with (`ProfileSettings`): its providers by config key, each prompt and lens question as a hash, and the reply budgets. */
+/** What one profile ran with (`ProfileSettings`): its providers by config key, each prompt and lens question as a hash, the lenses that are sent test coverage and the profile's reading of it, and the reply budgets. */
 const profileSettings = z.strictObject({
   research: text,
   lenses: table(z.strictObject({
     provider: text,
     question: textHash,
+    testCoverage: z.literal(true).optional(),
   })),
   prompts: z.strictObject({
     research: textHash,
@@ -628,6 +629,7 @@ const profileSettings = z.strictObject({
     research: count.optional(),
     votes: table(count.nullable()),
   }),
+  testCoverage: z.literal(true).optional(),
 })
 
 /**

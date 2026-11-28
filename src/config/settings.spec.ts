@@ -1137,6 +1137,66 @@ describe('reviewSettings', () => {
     expect(JSON.stringify(settings)).not.toContain('Does the name')
   })
 
+  it('records whether each profile and each lens reads test coverage', async () => {
+    const config = resolvedConfig({
+      providers: { local: provider },
+      profiles: {
+        security: {},
+        'best-practices': {},
+        quiet: { extends: 'best-practices', testCoverage: false },
+      },
+    })
+    const settings = await recorded(config)
+    // Only a profile that reads it, and only a lens that asks for it, says so: a record of a profile that reads none is as it was.
+    expect(settings.profiles['best-practices'].testCoverage).toBe(true)
+    expect(Object.fromEntries(Object.entries(settings.profiles['best-practices'].lenses).map(([id, lens]) => [id, lens.testCoverage]))).toEqual({
+      asked: undefined,
+      absent: true,
+      introduced: undefined,
+    })
+    for (const id of ['security', 'quiet']) {
+      expect(Object.hasOwn(settings.profiles[id], 'testCoverage'), id).toBe(false)
+      expect(Object.values(settings.profiles[id].lenses).some(lens => Object.hasOwn(lens, 'testCoverage')), id).toBe(false)
+    }
+    expect(Object.hasOwn(settings.profiles['best-practices'].lenses.asked, 'testCoverage')).toBe(false)
+    expect(settingsSchema.safeParse(settings).success).toBe(true)
+    expect(JSON.parse(JSON.stringify(settings))).toEqual(settings)
+    // The schema takes the two fields as true alone, and refuses any other value.
+    const refuse = (change: (profile: ReviewSettings['profiles'][string]) => void): boolean => {
+      const copy = structuredClone(settings)
+      change(copy.profiles['best-practices'])
+      return settingsSchema.safeParse(copy).success
+    }
+    expect(refuse((profile) => { (profile as { testCoverage: unknown }).testCoverage = false })).toBe(false)
+    expect(refuse((profile) => { (profile as { testCoverage: unknown }).testCoverage = 'yes' })).toBe(false)
+    expect(refuse((profile) => { (profile.lenses.absent as { testCoverage: unknown }).testCoverage = false })).toBe(false)
+    expect(refuse((profile) => { (profile.lenses.absent as { testCoverage: unknown }).testCoverage = 'yes' })).toBe(false)
+  })
+
+  it('records no lens as sent test coverage when its profile reads none, as --print-config prints none', async () => {
+    const config = resolvedConfig({
+      providers: { local: provider },
+      profiles: {
+        // The warned case: a lens asks for test coverage that its profile never reads, so nothing is sent.
+        'lens-only': {
+          extends: 'security',
+          lenses: [
+            { id: 'a', question: 'Is it?', testCoverage: true },
+          ],
+        },
+        'best-practices': {},
+      },
+    })
+    const settings = await recorded(config)
+    expect(config.profiles.find(({ profile }) => profile.id === 'lens-only')?.profile.lenses[0].testCoverage).toBe(true)
+    expect(Object.hasOwn(settings.profiles['lens-only'], 'testCoverage')).toBe(false)
+    expect(Object.hasOwn(settings.profiles['lens-only'].lenses.a, 'testCoverage')).toBe(false)
+    expect(settings.profiles['best-practices'].lenses.absent.testCoverage).toBe(true)
+    const printed = parse(printConfig(config, undefined)) as { profiles: Record<string, { testCoverage?: unknown }> }
+    expect(printed.profiles['lens-only'].testCoverage).toBeUndefined()
+    expect(settingsSchema.safeParse(settings).success).toBe(true)
+  })
+
   it('records a reply budget as null where nothing is stated to size it by, and a research one as absent', async () => {
     // A provider object states no window and no reply limit, so nothing sizes a reply by.
     const complete: Provider['complete'] = async () => ({ text: '{"findings":[]}', model: 'm' })

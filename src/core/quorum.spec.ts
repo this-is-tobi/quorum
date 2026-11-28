@@ -198,6 +198,9 @@ function settingsFor(profile: Profile): ReviewSettings {
           {
             provider: 'local',
             question: hash(lens.question),
+            ...lens.testCoverage === true
+              ? { testCoverage: true as const }
+              : {},
           },
         ])),
         prompts: {
@@ -208,6 +211,9 @@ function settingsFor(profile: Profile): ReviewSettings {
         replyTokens: {
           votes: Object.fromEntries(profile.lenses.map(lens => [lens.id, null])),
         },
+        ...profile.testCoverage === true
+          ? { testCoverage: true }
+          : {},
       },
     },
   }

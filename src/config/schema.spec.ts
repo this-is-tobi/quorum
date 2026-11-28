@@ -401,6 +401,39 @@ describe('configFileSchema', () => {
     expect(issuesOf(profile({ maxFindings: 20, changedLinesOnly: true }))).toEqual([])
   })
 
+  it('takes testCoverage on a profile and on a lens as a boolean', () => {
+    const lens = (fields: Record<string, unknown>): unknown => profile({
+      lenses: [
+        { id: 'absent', question: 'Is it missing?', ...fields },
+      ],
+    })
+    for (const testCoverage of [true, false]) {
+      expect(issuesOf(profile({ testCoverage }))).toEqual([])
+      expect(issuesOf(lens({ testCoverage }))).toEqual([])
+    }
+    expect(issuesOf(profile({ extends: 'best-practices', testCoverage: false }))).toEqual([])
+    expect(issuesOf(profile({ testCoverage: 'yes' }))).toEqual([
+      at('profiles.team.testCoverage', 'must be true or false'),
+    ])
+    expect(issuesOf(lens({ testCoverage: 1 }))).toEqual([
+      at('profiles.team.lenses.0.testCoverage', 'must be true or false'),
+    ])
+    const profileFields = [
+      'properties',
+      'profiles',
+      'additionalProperties',
+      'properties',
+    ]
+    expect(node(...profileFields, 'testCoverage')).toMatchObject({
+      type: 'boolean',
+      description: 'true reads the test coverage a review\'s --lcov reports give, in research and in the votes of the lenses that ask for it',
+    })
+    expect(node(...profileFields, 'lenses', 'items', 'properties', 'testCoverage')).toMatchObject({
+      type: 'boolean',
+      description: 'true gives this lens\'s votes the cited file\'s test coverage, when its profile reads it',
+    })
+  })
+
   it('takes a partTokens from 1024', () => {
     for (const partTokens of [1024, 9_007_199_254_740_991]) {
       expect(issuesOf({ partTokens })).toEqual([])

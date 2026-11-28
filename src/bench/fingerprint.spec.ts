@@ -161,6 +161,40 @@ describe('fingerprint', () => {
     }), SALT)).toBe('a420b59732101ceda4e6e9b3645f35183a944adcb7dd11339a4ab85837a874ad')
   })
 
+  it('leaves testCoverage and maxScannerIssues out of the form, so a best-practices configuration keeps its fingerprint', () => {
+    const practices = (fields: Record<string, unknown>, rest: Record<string, unknown> = {}): ResolvedConfig => resolvedConfig({
+      providers: { p: PROVIDER },
+      profiles: { 'best-practices': fields },
+      ...rest,
+    } as ConfigInput)
+    const plain = practices({}, { maxScannerIssues: 9 })
+    expect(canonicalSettings(plain)).not.toContain('testCoverage')
+    expect(canonicalSettings(plain)).not.toContain('maxScannerIssues')
+    expect(canonicalSettings(plain)).toBe(canonicalSettings(practices({ testCoverage: false })))
+    expect(canonicalSettings(plain)).toBe(canonicalSettings(practices({})))
+    // A bench review sends no report, so neither setting changes what it sends: the fingerprint is the one 0.15.0 gave.
+    expect(fingerprint(plain, SALT)).toBe('c1baf4e04fe4186f4d9f8ca210e9545f886122b891d96e8dc0fe5ae64bd1a83e')
+    expect(fingerprint(practices({ testCoverage: false }), SALT)).toBe('c1baf4e04fe4186f4d9f8ca210e9545f886122b891d96e8dc0fe5ae64bd1a83e')
+    // The form still holds what changes a bench review: the lens's question and the profile's other fields.
+    expect(same(plain, practices({ maxFindings: 30 }))).toBe(false)
+    expect(same(plain, practices({
+      lenses: [
+        { id: 'absent', question: 'Is it missing?', testCoverage: true },
+      ],
+    }))).toBe(false)
+    // A lens's own flag is no part of the form either, on a profile whose lenses the config writes.
+    const written = (flag: boolean): ResolvedConfig => practices({
+      testCoverage: flag,
+      lenses: [
+        { id: 'absent', question: 'Is it missing?', testCoverage: flag },
+      ],
+    })
+    expect(canonicalSettings(written(true))).not.toContain('testCoverage')
+    expect(same(written(true), written(false))).toBe(true)
+    // The 0.12.0 pins hold.
+    expect(fingerprint(of(PROVIDER), SALT)).toBe('f55669a5bb98cb55e4416cdaf20ca6aa12a3154a45df7b0cfea145478a3d81a8')
+  })
+
   it('holds failOn in the form, so gating false and failOn none fingerprint alike', () => {
     const security = (fields: Record<string, unknown>): ResolvedConfig => resolvedConfig({
       providers: { p: PROVIDER },

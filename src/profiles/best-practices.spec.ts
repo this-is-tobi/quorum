@@ -12,7 +12,7 @@ describe('bestPracticesProfile', () => {
       },
       lenses: [
         { id: 'asked', question: 'Does the cited rule\'s text really ask for what the finding says is missing, for this kind of code? Keep=false when the finding stretches the rule or the rule does not fit this code.' },
-        { id: 'absent', question: 'Is the required piece really missing? A handler, check, wrapper, cleanup or test that the diff or the other blocks show elsewhere refutes the claim, and so does a line the test-coverage block shows as covered.' },
+        { id: 'absent', question: 'Is the required piece really missing? A handler, check, wrapper, cleanup or test that the diff or the other blocks show elsewhere refutes the claim, and so does a line the test-coverage block shows as covered.', testCoverage: true },
         { id: 'introduced', question: 'Is the gap in code this change adds or alters, rather than in code it leaves as it was?' },
       ],
       rules: [
@@ -26,6 +26,7 @@ describe('bestPracticesProfile', () => {
       failOn: 'none',
       maxFindings: 20,
       changedLinesOnly: true,
+      testCoverage: true,
       doNotReport: [
         '- anything no review rule asks for',
         '- style, naming and formatting',

@@ -562,6 +562,10 @@
             "description": "true keeps a finding only within two rows of a row the change adds or removes",
             "type": "boolean"
           },
+          "testCoverage": {
+            "description": "true reads the test coverage a review's --lcov reports give, in research and in the votes of the lenses that ask for it",
+            "type": "boolean"
+          },
           "lenses": {
             "description": "The angles of the panel: at least one",
             "minItems": 1,
@@ -582,6 +586,10 @@
                   "description": "The provider of this lens, over the roles",
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9_-]*$"
+                },
+                "testCoverage": {
+                  "description": "true gives this lens's votes the cited file's test coverage, when its profile reads it",
+                  "type": "boolean"
                 }
               },
               "required": [

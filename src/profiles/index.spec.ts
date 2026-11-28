@@ -46,6 +46,17 @@ describe('the built-in profiles', () => {
     }
   })
 
+  it('reads test coverage in best-practices alone, and sends it to the votes of its absent lens alone', () => {
+    expect([
+      ...BUILT_IN.values(),
+    ].filter(profile => profile.testCoverage === true).map(profile => profile.id)).toEqual(['best-practices'])
+    expect(bestPracticesProfile.lenses.filter(lens => lens.testCoverage === true).map(lens => lens.id)).toEqual(['absent'])
+    for (const profile of [securityProfile, codeReviewProfile, performanceProfile]) {
+      expect(Object.hasOwn(profile, 'testCoverage')).toBe(false)
+      expect(profile.lenses.some(lens => Object.hasOwn(lens, 'testCoverage'))).toBe(false)
+    }
+  })
+
   it('shares one vote template across the four profiles', () => {
     expect([
       ...BUILT_IN.values(),

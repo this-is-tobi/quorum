@@ -5,7 +5,10 @@ import { REFUTATION_VOTE } from './vote.ts'
  * Code the change adds or alters that lacks what one of four review rules asks for, as an advisory review: it requires a rule
  * (`requireRule`), so a finding that cites none is dropped. Its finder cites the line where the missing piece belongs and quotes
  * the code beside it, within two lines, so the quote sits in the cited line's evidence. It fails nothing (`failOn: none`), asks
- * for 20 findings a request and keeps a finding only near a line the change adds or removes. It is data beside
+ * for 20 findings a request and keeps a finding only near a line the change adds or removes. It reads test coverage
+ * (`testCoverage`): when a review reads a coverage report, its research is sent the state of its files' changed lines and each of its
+ * findings carries its line's, and its `absent` lens alone is sent the cited file's line of that block, since the coverage is evidence for
+ * that refutation angle and for none of the other two. It is data beside
  * `securityProfile`, deep-frozen as it is, and no labelled set measures it yet: it is design intent, not measured precision.
  */
 export const bestPracticesProfile: Profile = Object.freeze({
@@ -22,6 +25,7 @@ export const bestPracticesProfile: Profile = Object.freeze({
     Object.freeze({
       id: 'absent',
       question: 'Is the required piece really missing? A handler, check, wrapper, cleanup or test that the diff or the other blocks show elsewhere refutes the claim, and so does a line the test-coverage block shows as covered.',
+      testCoverage: true,
     }),
     Object.freeze({
       id: 'introduced',
@@ -51,6 +55,7 @@ export const bestPracticesProfile: Profile = Object.freeze({
   failOn: 'none',
   maxFindings: 20,
   changedLinesOnly: true,
+  testCoverage: true,
   doNotReport: [
     '- anything no review rule asks for',
     '- style, naming and formatting',
