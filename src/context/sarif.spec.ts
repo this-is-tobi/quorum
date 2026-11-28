@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { scanReports } from '../core/candidates.ts'
 import { splitDiff } from '../core/diff.ts'
 import { cutRead, MAX_RESULTS, MAX_RUNS, READ_COMMIT, READ_MESSAGE, READ_RULE_ID, READ_RULE_TEXT, READ_SCANNER, READ_SNIPPET } from '../core/reports.ts'
-import { reportPathsOf } from './paths.ts'
+import { reportPath, reportPathsOf } from './paths.ts'
 import { sarifReport } from './sarif.ts'
 
 /** `cutRead` as a spy that calls through, so a test can count the texts a reader cuts. */
@@ -12,6 +12,15 @@ vi.mock('../core/reports.ts', async (importOriginal) => {
   return {
     ...actual,
     cutRead: vi.fn(actual.cutRead),
+  }
+})
+
+/** `reportPath` as a spy that calls through, so a test can count the paths a reader places. */
+vi.mock('./paths.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./paths.ts')>()
+  return {
+    ...actual,
+    reportPath: vi.fn(actual.reportPath),
   }
 })
 
@@ -55,6 +64,31 @@ function at(uri: string, startLine?: number): Record<string, unknown> {
         },
       },
     ],
+  }
+}
+/** A location that names its file by its index in the run's artifacts, with no uri. */
+function atIndex(index: unknown, startLine?: number): Record<string, unknown> {
+  return {
+    locations: [
+      {
+        physicalLocation: {
+          artifactLocation: { index },
+          ...(startLine === undefined
+            ? {}
+            : {
+                region: { startLine },
+              }),
+        },
+      },
+    ],
+  }
+}
+/** The artifacts of a run, each with the uri of its location. */
+function artifactsAt(...uris: unknown[]): Record<string, unknown> {
+  return {
+    artifacts: uris.map(uri => ({
+      location: { uri },
+    })),
   }
 }
 const read = (...runs: unknown[]): ReturnType<typeof sarifReport> => sarifReport(log(...runs), checkout)
@@ -415,7 +449,6 @@ describe('sarifReport', () => {
     for (const entry of [
       {},
       { locations: [] },
-      { locations: 'none' },
       {
         locations: [
           {
@@ -449,6 +482,271 @@ describe('sarifReport', () => {
         },
       ])
     }
+  })
+
+  it('marks a result whose locations is no list as unmapped, with no path, since quorum cannot say where it is', () => {
+    for (const locations of ['none', {}, null, 7, true]) {
+      expect(read(run([
+        result({ locations }),
+      ])).issues).toStrictEqual([
+        {
+          unmapped: true,
+          scanner: 'Scanner',
+          ruleId: 'R1',
+          message: 'a message',
+          level: 'unknown',
+        },
+      ])
+    }
+  })
+
+  it('places a result whose location names no uri by its index in the run\'s artifacts', () => {
+    const report = read(run([
+      result(atIndex(1, 4)),
+      result(atIndex(0)),
+    ], artifactsAt('src/a.js', 'file:///home/runner/work/app/app/src/b%20c.js')))
+    expect(report).toMatchObject({ unreadable: 0 })
+    expect(report.issues).toStrictEqual([
+      {
+        path: 'src/b c.js',
+        line: 4,
+        scanner: 'Scanner',
+        ruleId: 'R1',
+        message: 'a message',
+        level: 'unknown',
+      },
+      {
+        path: 'src/a.js',
+        scanner: 'Scanner',
+        ruleId: 'R1',
+        message: 'a message',
+        level: 'unknown',
+      },
+    ])
+    // The scan root's place goes in front of the artifact's path, as it does for a uri the result states.
+    const app = reportPathsOf('/repo/packages/app', '/repo')
+    expect(sarifReport(log(run([
+      result(atIndex(0, 1)),
+    ], artifactsAt('src/a.js'))), app).issues[0].path).toBe('packages/app/src/a.js')
+  })
+
+  it.each([
+    [
+      'past the artifacts',
+      2,
+      artifactsAt('src/a.js', 'src/b.js'),
+    ],
+    [
+      'at the end of an empty list',
+      0,
+      artifactsAt(),
+    ],
+    [
+      'negative',
+      -1,
+      artifactsAt('src/a.js'),
+    ],
+    [
+      'fractional',
+      0.5,
+      artifactsAt('src/a.js'),
+    ],
+    [
+      'a string',
+      '0',
+      artifactsAt('src/a.js'),
+    ],
+    [
+      'null',
+      null,
+      artifactsAt('src/a.js'),
+    ],
+    [
+      'an object',
+      {},
+      artifactsAt('src/a.js'),
+    ],
+    [
+      'no safe integer',
+      2 ** 53,
+      artifactsAt('src/a.js'),
+    ],
+    ['in a run with no artifacts', 0, {}],
+    [
+      'in a run whose artifacts is no list',
+      0,
+      { artifacts: 'none' },
+    ],
+    [
+      'in a run whose artifacts is null',
+      0,
+      { artifacts: null },
+    ],
+    [
+      'of an artifact that is no object',
+      0,
+      {
+        artifacts: [null],
+      },
+    ],
+    [
+      'of an artifact with no location',
+      0,
+      {
+        artifacts: [{}],
+      },
+    ],
+    [
+      'of an artifact whose location is no object',
+      0,
+      {
+        artifacts: [
+          { location: 'src/a.js' },
+        ],
+      },
+    ],
+    [
+      'of an artifact whose location has no uri',
+      0,
+      {
+        artifacts: [
+          { location: {} },
+        ],
+      },
+    ],
+    [
+      'of an artifact whose uri is no string',
+      0,
+      {
+        artifacts: [
+          {
+            location: { uri: 4 },
+          },
+        ],
+      },
+    ],
+    [
+      'of an artifact whose uri quorum cannot place',
+      0,
+      artifactsAt('file:///elsewhere/a.js'),
+    ],
+    [
+      'of an artifact whose uri is empty',
+      0,
+      artifactsAt(''),
+    ],
+  ])('marks a result whose artifact index is %s as unmapped, never as unreadable or as naming no file', (_words, index, extra) => {
+    expect(read(run([
+      result(atIndex(index, 3)),
+    ], extra))).toMatchObject({
+      unreadable: 0,
+      issues: [
+        {
+          unmapped: true,
+          line: 3,
+          scanner: 'Scanner',
+        },
+      ],
+    })
+    expect(read(run([
+      result(atIndex(index, 3)),
+    ], extra)).issues[0]).not.toHaveProperty('path')
+  })
+
+  it('reads the uri a location states before its index, and counts a location with neither as naming no file', () => {
+    const report = read(run([
+      result({
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'src/a.js', index: 1 },
+            },
+          },
+        ],
+      }),
+      result({
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'file:///elsewhere/a.js', index: 0 },
+            },
+          },
+        ],
+      }),
+    ], artifactsAt('src/b.js', 'src/c.js')))
+    expect(report.issues.map(({ path, unmapped }) => [path, unmapped])).toEqual([
+      ['src/a.js', undefined],
+      [undefined, true],
+    ])
+  })
+
+  it('reads the entry of an index once for a run, so results that name one large artifact do not place its uri again', () => {
+    vi.mocked(reportPath).mockClear()
+    const uris = [`src/${'d/'.repeat(5000)}a.js`, 'src/b.js']
+    const same = read(run(Array.from({ length: 1000 }, () => result(atIndex(0, 2))), artifactsAt(...uris)))
+    expect(same.issues).toHaveLength(1000)
+    expect(new Set(same.issues.map(issue => issue.path)).size).toBe(1)
+    expect(vi.mocked(reportPath)).toHaveBeenCalledTimes(1)
+    // Each distinct index is read once, the unplaced ones too, and an index no entry holds reads no uri at all.
+    vi.mocked(reportPath).mockClear()
+    read(run([
+      result(atIndex(0)),
+      result(atIndex(1)),
+      result(atIndex(1)),
+      result(atIndex(0)),
+      result(atIndex(9)),
+      result(atIndex(9)),
+      result(atIndex('0')),
+    ], artifactsAt('file:///elsewhere/a.js', 'src/b.js')))
+    expect(vi.mocked(reportPath)).toHaveBeenCalledTimes(2)
+    // A run reads its own artifacts: the same index in another run names another file.
+    const two = read(run([
+      result(atIndex(0)),
+    ], artifactsAt('src/a.js')), run([
+      result(atIndex(0)),
+    ], artifactsAt('src/b.js')))
+    expect(two.issues.map(issue => issue.path)).toEqual(['src/a.js', 'src/b.js'])
+  })
+
+  it('reaches the core as unmapped, so a report with an issue it cannot place by index or by locations reads in part', () => {
+    const sections = splitDiff([
+      'diff --git a/src/a.js b/src/a.js',
+      '--- a/src/a.js',
+      '+++ b/src/a.js',
+      '@@ -1,1 +1,2 @@',
+      ' one',
+      '+two',
+    ].join('\n'))
+    const scan = scanReports({
+      reports: [
+        {
+          format: 'sarif',
+          profile: 'security',
+          ...read(run([
+            result(atIndex(0, 2)),
+            result(atIndex(3, 2)),
+            result({ locations: 'none' }),
+            result(),
+          ], artifactsAt('src/a.js'))),
+        },
+      ],
+      sections,
+      leftOut: [],
+      maxScannerIssues: 50,
+    })
+    expect(scan.records[0]).toMatchObject({
+      status: 'partial',
+      problems: ['unmapped-paths'],
+      issues: {
+        listed: 4,
+        used: 1,
+        unmapped: 2,
+        notInChange: 1,
+      },
+    })
+    expect(scan.profiles.get('security')?.gaps.map(gap => gap.detail)).toEqual([
+      'report 1 (sarif) was read in part: 2 issue(s) name a path quorum could not place in the repository',
+    ])
   })
 
   it('marks a path quorum cannot place as unmapped, with no path', () => {

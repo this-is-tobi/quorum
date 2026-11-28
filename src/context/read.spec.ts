@@ -537,6 +537,112 @@ describe('readContext reports', () => {
     })).reports).toHaveLength(16)
   })
 
+  it.each([
+    [
+      'a format that is none of the readers\'',
+      { format: 'checkstyle', path: 'a.xml' },
+    ],
+    [
+      'a format that is no string',
+      { format: 4, path: 'a.sarif' },
+    ],
+    [
+      'no format',
+      { path: 'a.sarif' },
+    ],
+    [
+      'a format that names a property every object has',
+      { format: 'toString', path: 'a.sarif' },
+    ],
+    [
+      'an inherited format',
+      { format: '__proto__', path: 'a.sarif' },
+    ],
+    [
+      'a path that is no string',
+      { format: 'sarif', path: 4 },
+    ],
+    [
+      'a path that is an object',
+      {
+        format: 'sonarqube',
+        path: { file: 'a.json' },
+      },
+    ],
+    [
+      'no path',
+      { format: 'sarif' },
+    ],
+    ['no object', 'a.sarif'],
+    ['null', null],
+    [
+      'an array',
+      ['sarif', 'a.sarif'],
+    ],
+    [
+      'a class instance',
+      new (class Request { public format = 'sarif'; public path = 'a.sarif' })(),
+    ],
+  ])('refuses a report request of the wrong shape (%s) at reports, before any git, as it refuses a source kind it does not know', async (_words, request) => {
+    const { options, calls } = git()
+
+    expect(await issuesOf(readContext(SECURITY, {
+      ...options,
+      source: RANGE,
+      reports: [request as ReportRequest],
+    }))).toEqual([
+      { path: 'reports', message: 'report 1 must name a format, sarif or sonarqube, and a path that is a string' },
+    ])
+    expect(calls).toEqual([])
+  })
+
+  it('says each request of the wrong shape by its place, never by what it holds, and checks no profile while one has the wrong shape', async () => {
+    const { options, calls } = git()
+    const hostile = 'checkstyle @octocat `x` https://e.example/key'
+    const reports = [
+      scan,
+      { format: hostile, path: scan.path, profile: 'securty' },
+      { format: 'sarif', path: scan.path, profile: 'securty' },
+      {
+        format: 'sonarqube',
+        path: [hostile],
+      },
+    ] as unknown as ReportRequest[]
+
+    const issues = await issuesOf(readContext(SECURITY, { ...options, source: RANGE, reports }))
+    expect(issues).toEqual([
+      { path: 'reports', message: 'report 2 must name a format, sarif or sonarqube, and a path that is a string' },
+      { path: 'reports', message: 'report 4 must name a format, sarif or sonarqube, and a path that is a string' },
+    ])
+    expect(JSON.stringify(issues)).not.toContain('octocat')
+    expect(calls).toEqual([])
+    // Once every request has its shape, the profile each names is checked as before.
+    expect(await issuesOf(readContext(SECURITY, {
+      ...options,
+      source: RANGE,
+      reports: [reports[2]],
+    }))).toEqual([
+      { path: '--sarif', message: 'names the profile "securty", which does not run' },
+    ])
+  })
+
+  it('refuses a hole in the list of requests, and says no more than the cap for more than 16 of the wrong shape', async () => {
+    const { options, calls } = git()
+    // eslint-disable-next-line no-sparse-arrays
+    const holed = [scan, , scan] as unknown as ReportRequest[]
+    expect(await issuesOf(readContext(SECURITY, { ...options, source: RANGE, reports: holed }))).toEqual([
+      { path: 'reports', message: 'report 2 must name a format, sarif or sonarqube, and a path that is a string' },
+    ])
+    expect(await issuesOf(readContext(SECURITY, {
+      ...options,
+      source: RANGE,
+      reports: Array.from({ length: 10_000 }).fill(4) as unknown as ReportRequest[],
+    }))).toEqual([
+      { path: 'reports', message: 'takes at most 16 reports in all' },
+    ])
+    expect(calls).toEqual([])
+  })
+
   it('refuses a repository document on a diff source before it reads a report', async () => {
     const { options, calls } = git()
 

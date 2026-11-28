@@ -363,7 +363,7 @@ export interface ScannerReport {
    * The entries the file held past the reader's caps, none of them read, so none is in `issues`, `skipped` or `unreadable`: the results
    * (the issues, for a SonarQube response) a run holds past its 25000, and every result of each run past the 20th, which the reader
    * counts from the length of the run's result list without reading an entry. A run past the 20th that holds no result list adds 0 here,
-   * and is counted in `runs`. 0 when absent.
+   * and is counted in `runs`. 0 when absent. A report with some is read in part with `too-many`, whether or not its `problems` say it.
    */
   readonly notRead?: number
   /** A SARIF log's runs when it holds more than the 20 the reader reads, so the ones past them are `runs` minus 20. */

@@ -4,7 +4,7 @@
  * model's text last and only in named, capped fields, all within a byte budget.
  *
  * It is made from the public view (`publicView`), so it holds none of what that view withholds: a vote's
- * reasoning and error, the discarded findings, the providers and models, the usage and each gap's detail. The
+ * reasoning and error, the finder's discarded findings, the providers and models, the usage and each gap's detail. The
  * MCP shape drops more, since an agent has the repository and needs a pointer, not a copy:
  *
  * - **the evidence and `quoteMatched`:** the evidence is the largest block of the change's text in a finding,

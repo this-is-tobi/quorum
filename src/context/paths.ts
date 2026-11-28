@@ -15,6 +15,15 @@ const SCHEME = /^[A-Z][A-Z0-9+.-]*:/i
 /** A path segment that is empty, `.` or `..`: a path holding one names no file quorum places. Linear in the path's length, and never splits it. */
 const BAD_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/
 
+/** Whether `path` holds a NUL, a C0 control or DEL: no repository path of quorum's is named so, and a decoded one is how a report hides a character in a name. Linear in the path's length. */
+function hasControl(path: string): boolean {
+  for (let at = 0; at < path.length; at += 1) {
+    const code = path.charCodeAt(at)
+    if (code < 0x20 || code === 0x7F) return true
+  }
+  return false
+}
+
 /** `directory` without its trailing slashes. */
 function withoutTrailingSlash(directory: string): string {
   let end = directory.length
@@ -86,14 +95,15 @@ function uriPath(uri: string): string | undefined {
  * The repository path a report's path names, or undefined when quorum cannot place it. The steps, in order: for a SARIF `uri`, a
  * scheme other than `file` or a `file` host other than this machine's is unmapped, and the URI is decoded once; for every path, an
  * absolute one under the scan root loses that prefix and any other absolute one is unmapped, a leading `./` is dropped, a path
- * with an empty, `.` or `..` segment is unmapped, and the scan root's place below the top level is put in front. The result is
- * compared exactly with the diff's paths: never by suffix, and no path is opened. A backslash is a character like any other.
+ * with an empty, `.` or `..` segment is unmapped, and the scan root's place below the top level is put in front. A path that holds a
+ * NUL, a C0 control or DEL, as it is written or once decoded, is unmapped. The result is compared exactly with the diff's paths:
+ * never by suffix, and no path is opened. A backslash is a character like any other.
  */
 export function reportPath(written: string, paths: ReportPaths, kind: 'uri' | 'path'): string | undefined {
   const path = kind === 'uri'
     ? uriPath(written)
     : written
-  if (path === undefined) return undefined
+  if (path === undefined || hasControl(path)) return undefined
   let relative = path
   if (path.startsWith('/')) {
     if (paths.root === undefined || !path.startsWith(`${paths.root}/`)) return undefined

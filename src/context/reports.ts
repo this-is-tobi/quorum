@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
-import { decode, readBounded } from '../config/load.ts'
+import { decode, isPlainObject, readBounded } from '../config/load.ts'
 import type { ResolvedConfig } from '../config/resolve.ts'
 import { isSafeSegment } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
@@ -15,6 +15,27 @@ export interface ReportRequest {
   readonly format: 'sarif' | 'sonarqube'
   readonly path: string
   readonly profile?: string
+}
+
+/** A reader of one format: the report its text holds, less what the caller that read the file adds. */
+type Reader = (text: string, paths: ReportPaths) => Omit<ScannerReport, 'format' | 'profile' | 'sha256'>
+
+/** The reader of each format, as a record so that a format added to `ReportRequest` fails to compile until it has one. */
+const READERS: Readonly<Record<ReportRequest['format'], Reader>> = {
+  sarif: sarifReport,
+  sonarqube: sonarqubeReport,
+}
+
+/**
+ * Whether `request` is a request `readReports` can read, which a request a library caller wrote without types may not be: an object
+ * of data whose `format` is one of the formats there is a reader for, and whose `path` is a string. Its `profile` is not part of the
+ * shape, since the profile a request names is checked against the profiles that run (`reportRequestIssues`).
+ */
+export function isReportRequest(request: unknown): request is ReportRequest {
+  return isPlainObject(request)
+    && typeof request.path === 'string'
+    && typeof request.format === 'string'
+    && Object.hasOwn(READERS, request.format)
 }
 
 /** The size cap in the words the bounded reader says it in. */
@@ -89,9 +110,7 @@ async function readReport(request: ReportRequest, options: { readonly cwd: strin
     format: request.format,
     profile,
     sha256,
-    ...(request.format === 'sarif'
-      ? sarifReport(text.value, options.paths)
-      : sonarqubeReport(text.value, options.paths)),
+    ...READERS[request.format](text.value, options.paths),
   }
 }
 
