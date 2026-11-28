@@ -18,12 +18,12 @@ import { hunksOf, nearChange } from './diff.ts'
 import { issuePath } from './errors.ts'
 import type { ConfigIssue } from './errors.ts'
 import { isRecord } from './output.ts'
-import { MAX_REPORT_BYTES, MAX_REPORTS, MAX_RESULTS, MAX_RUNS, READ_COMMIT, READ_MESSAGE, READ_RULE_ID, READ_RULE_TEXT, READ_SCANNER, READ_SNIPPET, SONARQUBE_SEARCH_CAP } from './reports.ts'
+import { MAX_REPORT_BYTES, MAX_REPORTS, MAX_RESULTS, MAX_RUNS, READ_COMMIT, READ_MESSAGE, READ_RULE_ID, READ_RULE_TEXT, READ_SCANNER, READ_SNIPPET, READER_PROBLEMS, SONARQUBE_SEARCH_CAP, UNREADABLE_PROBLEMS } from './reports.ts'
 import { cleanProse } from './sanitize.ts'
 import { credentialIn } from './secrets.ts'
 import { findingId, rankFingerprint } from './stages/research.ts'
 import type { Ranks } from './stages/research.ts'
-import type { ContextReport, Finding, IncompleteEntry, IssueLevel, LeftOutFile, ReaderProblem, ReportProblem, ReviewSource, ScannerFound, ScannerIssue, ScannerReport } from './types.ts'
+import type { ContextReport, Finding, IncompleteEntry, IssueLevel, LeftOutFile, ReportProblem, ReviewSource, ScannerFound, ScannerIssue, ScannerReport } from './types.ts'
 import { MAX_RULE_ID, MAX_SCANNER, plainText, UNCATEGORIZED, verifyFindings } from './verify.ts'
 
 export { MAX_RULE_ID, MAX_SCANNER }
@@ -279,17 +279,6 @@ function readCommit(stated: readonly string[] | undefined, reviewed: string | un
     : { commit: first, refused: false }
 }
 
-/** The problems that leave nothing of a report used: it is not read, is no report of its format, holds no result list, or is of another commit. */
-const UNREADABLE_PROBLEMS: ReadonlySet<ReportProblem> = new Set<ReportProblem>([
-  'missing',
-  'cannot-read',
-  'not-a-file',
-  'too-large',
-  'not-the-format',
-  'no-results',
-  'another-commit',
-])
-
 /** The count of each outcome of a report that has none yet. */
 function emptyCounts(): Counts {
   return {
@@ -456,6 +445,7 @@ const UNREADABLE_WORDS: Readonly<Partial<Record<ReportProblem, string>>> = {
 const NOT_THE_FORMAT: Readonly<Record<ContextReport['format'], string>> = {
   sarif: 'it is no SARIF 2.1.0 log',
   sonarqube: 'it is no saved api/issues/search response',
+  lcov: 'it is no lcov tracefile',
 }
 
 /** The words of a problem that leaves a report unreadable. */
@@ -690,19 +680,6 @@ export function candidateFindings(profile: string, candidates: readonly Candidat
 
 /** The text a report is refused with when its shape is not the one the readers hand over. */
 const NOT_A_REPORT = 'must be a scanner report as readContext reads it'
-
-/** The problems the readers write, as a list zod reads. */
-export const READER_PROBLEMS = [
-  'missing',
-  'cannot-read',
-  'not-a-file',
-  'too-large',
-  'not-the-format',
-  'no-results',
-  'truncated',
-  'too-many',
-  'scanner-failed',
-] as const satisfies readonly ReaderProblem[]
 
 /** Every problem a report's record can hold, as a list zod reads: the readers' and the four the core finds. */
 export const REPORT_PROBLEMS = [

@@ -1,6 +1,8 @@
+import type { ReaderProblem, ReportProblem } from './types.ts'
+
 /**
- * The bounds a scanner report is read within, which the readers of `src/context/` apply to a report's text and the core
- * applies again to the reports it is handed, so that no number stands in two places.
+ * The bounds a scanner or coverage report is read within, which the readers of `src/context/` apply to a report's text and the core
+ * applies again to the reports it is handed, and the problems those readers write, so that no number or word stands in two places.
  */
 
 /** The most bytes of one report quorum reads: a larger file is refused before it is parsed. */
@@ -35,6 +37,30 @@ export const READ_SNIPPET = 2000
 
 /** The most UTF-16 units of a revision a report states that are handed to the core: a commit is at most 64 hexadecimal digits. */
 export const READ_COMMIT = 64
+
+/** The problems the readers write, as a list zod reads. */
+export const READER_PROBLEMS = [
+  'missing',
+  'cannot-read',
+  'not-a-file',
+  'too-large',
+  'not-the-format',
+  'no-results',
+  'truncated',
+  'too-many',
+  'scanner-failed',
+] as const satisfies readonly ReaderProblem[]
+
+/** The problems that leave nothing of a report used: it is not read, is no report of its format, holds no result list, or is of another commit. */
+export const UNREADABLE_PROBLEMS: ReadonlySet<ReportProblem> = new Set<ReportProblem>([
+  'missing',
+  'cannot-read',
+  'not-a-file',
+  'too-large',
+  'not-the-format',
+  'no-results',
+  'another-commit',
+])
 
 const isHighSurrogate = (unit: number): boolean => unit >= 0xD800 && unit <= 0xDBFF
 

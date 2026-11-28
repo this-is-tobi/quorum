@@ -1848,6 +1848,33 @@ describe('reportGaps', () => {
     ])
   })
 
+  it('says a coverage report that is no tracefile is no lcov tracefile, and a coverage record that was read writes no gap', () => {
+    const lines = {
+      changedFiles: 1,
+      measuredFiles: 0,
+      covered: 0,
+      partial: 0,
+      zero: 0,
+      notMeasured: 1,
+      unmapped: 0,
+      unreadable: 0,
+    }
+    expect(reportGaps({
+      format: 'lcov',
+      status: 'unreadable',
+      problems: ['not-the-format'],
+      lines,
+    }, 2, 'best-practices')).toEqual([
+      { profile: 'best-practices', reason: 'report-unreadable', detail: 'report 2 (lcov) could not be read: it is no lcov tracefile' },
+    ])
+    expect(reportGaps({
+      format: 'lcov',
+      status: 'read',
+      problems: [],
+      lines,
+    }, 2, 'best-practices')).toEqual([])
+  })
+
   it('says the commit a refused report states, and the reviewed one cut at 7 digits', () => {
     const refused = record({
       status: 'unreadable',
