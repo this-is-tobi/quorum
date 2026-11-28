@@ -1,6 +1,6 @@
 # Scanner reports
 
-A scan job that ran before the review, Trivy, Semgrep, CodeQL, ESLint or SonarQube, wrote a report of what it found. `--sarif` and `--sonarqube` hand that report to a review: the issues it lists on the change go to the panel of the profile it names, as candidates, and are judged by the same blind votes as the finder's findings. This page says what quorum reads, the flags, how each format is read, how a path is placed against the change, what the panel sees, and every limit that leaves a gap.
+A scan job that ran before the review, Trivy, Semgrep, CodeQL, ESLint or SonarQube, wrote a report of what it found. `--sarif` and `--sonarqube` hand that report to a review: the issues it lists on the change go to the panel of the profile it names, as candidates, and are judged by the same blind votes as the finder's findings. This page says what quorum reads, the flags, how each format is read, how a path is placed against the change, what the panel sees, every limit that leaves a gap, and the two advisory flags that watch a change for what could silence a scan.
 
 ## What quorum reads, and never runs
 
@@ -149,6 +149,61 @@ Every limit is said as `N of M used` and never read as complete. A report that i
 - **No flag lifts one.** `--allow-incomplete` lifts a gap only when every failed vote behind it failed in passing, and the change's own scan job can cause each of these: a change can crash its scanner, pad a report past its size or plant an entry that cannot be read. A gating profile's gap exits `4` and an advisory profile's is reported and exits nothing: [Exit codes](./10-cli.md#exit-codes). The summary says the fix: `check the report's path, and that the scan job wrote it for the reviewed commit` for an unreadable report, `see the gap in the report` for a partial one and `raise maxScannerIssues` for a cap.
 - **Not a gap:** an issue on a file the change does not touch, on a line it does not touch, on a file the review already lists as left out with its own gap, or one its scanner or a person closed. Each is counted and none is read as a failure.
 - **The limit of the scan itself.** The scan job is the change's: it can leave an issue out of its report, and a dismissal cannot restore an issue that is not there, and a report that states no commit can be stale. A candidate judged by the panel is as strong as the panel; the report only says where a scanner looked: [Threat model](../30-security/10-threat-model.md).
+
+## Suppressions
+
+A change can silence a scanner without touching the code a scanner reads: it adds a comment the scanner takes as an order to skip a line, or it edits the file that lists what the scanner skips. Quorum reads both from the diff, by code, before any model sees it, and raises an advisory flag for each. A flag is a hint for a person who reads the result: it changes no verdict, no gap and no exit code, and no model is told of it.
+
+- **`suppression-added`** is raised for a file with an added line that holds a suppression marker, at the first such line, and counts them: `flag: suppression-added at "src/db.js":12 (nosemgrep on 1 added line(s))`. The marker is matched in any letter case and with no letter, digit or `_` on either side, so `# NoSemgrep` is one and `nosecure` and `my_noqa` are not. The detail names the markers as the list below writes them, in the order they first stand in the file, at most eight and then `and <k> more`, and quotes nothing of the line. A removed or a context line raises none: only the lines a change adds are read.
+- **`scanner-config-edited`** is raised for a section of the diff that edits, renames, copies, adds or deletes an ignore or config file of a scanner, at the section's own path and with no line: `flag: scanner-config-edited at ".trivyignore" (edits Trivy's ignore or config file)`. The detail names the first scanner of the list below that the section names, or, for the coverage tools, `edits the coverage tools' ignore or config file`.
+- **A CI workflow** raises `scanner-config-edited` too, but only while the review reads a report, a scanner's or a coverage report's: `edits a CI workflow while the review reads a scanner or coverage report`. The scan job and the test job run in a workflow, so a change to one can stop a job from writing the report this review reads, or leave out what it says. A review that reads no report has no job to protect, so it raises none for a workflow.
+
+### What each flag looks for
+
+| Marker | Read by |
+| --- | --- |
+| `eslint-disable-next-line`, `eslint-disable-line`, `eslint-disable` | ESLint |
+| `nosemgrep` | Semgrep |
+| `NOSONAR` | SonarQube |
+| `@SuppressWarnings` | The Java annotation analyzers read |
+| `nolint` | golangci-lint |
+| `nosec` | gosec and Bandit |
+| `noqa` | flake8 and Ruff |
+| `pylint: disable` | Pylint |
+| `rubocop:disable` | RuboCop |
+| `phpcs:ignore` | PHP_CodeSniffer |
+| `@phpstan-ignore` | PHPStan |
+| `gitleaks:allow` | gitleaks |
+| `pragma: allowlist secret` | detect-secrets |
+| `checkov:skip` | Checkov |
+| `trivy:ignore` | Trivy |
+| `kics-scan ignore` | KICS |
+| `hadolint ignore` | hadolint |
+
+A longer marker is matched first, so `eslint-disable-next-line` is named once and `eslint-disable`, which it contains, is not named beside it.
+
+| Scanner | Files, in any directory unless a path is given |
+| --- | --- |
+| Trivy | `.trivyignore`, `.trivyignore.yaml`, `trivy.yaml`, `trivy.yml` |
+| Semgrep | `.semgrepignore`, `.semgrep.yml`, `.semgrep.yaml`, and what is in a `.semgrep` directory |
+| SonarQube | `sonar-project.properties`, `.sonarcloud.properties` |
+| ESLint | `eslint.config.*`, `.eslintrc*`, `.eslintignore` |
+| CodeQL | `.github/codeql/codeql-config.yml`, `.github/codeql/codeql-config.yaml`, from the top of the repository |
+| gitleaks | `.gitleaks.toml`, `.gitleaksignore` |
+| golangci-lint | `.golangci.*` |
+| hadolint | `.hadolint.yaml`, `.hadolint.yml` |
+| Checkov | `.checkov.yaml`, `.checkov.yml` |
+| Snyk | `.snyk` |
+| The coverage tools | `.nycrc*`, `.c8rc*`, `.coveragerc`, `codecov.yml`, `.codecov.yml` |
+| A CI workflow, while a report is read | `.github/workflows/*.yml` and `.github/workflows/*.yaml`, from the top of the repository, and `.gitlab-ci.yml` |
+
+### What a flag is not
+
+- **A hint, never a defense.** A marker split across two lines, a tool that reads a marker under another spelling, a file a tool is told to read by a flag, an ignore file under another name, and a scanner this list lacks are all missed. A flag says where a person should look, and a change that raises none is not thereby clean.
+- **A path review raises neither.** It reviews the files of a commit, not a change: its diff is written with every file as an added one, so nothing was added or edited, and a flag on each marker and each scanner file of the tree would bury the review's other flags. Its other flags are as they always were: [The files at a commit](./15-sources.md#the-files-at-a-commit).
+- **What they add to a report.** A marker is no evidence that a scanner skipped the line, and a scan with no marker may still miss an issue: the report says what the scanner found, and these flags say what the change did to the scanner's inputs. Read together they show a person that a report's silence may be the change's own doing: [Suppression markers and ignore files](../30-security/10-threat-model.md#suppression-markers-and-ignore-files).
+- **A suppression in a report is not honoured either.** A SARIF result that a suppression marks is a candidate all the same, and its suppression is recorded and never obeyed: [Reading a SARIF log](#reading-a-sarif-log). The same holds for the ignore files above: quorum never reads one to drop an issue.
+- **The same words everywhere.** Both flags are in `meta.flags` with the other advisory flags, after the guideline flags of the review (the `scanner-config-edited` ones last), in a `flag` event and in the `flag:` line, the text report, the Markdown summary and the MCP result: [Advisory flags](../30-security/30-output-handling.md#advisory-flags). The JSON holds the two codes: [A flag](../95-reference/20-json-result.md#a-flag).
 
 ## Next
 

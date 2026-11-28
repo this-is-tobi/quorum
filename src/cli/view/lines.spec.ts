@@ -496,6 +496,22 @@ describe('renderEvent', () => {
     })).toBe('flag: hidden-characters at "a\\nb.js" (the file name holds U+000A)')
   })
 
+  it('writes the flags of a suppression marker and of a scanner\'s config file as every flag is written', () => {
+    expect(renderEvent({
+      type: 'flag',
+      flag: {
+        code: 'suppression-added',
+        file: 'src/db.js',
+        line: 12,
+        detail: 'nosemgrep on 1 added line(s)',
+      },
+    })).toBe('flag: suppression-added at "src/db.js":12 (nosemgrep on 1 added line(s))')
+    expect(renderEvent({
+      type: 'flag',
+      flag: { code: 'scanner-config-edited', file: '.trivyignore', detail: 'edits Trivy\'s ignore or config file' },
+    })).toBe('flag: scanner-config-edited at ".trivyignore" (edits Trivy\'s ignore or config file)')
+  })
+
   it('names a flag\'s profile', () => {
     expect(renderEvent({
       type: 'flag',

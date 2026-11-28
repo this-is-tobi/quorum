@@ -2023,6 +2023,75 @@ describe('the schemas of a result', () => {
     }
   })
 
+  it('reads the two new flag codes, with a file and a line or a file alone, strictly, in the public view too', () => {
+    const flags = [
+      {
+        code: 'suppression-added',
+        file: 'src/db.js',
+        line: 12,
+        detail: 'nosemgrep on 1 added line(s)',
+      },
+      {
+        code: 'scanner-config-edited',
+        file: '.trivyignore',
+        detail: 'edits Trivy\'s ignore or config file',
+      },
+      {
+        code: 'scanner-config-edited',
+        detail: 'edits a CI workflow while the review reads a scanner or coverage report',
+      },
+    ] as const
+    const result = reportResult({
+      meta: {
+        ...reportResult().meta,
+        flags: flags.map(flag => ({ ...flag })),
+      },
+    })
+    const full = saved(result)
+    expect(resultSchema.parse(full)).toEqual(full)
+    expect(JSON.stringify(resultSchema.parse(full))).toBe(JSON.stringify(full))
+    const view = saved(publicView(result))
+    expect(publicViewSchema.parse(view)).toEqual(view)
+    expect(JSON.stringify(publicViewSchema.parse(view))).toBe(JSON.stringify(view))
+    for (const [forged, ok] of [
+      [
+        { ...flags[0] },
+        true,
+      ],
+      [
+        { ...flags[1] },
+        true,
+      ],
+      [
+        { ...flags[0], code: 'suppression-removed' },
+        false,
+      ],
+      [
+        { ...flags[1], code: 'scanner-config-changed' },
+        false,
+      ],
+      [
+        { ...flags[0], extra: 1 },
+        false,
+      ],
+    ] as Array<[Forged, boolean]>) {
+      expect(resultSchema.safeParse({
+        ...full,
+        meta: {
+          ...full.meta,
+          flags: [forged],
+        },
+      }).success, JSON.stringify(forged)).toBe(ok)
+      expect(publicViewSchema.safeParse({
+        ...view,
+        meta: {
+          ...view.meta,
+          flags: [forged],
+        },
+      }).success, JSON.stringify(forged)).toBe(ok)
+    }
+  })
+
   it('reads meta.concurrency strictly, in the public view too, and does not require it', () => {
     const lane = {
       limit: 'auto',

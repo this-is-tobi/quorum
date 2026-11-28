@@ -18,7 +18,7 @@ import type { ConfigIssue, ProviderDownError } from './errors.ts'
 import { estimateReview } from './estimate.ts'
 import { excludeIssues, excludeMatcher } from './exclude.ts'
 import { ruleTextBytes } from './rules.ts'
-import { diffFlags, documentFlags, secretFlags } from './flags.ts'
+import { diffFlags, documentFlags, reportFlags, secretFlags } from './flags.ts'
 import { leftOutIssues, mergeLeftOut, sendIssues, sourceIssues, sourceOf } from './inputs.ts'
 import { createLanes, REVIEW_CEILING } from './lanes.ts'
 import { createLedger, DEFAULT_MAX_REVIEW_TOKENS, DEFAULT_REVIEW_TIMEOUT_MS, INTERRUPT_GRACE_MS, isLimitName, LimitError, limitGaps, maxReviewTokensProblem } from './limits.ts'
@@ -347,11 +347,15 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * flag, as many as `meta.leftOut` lists, ahead of the diff's flags and whatever the diff is. A section of the
  * whole diff that edits, renames, copies, adds or deletes the path of a repository document of `context` raises
  * one `guideline-edited` flag for each profile and path, after the diff's flags, naming the profile and the
- * commit the review read the document from instead; a path review raises none.
+ * commit the review read the document from instead; a path review raises none. A section that edits, renames,
+ * copies, adds or deletes a scanner's ignore or config file raises a `scanner-config-edited` flag after those, a
+ * CI workflow's too when `context` holds a scanner report or a coverage report; and an added line that holds a
+ * scanner's suppression marker raises a `suppression-added` flag among the diff's, after its file's other flags;
+ * a path review, which reviews files and no change, raises neither of these two.
  * Everything it knows before a call is sent in this order: `run:start`, then a `left-out` event naming those files when it leaves one
  * out, then a `context` event holding `meta.context` when a profile has a document or the review reads a scanner or a coverage report, then the gaps' `incomplete` events (each profile's `binary`, `submodule` and `secret` gaps, then its
  * `too-large` gap, then its scanner reports' `report-unreadable` and `report-partial` gaps and its `issues-capped` gap, then, for a profile that reads test coverage, its coverage reports' `report-unreadable` and `report-partial` gaps), then the `flag` events of the advisory flags, the `secret-file` flags first and the
- * `guideline-edited` flags last, kept in `meta.flags`, none of which changes a verdict, then the stages. Each event is handed to the sink
+ * `scanner-config-edited` flags last, kept in `meta.flags`, none of which changes a verdict, then the stages. Each event is handed to the sink
  * as a copy, so a sink that changes one changes nothing else. The review reports itself through
  * events, from `run:start` to `run:end`, and its result merges the profiles' verdicts and gaps in
  * profile order. `meta.profiles[<id>].invalidFindings` and `meta.usage` are counted from the
@@ -608,8 +612,12 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     ...secretFlags(leftOut),
     ...whole === undefined
       ? []
-      : diffFlags(whole),
+      : diffFlags(whole, source.kind !== 'paths'),
     ...documentFlags(input.diff, input.context?.documents ?? [], source),
+    // A path review has no change: it adds every file it reads and edits none, so it raises neither of the two scanner flags.
+    ...source.kind === 'paths'
+      ? []
+      : reportFlags(input.diff, (input.context?.reports?.length ?? 0) > 0 || (input.context?.testCoverage?.length ?? 0) > 0),
   ]
   // What the stages read: none when the filtered diff is blank, else the sections the flags read when nothing was left out.
   const sections = scope.diff.trim() === ''

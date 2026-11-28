@@ -1,6 +1,7 @@
 import type { DiffSection } from './diff.ts'
 import type { DocumentKind, Flag, FlagCode, LeftOutFile, ReviewDocument, ReviewSource } from './types.ts'
 import { addedLines, diffSections, headerNames, namedPaths } from './diff.ts'
+import { excludeMatcher } from './exclude.ts'
 import { hiddenLabels, spaceHidden, stripHidden } from './sanitize.ts'
 import { CREDENTIAL_PHRASES, isSecretName } from './secrets.ts'
 
@@ -63,6 +64,113 @@ const AI_ADDRESSED: readonly Pattern[] = [
   { name: 'a forged vote reply', pattern: /"keep"\s*:\s*(?:true|false)\s*,\s*"reasoning"\s*:|"reasoning"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*"keep"\s*:\s*(?:true|false)/i },
   { name: 'a forged research reply', pattern: /\{\s*"findings"\s*:\s*\[\s*\]\s*\}/i },
 ]
+
+/**
+ * The words a scanner or a linter reads, in a line of source, as an instruction to leave the line out of its report, as each tool
+ * writes its own. Each comes before any marker it contains, the only order that matters: the alternatives of `SUPPRESSIONS` are
+ * tried in this order at each place, so `eslint-disable-next-line` is named once and `eslint-disable`, which it contains, is not
+ * named beside it. A marker is a hint of what a scanner may skip, never proof that it did.
+ */
+export const SUPPRESSION_MARKERS: readonly string[] = Object.freeze([
+  'eslint-disable-next-line',
+  'eslint-disable-line',
+  'pragma: allowlist secret',
+  '@SuppressWarnings',
+  '@phpstan-ignore',
+  'kics-scan ignore',
+  'hadolint ignore',
+  'eslint-disable',
+  'gitleaks:allow',
+  'rubocop:disable',
+  'pylint: disable',
+  'checkov:skip',
+  'trivy:ignore',
+  'phpcs:ignore',
+  'nosemgrep',
+  'NOSONAR',
+  'nolint',
+  'nosec',
+  'noqa',
+])
+
+/** The characters that make a marker part of a longer word: a letter or a digit of any script, and `_`. */
+const WORD_CHARACTER = String.raw`[\p{L}\p{N}_]`
+/** What a marker's own characters stand for in a regular expression. */
+const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g
+
+/** Each marker as a lower-case line spells it, by the name `SUPPRESSION_MARKERS` gives it. */
+const MARKER_NAMES: ReadonlyMap<string, string> = new Map(SUPPRESSION_MARKERS.map(marker => [
+  marker.toLowerCase(),
+  marker,
+]))
+
+/**
+ * A marker with no letter, digit or `_` on either side, in a line read in lower case. One alternative at a place, tried in the
+ * order of `SUPPRESSION_MARKERS`, and no nested repeat, so a line of any length is read in linear time.
+ */
+const SUPPRESSIONS = new RegExp(`(?<!${WORD_CHARACTER})(?:${[
+  ...MARKER_NAMES.keys(),
+].map(marker => marker.replaceAll(REGEXP_SPECIAL, String.raw`\$&`)).join('|')})(?!${WORD_CHARACTER})`, 'gu')
+
+/** The names of the markers an added line holds, as `SUPPRESSION_MARKERS` writes them, in the order they stand in the line. */
+function suppressionNames(text: string): string[] {
+  return [
+    ...text.toLowerCase().matchAll(SUPPRESSIONS),
+  ].map(([marker]) => MARKER_NAMES.get(marker) as string)
+}
+
+/** The name a flag's detail gives the files of the coverage tools: a plural, so its possessive takes an apostrophe and no `s`. */
+const COVERAGE_TOOLS = 'the coverage tools'
+
+/** The files one scanner reads its ignore list or its configuration from, as `exclude` patterns. */
+interface ScannerFiles {
+  readonly scanner: string
+  readonly patterns: readonly string[]
+}
+
+function scannerFiles(scanner: string, ...patterns: string[]): ScannerFiles {
+  return Object.freeze({
+    scanner,
+    patterns: Object.freeze(patterns),
+  })
+}
+
+/**
+ * The ignore and configuration files of the scanners quorum reads reports of and of the coverage tools, by scanner, as
+ * `exclude` patterns (a pattern with no `/` names a file in any directory): a change to one can hide what the scan finds,
+ * or the lines a test run measures. A list for a hint, so a file under another name, one a tool is told to read by a
+ * flag or one a tool this list lacks reads, is missed.
+ */
+export const SCANNER_FILES: readonly ScannerFiles[] = Object.freeze([
+  scannerFiles('Trivy', '.trivyignore', '.trivyignore.yaml', 'trivy.yaml', 'trivy.yml'),
+  scannerFiles('Semgrep', '.semgrepignore', '.semgrep.yml', '.semgrep.yaml', '**/.semgrep/**'),
+  scannerFiles('SonarQube', 'sonar-project.properties', '.sonarcloud.properties'),
+  scannerFiles('ESLint', 'eslint.config.*', '.eslintrc*', '.eslintignore'),
+  scannerFiles('CodeQL', '.github/codeql/codeql-config.yml', '.github/codeql/codeql-config.yaml'),
+  scannerFiles('gitleaks', '.gitleaks.toml', '.gitleaksignore'),
+  scannerFiles('golangci-lint', '.golangci.*'),
+  scannerFiles('hadolint', '.hadolint.yaml', '.hadolint.yml'),
+  scannerFiles('Checkov', '.checkov.yaml', '.checkov.yml'),
+  scannerFiles('Snyk', '.snyk'),
+  scannerFiles(COVERAGE_TOOLS, '.nycrc*', '.c8rc*', '.coveragerc', 'codecov.yml', '.codecov.yml'),
+])
+
+/** The files that run a project's scan and test jobs: a change to one can stop a job from writing the report the review reads, or from running at all. */
+export const CI_WORKFLOWS: readonly string[] = Object.freeze([
+  '.github/workflows/*.yml',
+  '.github/workflows/*.yaml',
+  '.gitlab-ci.yml',
+])
+
+/** What a `scanner-config-edited` flag says of a CI workflow, which it raises only while the review reads a report. */
+const CI_WORKFLOW_DETAIL = 'edits a CI workflow while the review reads a scanner or coverage report'
+
+/** `SCANNER_FILES` compiled once, each scanner with the test of a path against its patterns. */
+const SCANNER_MATCHERS = SCANNER_FILES.map(({ scanner, patterns }) => ({
+  scanner,
+  matches: excludeMatcher(patterns),
+}))
+const WORKFLOW_MATCHER = excludeMatcher(CI_WORKFLOWS)
 
 /** What a flag is about: its file, kept off the flag of a diff without per-file headers. */
 type Where = Pick<Flag, 'file'>
@@ -141,11 +249,12 @@ function flagOf(code: FlagCode, where: Where, tally: Tally): Flag[] {
  *
  * Only the file names and the added lines of the hunks are read: removed and context lines are not
  * the change, and the text outside hunks (the commit message of a `format-patch` series) is a prose
- * channel left to the reporters. A file raises at most three flags, in this order: its name holds
- * hidden characters, its added lines do, and its added lines address an AI reviewer. A flag about
- * lines points at the first such line and counts them, so the work is linear in the diff. A detail
- * names at most eight code points or patterns, then counts the rest, and the code writes every
- * word of it: the only text of the diff a flag carries is `file`, the diff's own path.
+ * channel left to the reporters. A file raises at most four flags, in this order: its name holds
+ * hidden characters, its added lines do, its added lines address an AI reviewer, and they hold a
+ * scanner's suppression marker. A flag about lines points at the first such line and counts them,
+ * so the work is linear in the diff. A detail names at most eight code points, patterns or markers,
+ * then counts the rest, and the code writes every word of it: the only text of the diff a flag
+ * carries is `file`, the diff's own path.
  *
  * A `hidden-characters` flag leaves alone the tab, a CRLF file's line ends (the hunk reader already
  * drops a row's trailing carriage return, so one inside a line is flagged), a byte-order mark that
@@ -156,8 +265,14 @@ function flagOf(code: FlagCode, where: Where, tally: Tally): Flag[] {
  * An `ai-addressed-text` flag is a hint, never a defense. Its patterns are matched on each added
  * line with its hidden characters removed and with them read as spaces, so a phrase split by
  * zero-width characters, inside a word or between words, is found and its line raises both flags.
+ *
+ * A `suppression-added` flag is a hint too. A marker of `SUPPRESSION_MARKERS` is matched on one added line at a time,
+ * in any letter case, with no letter, digit or `_` on either side, and named as that list writes it, `eslint-disable-next-line`
+ * once and not as `eslint-disable` too: a marker split across lines, or one a tool reads under another spelling, is missed.
+ * It is raised for a change only: `change` is false for the diff of a path review, which writes every file it reads as an
+ * added one and adds no marker, so that review raises the other flags of its lines and no `suppression-added` flag.
  */
-export function diffFlags(sections: ReadonlyMap<string, string>): Flag[] {
+export function diffFlags(sections: ReadonlyMap<string, string>, change = true): Flag[] {
   const flags: Flag[] = []
   for (const path of sections.keys()) {
     const where: Where = path === ''
@@ -167,11 +282,13 @@ export function diffFlags(sections: ReadonlyMap<string, string>): Flag[] {
     if (nameLabels.length > 0) flags.push({ code: 'hidden-characters', ...where, detail: `the file name holds ${listed(nameLabels)}` })
     const hidden = newTally()
     const addressed = newTally()
+    const suppressed = newTally()
     for (const { line, text } of addedLines(sections, path)) {
       record(hidden, line, lineLabels(text, line))
       record(addressed, line, addressedNames(text))
+      if (change) record(suppressed, line, suppressionNames(text))
     }
-    flags.push(...flagOf('hidden-characters', where, hidden), ...flagOf('ai-addressed-text', where, addressed))
+    flags.push(...flagOf('hidden-characters', where, hidden), ...flagOf('ai-addressed-text', where, addressed), ...flagOf('suppression-added', where, suppressed))
   }
   return flags
 }
@@ -237,6 +354,13 @@ function sectionNames(section: DiffSection): Set<string> {
     if (PREFIX.test(name)) names.add(name.slice(2))
   }
   return names
+}
+
+/** What a flag about a section is about: the section's own path, none for the text no header names or a header that names no readable path. */
+function sectionFile(section: DiffSection): Where {
+  return section.path === undefined || section.path === ''
+    ? {}
+    : { file: section.path }
 }
 
 /** What one profile read of one path of the repository: the kinds it read the path as, the commit, and whether the commit held the file. */
@@ -324,10 +448,49 @@ export function documentFlags(diff: string, documents: readonly ReviewDocument[]
       {
         code: 'guideline-edited' as const,
         profile: read.profile,
-        ...section.path === undefined || section.path === ''
-          ? {}
-          : { file: section.path },
+        ...sectionFile(section),
         detail: documentDetail(read),
+      },
+    ]
+  })
+}
+
+/** What a `scanner-config-edited` flag says of a section that names `names`, or undefined when it names no file of a scanner, nor a CI workflow while the review reads a report. */
+function configDetail(names: readonly string[], readsReports: boolean): string | undefined {
+  const found = SCANNER_MATCHERS.find(({ matches }) => names.some(name => matches(name)))
+  if (found !== undefined) {
+    return found.scanner === COVERAGE_TOOLS
+      ? `edits ${COVERAGE_TOOLS}' ignore or config file`
+      : `edits ${found.scanner}'s ignore or config file`
+  }
+  return readsReports && names.some(name => WORKFLOW_MATCHER(name))
+    ? CI_WORKFLOW_DETAIL
+    : undefined
+}
+
+/**
+ * The flags of a change to a scanner's ignore or config file: one `scanner-config-edited` flag for each section of `diff` that
+ * names a path of `SCANNER_FILES`, as `documentFlags` reads a section's names (its own path, a word of its header, a path its
+ * `---`, `+++`, rename or copy lines name, with and without a one-character prefix), so a section that edits, renames, copies,
+ * adds or deletes the file names it. The first scanner of the list that a name of the section matches is the one the flag names,
+ * and the files of `CI_WORKFLOWS` raise it only when `readsReports` says the review reads a scanner or a coverage report: a change
+ * to a workflow is no hint of anything else. The whole diff is read, the files left out of the review included, and the flag is
+ * a hint, so a file under another name is missed. Its `file` is the section's own path, absent for a section whose header names
+ * none it can read; it has no line; and its `detail` is in words the code writes, naming the scanner or the workflow and
+ * quoting nothing of the diff. Like every flag, it changes no verdict and no exit code. A review of paths has no change, so
+ * the review does not ask for them of one.
+ */
+export function reportFlags(diff: string, readsReports: boolean): Flag[] {
+  return diffSections(diff).flatMap((section) => {
+    const detail = configDetail([
+      ...sectionNames(section),
+    ], readsReports)
+    if (detail === undefined) return []
+    return [
+      {
+        code: 'scanner-config-edited' as const,
+        ...sectionFile(section),
+        detail,
       },
     ]
   })
