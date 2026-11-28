@@ -1041,6 +1041,18 @@ describe('agentResult', () => {
         { code: 'made-up', detail: 'x' },
       ],
     })).toBe(true)
+    // The two codes of a scanner report's flags are written, so the agent's schema reads them.
+    expect(refused({
+      flags: [
+        {
+          code: 'suppression-added',
+          file: 'a.js',
+          line: 1,
+          detail: 'nosec on 1 added line(s)',
+        },
+        { code: 'scanner-config-edited', detail: 'edits a CI workflow while the review reads a scanner or coverage report' },
+      ],
+    })).toBe(false)
     expect(refused({
       leftOut: {
         ...good.leftOut,

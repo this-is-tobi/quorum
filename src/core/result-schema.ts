@@ -366,6 +366,8 @@ export const flagCode = z.enum([
   'ai-addressed-text',
   'secret-file',
   'guideline-edited',
+  'suppression-added',
+  'scanner-config-edited',
 ])
 const flag = z.strictObject({
   code: flagCode,

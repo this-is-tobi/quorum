@@ -656,8 +656,12 @@ export interface CoverageEntry {
   left?: LeftRange[]
 }
 
-/** What an advisory flag points at: hidden characters, text addressed to an AI reviewer, a file held back or skipped as a secret, by its name or a credential it holds, or a change that edits a document its review read from the repository. */
-export type FlagCode = 'hidden-characters' | 'ai-addressed-text' | 'secret-file' | 'guideline-edited'
+/**
+ * What an advisory flag points at: hidden characters, text addressed to an AI reviewer, a file held back or skipped as a secret, by its name or a credential it holds,
+ * a change that edits a document its review read from the repository, an added line that holds a scanner's suppression marker, or a change to a scanner's ignore or
+ * config file (a CI workflow too, while the review reads a scanner or a coverage report).
+ */
+export type FlagCode = 'hidden-characters' | 'ai-addressed-text' | 'secret-file' | 'guideline-edited' | 'suppression-added' | 'scanner-config-edited'
 
 /**
  * An advisory signal the harness read by code, before any model saw it, from the diff, from the files
@@ -668,9 +672,9 @@ export interface Flag {
   code: FlagCode
   /** The profile the flag is about, for a flag about one: a `guideline-edited` flag. Absent for every other. */
   profile?: string
-  /** The diff's own path for the file, or the path of a file held back or skipped as a secret; absent for a diff without per-file headers, for the text no header names, and for a `guideline-edited` flag of a section whose header names no readable path. */
+  /** The diff's own path for the file, or the path of a file held back or skipped as a secret; absent for a diff without per-file headers, for the text no header names, and for a `guideline-edited` or `scanner-config-edited` flag of a section whose header names no readable path. */
   file?: string
-  /** The first added line, in the new file, the flag is about; absent when it is about the file name, and for a `secret-file` or a `guideline-edited` flag. */
+  /** The first added line, in the new file, the flag is about; absent when it is about the file name, and for a `secret-file`, a `guideline-edited` or a `scanner-config-edited` flag. */
   line?: number
   /** What was found, in words the code wrote: code points or the names of patterns, never text of the diff. */
   detail: string
