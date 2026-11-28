@@ -17,6 +17,8 @@ pids
 # Coverage directory used by tools like istanbul
 coverage
 *.lcov
+# The lcov reader's fixtures are tracefiles the tools' own shapes are read from
+!src/context/fixtures/*.lcov
 
 # Dependency directories
 node_modules/

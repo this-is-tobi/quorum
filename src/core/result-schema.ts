@@ -408,13 +408,27 @@ const reportIssues = z.strictObject({
   notRead: count.optional(),
 })
 
+/** The counts of a coverage report's record: its changed files, how many it lists, its changed lines by state, and the file records it could not place or read. */
+const reportLines = z.strictObject({
+  changedFiles: count,
+  measuredFiles: count,
+  covered: count,
+  partial: count,
+  zero: count,
+  notMeasured: count,
+  unmapped: count,
+  unreadable: count,
+})
+
 /**
- * What a review recorded of one scanner report (`ContextReport`): its format, the profile it is read for, a scanner's name within the
- * cap the core keeps, the commit it states as a prefix of 7 to 64 lower-case digits, the hash of its bytes, its status and problems from
- * the closed lists, and the counts of its issues' outcomes. It never holds a path, a file name or a text of the report.
+ * What a review recorded of one scanner or coverage report (`ContextReport`): its format, the profile a scanner report is read for, a
+ * scanner's name within the cap the core keeps, the commit it states as a prefix of 7 to 64 lower-case digits, the hash of its bytes, its
+ * status and problems from the closed lists, and the counts of a scanner report's issues' outcomes or of a coverage report's lines.
+ * A coverage report (`lcov`) holds its `lines` and no `profile` and no `issues`, and no other report holds `lines`. It never holds a
+ * path, a file name or a text of the report.
  */
 const contextReport = z.strictObject({
-  format: z.enum(['sarif', 'sonarqube']),
+  format: z.enum(['sarif', 'sonarqube', 'lcov']),
   profile: profileId.optional(),
   scanner: z.string().max(MAX_SCANNER).optional(),
   commit: z.string().regex(REPORT_COMMIT).optional(),
@@ -422,6 +436,19 @@ const contextReport = z.strictObject({
   status: z.enum(['read', 'partial', 'unreadable']),
   problems: z.array(z.enum(REPORT_PROBLEMS)),
   issues: reportIssues.optional(),
+  lines: reportLines.optional(),
+}).superRefine((report, context) => {
+  const coverage = report.format === 'lcov'
+  const refuse = (field: string, message: string): void => {
+    context.addIssue({
+      code: 'custom',
+      path: [field],
+      message,
+    })
+  }
+  if (coverage !== (report.lines !== undefined)) refuse('lines', 'is held by a coverage report alone, and by every one')
+  if (coverage && report.profile !== undefined) refuse('profile', 'is held by a scanner report alone')
+  if (coverage && report.issues !== undefined) refuse('issues', 'is held by a scanner report alone')
 })
 
 /** What a review read as policy and as scanner reports: every document it sent, in the order it sent them, and every report it read, in the order it was given. */

@@ -379,6 +379,126 @@ describe('the schemas of a result', () => {
     }
   })
 
+  it('reads a coverage report\'s record, which holds its lines and no profile and no issues, and refuses a record that mixes the two kinds', () => {
+    const lines = {
+      changedFiles: 2,
+      measuredFiles: 1,
+      covered: 2,
+      partial: 1,
+      zero: 1,
+      notMeasured: 2,
+      unmapped: 0,
+      unreadable: 0,
+    }
+    const coverage = {
+      format: 'lcov',
+      sha256: 'a'.repeat(64),
+      status: 'read',
+      problems: [],
+      lines,
+    } as const
+    const holding = (reports: Forged[]): Forged => saved(reportResult({
+      meta: {
+        ...reportMeta(),
+        context: { documents: [], reports: reports as ContextReport[] },
+      },
+    }))
+    const full = holding([
+      contextReport(),
+      coverage,
+    ])
+    expect(resultSchema.parse(full)).toEqual(full)
+    expect(JSON.stringify(resultSchema.parse(full))).toBe(JSON.stringify(full))
+    const view = saved(publicView(full as QuorumResult))
+    expect(publicViewSchema.parse(view)).toEqual(view)
+    expect(view.meta.context.reports[1]).toEqual(coverage)
+    expect(resultSchema.safeParse(holding([
+      {
+        ...coverage,
+        status: 'unreadable',
+        problems: ['not-the-format'],
+      },
+    ])).success).toBe(true)
+    const { sha256: _hash, ...unhashed } = coverage
+    expect(resultSchema.safeParse(holding([unhashed])).success).toBe(true)
+    const pathsOf = (reports: Forged[]): string[] => resultSchema.safeParse(holding(reports)).error?.issues.map(issue => issue.path.join('.')) ?? []
+    const at = (field: string): string => `meta.context.reports.0.${field}`
+    const { unreadable: _unreadable, ...short } = lines
+    expect(pathsOf([
+      { ...coverage, profile: 'security' },
+    ])).toEqual([
+      at('profile'),
+    ])
+    expect(pathsOf([
+      { ...coverage, issues: contextReport().issues },
+    ])).toEqual([
+      at('issues'),
+    ])
+    expect(pathsOf([
+      { ...coverage, lines: undefined },
+    ])).toEqual([
+      at('lines'),
+    ])
+    expect(pathsOf([
+      {
+        ...contextReport(),
+        lines,
+      },
+    ])).toEqual([
+      at('lines'),
+    ])
+    expect(pathsOf([
+      {
+        ...contextReport(),
+        format: 'lcov',
+      },
+    ])).toEqual([
+      at('lines'),
+      at('profile'),
+      at('issues'),
+    ])
+    expect(pathsOf([
+      {
+        ...coverage,
+        lines: { ...lines, covered: -1 },
+      },
+    ])).toEqual([
+      at('lines.covered'),
+    ])
+    expect(pathsOf([
+      {
+        ...coverage,
+        lines: { ...lines, notMeasured: 1.5 },
+      },
+    ])).toEqual([
+      at('lines.notMeasured'),
+    ])
+    expect(pathsOf([
+      {
+        ...coverage,
+        lines: { ...lines, changedFiles: '2' },
+      },
+    ])).toEqual([
+      at('lines.changedFiles'),
+    ])
+    expect(pathsOf([
+      { ...coverage, lines: short },
+    ])).toEqual([
+      at('lines.unreadable'),
+    ])
+    expect(pathsOf([
+      {
+        ...coverage,
+        lines: { ...lines, path: 'coverage/lcov.info' },
+      },
+    ])).toEqual([
+      at('lines'),
+    ])
+    expect(pathsOf([
+      { ...coverage, path: 'coverage/lcov.info' },
+    ])).toEqual(['meta.context.reports.0'])
+  })
+
   it('refuses a public view whose discarded holds a verdict the finder found', () => {
     const found = {
       kind: 'scanner',

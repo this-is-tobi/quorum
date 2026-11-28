@@ -372,6 +372,46 @@ export interface ScannerReport {
 }
 
 /**
+ * What the tests of a project did to one changed line, as a coverage report says it: `covered` (the report lists the line with hits
+ * above 0 and no missed branch), `partial` (hits above 0, and a branch on the line taken 0 times or never evaluated), `zero` (the line
+ * is listed with 0 hits) or `not-measured` (the report lists no hit for the line, or no record of its file). `covered` means a test ran
+ * the line, not that a test checks it.
+ */
+export type LineTestCoverage = 'covered' | 'partial' | 'zero' | 'not-measured'
+
+/** One line a coverage report lists for a file: its number in the new file, its hits, and whether a branch on it was missed. */
+export interface CoverageLine {
+  /** A safe integer of at least 0. */
+  readonly line: number
+  /** A safe integer of at least 0. */
+  readonly hits: number
+  /** A branch on the line was taken 0 times or never evaluated. */
+  readonly missedBranch?: true
+}
+
+/** One file record of a coverage report: the repository path after the path rules, and each line the record lists, as it lists them. */
+export interface CoverageFile {
+  readonly path: string
+  readonly lines: readonly CoverageLine[]
+}
+
+/**
+ * What a reader makes of one coverage report (an lcov tracefile): the files it lists, and what it could say of it as a whole. Its paths
+ * are compared with the diff's and never printed. A file record that could not be read, or whose path could not be placed, is counted
+ * and is no file here.
+ */
+export interface CoverageReport {
+  /** The SHA-256 of the file's bytes as read: 64 lowercase hexadecimal digits. */
+  readonly sha256?: string
+  readonly problems: readonly ReaderProblem[]
+  /** The file records the reader could not read: a line or a count that is no safe non-negative integer, a record never closed, a row outside any record. */
+  readonly unreadable: number
+  /** The file records whose path the path rules could not place in the repository. */
+  readonly unmapped: number
+  readonly files: readonly CoverageFile[]
+}
+
+/**
  * Where each issue of a scanner's report ended, each issue under exactly one: `held` (its text holds what reads as a credential, or
  * does not settle under the cleaner, so no model was sent it), `unmapped` (its path is none quorum could place), `leftOut` (its file is
  * one the review left out), `notInChange` (its path names no file of the diff, or none), `used` (a candidate the panel judges),
@@ -394,7 +434,7 @@ export type ReportProblem = ReaderProblem | 'another-commit' | 'unreadable-entri
  * `too-large`, `not-the-format`, `no-results` or `another-commit`), `partial` when part of it was not read or not placed, else `read`.
  */
 export interface ContextReport {
-  format: 'sarif' | 'sonarqube'
+  format: 'sarif' | 'sonarqube' | 'lcov'
   /** The id of the profile the report is read for. */
   profile?: string
   /** The scanner's name as the report gives it, cleaned, at most 64 characters. Absent when the report names none, or the name holds a credential. */
@@ -410,6 +450,12 @@ export interface ContextReport {
    * `used`, and `notRead`, the entries the reader did not read (`ScannerReport.notRead`), is there only when it is above 0.
    */
   issues?: Record<IssueOutcome | 'listed' | 'fileLevel', number> & { notRead?: number }
+  /**
+   * A coverage report's counts over the changed lines of the filtered diff, a changed line being an added row's line in the new file:
+   * the changed files (those with an added row), how many of them the report lists, the changed lines by state, and the file records
+   * the reader could not place (`unmapped`) or read (`unreadable`). A coverage report has no `profile` and no `issues`.
+   */
+  lines?: Record<'changedFiles' | 'measuredFiles' | 'covered' | 'partial' | 'zero' | 'notMeasured' | 'unmapped' | 'unreadable', number>
 }
 
 /** A confidence level a kept finding reaches; 'low' only when the policy enables it. */
