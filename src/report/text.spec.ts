@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
-import type { Flag, IncompleteEntry, LeftOutFile, LensVote, PublicView, QuorumResult, ResearchRecord, ReviewSource, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
-import { blankResult, cast, contextDocument, contextReport, dismissedAt, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, reportMeta, reportResult, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, SQLI, TOKEN, UPLOAD } from '../testing/report.ts'
+import type { ContextReport, Flag, IncompleteEntry, LeftOutFile, LensVote, LineTestCoverage, PublicView, QuorumResult, ResearchRecord, ReviewSource, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
+import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, reportMeta, reportResult, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, SQLI, TOKEN, UPLOAD } from '../testing/report.ts'
 import { documentLine } from './lines.ts'
 import { text } from './text.ts'
 import { publicView } from './view.ts'
@@ -1374,5 +1374,113 @@ describe('text', () => {
     const report = lines.indexOf(`  2 sarif "a<U+202E>b${String.fromCharCode(0x5C)}u001b[2J" for security: 2 of 4 issues used (1 file-level); 1 not`)
     expect(report).toBeGreaterThan(0)
     expect(lines[report + 1]).toBe('  in the change; 1 on unchanged lines')
+  })
+
+  /** A result of findings in the files `a.ts`, `b.ts`, `c.ts` and `d.ts` of `security`, which reads a coverage report, one of each state, and one in `e.ts` of a profile that reads none and one in `f.ts` of a profile that read no report. */
+  function coveredResult(): QuorumResult {
+    const finding = (file: string, profile: string, testCoverage?: LineTestCoverage): Verdict => ({
+      ...SQL,
+      // The file's letter, in hexadecimal, makes the finding's id and fingerprint its own.
+      id: file.charCodeAt(0).toString(16).padStart(12, '0'),
+      fingerprint: `${file.charCodeAt(0).toString(16).padStart(16, '0')}:1`,
+      profile,
+      file,
+      line: 10,
+      summary: `claim of ${file}`,
+      ...testCoverage === undefined
+        ? {}
+        : { testCoverage },
+    })
+    return reportResult({
+      kept: [
+        finding('a.ts', 'security', 'zero'),
+        finding('b.ts', 'security', 'partial'),
+        finding('c.ts', 'security', 'covered'),
+        finding('d.ts', 'security', 'not-measured'),
+        // A state a hand-made result gives a finding of a profile that reads none is never written.
+        finding('e.ts', 'naming', 'zero'),
+        finding('f.ts', 'docs'),
+      ],
+      unreviewed: [],
+      meta: {
+        profiles: {
+          security: coverageProfile('read'),
+          naming: coverageProfile(),
+          docs: coverageProfile('none'),
+        },
+        context: {
+          documents: [],
+          reports: [
+            coverageRecord(),
+          ],
+        },
+      },
+    })
+  }
+
+  it('says each finding\'s test coverage under its claim, and nothing for a profile that reads none', () => {
+    const lines = render(coveredResult())
+    expect(lines.filter(line => line.includes('test coverage'))).toEqual([
+      '  test coverage: zero hits',
+      '  test coverage: a missed branch',
+      '  test coverage: covered',
+      '  test coverage: not measured, so it rests on the diff alone',
+    ])
+    // Under its claim: the head, the claim, the line, then the evidence's first row.
+    const at = lines.findIndex(line => line.includes('  a.ts:10  '))
+    expect(lines.slice(at + 1, at + 3)).toEqual([
+      '  claim of a.ts',
+      '  test coverage: zero hits',
+    ])
+    expect(lines[at + 3]).toContain('const sql')
+    // The finding of a profile that reads none, or that read no report, has its claim and its evidence and no line of coverage.
+    for (const file of ['e.ts', 'f.ts']) {
+      const from = lines.findIndex(line => line.includes(`  ${file}:10  `))
+      expect(lines.slice(from + 1, from + 3).map(line => line.trim().split(':')[0])).toEqual([
+        `claim of ${file}`,
+        expect.stringContaining('const sql'),
+      ])
+    }
+    // A public view's report says the same of each finding, and no line passes 80 columns.
+    const findingsOf = (all: string[]): string[] => all.slice(0, all.findIndex(line => line.startsWith('security (fail-on')))
+    expect(findingsOf(render(publicView(coveredResult())))).toEqual(findingsOf(lines))
+    for (const line of lines) expect([...line].length).toBeLessThanOrEqual(80)
+    // The line is quorum's words, so color marks none of it.
+    expect(render(coveredResult(), FINDINGS, true).filter(line => line.includes('test coverage'))).toEqual(lines.filter(line => line.includes('test coverage')))
+  })
+
+  it('writes a coverage report\'s line among the reports, wrapped at 80 columns', () => {
+    /** The `reports:` block of a review that read `reports`, up to `count` lines. */
+    const block = (reports: ContextReport[], count: number): string[] => {
+      const lines = render(reportResult({
+        meta: {
+          context: { documents: [], reports },
+        },
+      }))
+      const at = lines.indexOf('reports:')
+      return lines.slice(at, at + count)
+    }
+    expect(block([
+      coverageRecord(),
+    ], 3)).toEqual([
+      'reports:',
+      '  1 lcov: 3 of 4 changed file(s) measured; 9 changed line(s) with zero hits, 1',
+      '  with a missed branch, 6 not measured, 40 covered',
+    ])
+    expect(block([
+      coverageRecord({
+        status: 'partial',
+        problems: ['unmapped-paths'],
+      }),
+      coverageRecord({
+        status: 'unreadable',
+        problems: ['missing'],
+      }),
+    ], 4)).toEqual([
+      'reports:',
+      '  1 lcov: 3 of 4 changed file(s) measured; 9 changed line(s) with zero hits, 1',
+      '  with a missed branch, 6 not measured, 40 covered; read in part',
+      '  2 lcov: could not be read',
+    ])
   })
 })

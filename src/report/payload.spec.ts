@@ -3,9 +3,10 @@ import { z } from 'zod'
 import type { Outcome } from '../core/outcome.ts'
 import { PROFILE_ID_PATTERN } from '../core/profile.ts'
 import { FINGERPRINT_PATTERN } from '../core/stages/research.ts'
-import type { PublicView, QuorumResult, ReviewSource, Verdict } from '../core/types.ts'
+import type { LineTestCoverage, PublicVerdict, PublicView, QuorumResult, ReviewSource, Verdict } from '../core/types.ts'
 import { codeFree, expectCodeWritten, HOSTILE, RLO } from '../testing/markdown.ts'
-import { blankResult, cast, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, RANGE, reportResult, SCANNED_CONTEXT, scannedResult, SERVED_AS_TWO, SQL, TOKEN, TRIVY } from '../testing/report.ts'
+import { blankResult, cast, coverageProfile, coverageRecord, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, RANGE, reportResult, SCANNED_CONTEXT, scannedResult, SERVED_AS_TWO, SQL, TOKEN, TRIVY } from '../testing/report.ts'
+import { profileMetaOf } from './lines.ts'
 import { summaryMarkdown } from './markdown.ts'
 import { commentBody, payload } from './payload.ts'
 import { publicView } from './view.ts'
@@ -54,6 +55,12 @@ function reviewOf(source: ReviewSource): QuorumResult {
   return reportResult({
     meta: { source },
   })
+}
+
+/** The body `commentBody` writes for the first kept finding of `result`, given the meta of its profile as `payload` gives it. */
+function bodyOfFirst(result: QuorumResult): string {
+  const { kept, meta } = publicView(result)
+  return commentBody(kept[0], profileMetaOf(meta, kept[0]))
 }
 
 /** `reportResult`'s review of `kept` and nothing else, the hostile finding's file among its coverage. */
@@ -199,7 +206,7 @@ describe('payload', () => {
     ].join('\n'))
     expectCodeWritten(trivy.body, `<!-- quorum:finding:v1 ${TRIVY.fingerprint} -->`)
     expectCodeWritten(other.body, '<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 -->')
-    expect(commentBody(publicView(result).kept[0])).toBe(trivy.body)
+    expect(bodyOfFirst(result)).toBe(trivy.body)
   })
 
   it('says a scanner\'s finding is marked suppressed in its comment, after the scanner, with or without file-level, and says it of no other', () => {
@@ -233,6 +240,86 @@ describe('payload', () => {
     expectCodeWritten(comments.get('src/a.js')!.body, `<!-- quorum:finding:v1 ${SQL.fingerprint} -->`)
     // A review that read no report writes the comments it always wrote.
     expect(document(reportResult()).comments.map(({ body }) => body).join('\n')).not.toContain('suppressed')
+  })
+
+  it('ends a finding\'s comment head with its test coverage, and changes no comment of a profile that reads none', () => {
+    // Each finding stands on its own line of `src/auth/login.ts`, which the fixture's profiles all list.
+    const finding = (profile: string, line: number, testCoverage?: LineTestCoverage): Verdict => ({
+      ...SQL,
+      id: line.toString(16).padStart(12, '0'),
+      fingerprint: `${line.toString(16).padStart(16, '0')}:1`,
+      profile,
+      line,
+      ...testCoverage === undefined
+        ? {}
+        : { testCoverage },
+    })
+    const states: LineTestCoverage[] = [
+      'zero',
+      'partial',
+      'covered',
+      'not-measured',
+    ]
+    const reading = states.map((state, index) => finding('best-practices', index + 1, state))
+    const hand = [
+      // A state a hand-made result gives a finding of a profile that reads none, and of one that read no report, is never written.
+      finding('naming', 10, 'zero'),
+      finding('docs', 11, 'covered'),
+    ]
+    const result = reportResult({
+      kept: [
+        ...reading,
+        ...hand,
+      ],
+      unreviewed: [],
+      meta: {
+        profiles: {
+          // The fixture's gap names `security`, which stays listed.
+          security: coverageProfile(),
+          'best-practices': coverageProfile('read'),
+          naming: coverageProfile(),
+          docs: coverageProfile('none'),
+        },
+        context: {
+          documents: [],
+          reports: [
+            coverageRecord(),
+          ],
+        },
+      },
+    })
+    const bodies = document(result).comments.map(comment => comment.body.split('\n'))
+    expect(bodies.map(lines => lines[1])).toEqual([
+      '**HIGH** best-practices · `CWE-89` · kept by 3 of 3 lenses · test coverage: zero hits',
+      '**HIGH** best-practices · `CWE-89` · kept by 3 of 3 lenses · test coverage: a missed branch',
+      '**HIGH** best-practices · `CWE-89` · kept by 3 of 3 lenses · test coverage: covered',
+      '**HIGH** best-practices · `CWE-89` · kept by 3 of 3 lenses · test coverage: not measured, so it rests on the diff alone',
+      '**HIGH** naming · `CWE-89` · kept by 3 of 3 lenses',
+      '**HIGH** docs · `CWE-89` · kept by 3 of 3 lenses',
+    ])
+    // The rest of each comment is what it always was: the marker, a blank line and the claim in a code span, and nothing else.
+    for (const lines of bodies) {
+      expect(lines).toHaveLength(4)
+      expect(lines[0]).toMatch(/^<!-- quorum:finding:v1 [0-9a-f]{16}:1 -->$/u)
+      expect(lines.slice(2)).toEqual(['', '`SQL built from the request\'s id parameter reaches db.query`'])
+    }
+    for (const comment of document(result).comments) expectCodeWritten(comment.body, comment.body.split('\n')[0])
+    // A profile that reads none, or whose review read no report, writes the body it writes with no state at all, byte for byte, and so does a forged state or no profile.
+    const view = publicView(result)
+    const withoutState = (verdict: PublicVerdict): PublicVerdict => {
+      const { testCoverage: _state, ...bare } = verdict
+      return bare
+    }
+    for (const verdict of view.kept.filter(entry => entry.profile !== 'best-practices')) {
+      const meta = profileMetaOf(view.meta, verdict)
+      expect(commentBody(verdict, meta)).toBe(commentBody(withoutState(verdict), meta))
+    }
+    const [first] = view.kept
+    const read = profileMetaOf(view.meta, first)
+    expect(commentBody({ ...first, testCoverage: 'constructor' as LineTestCoverage }, read)).toBe(commentBody(withoutState(first), read))
+    expect(commentBody(first, undefined)).toBe(commentBody(withoutState(first), read))
+    // The summary the payload carries says it in the finding's head, as the Markdown does.
+    expect(document(result).summary.split('\n')).toContain('- **HIGH** best-practices · `src/auth/login.ts` line 1 · `CWE-89` · kept by 3 of 3 lenses · test coverage: zero hits')
   })
 
   it('posts a scanned review\'s file-level finding as a comment on its file and lists the dismissed issue in its summary only', () => {
@@ -284,9 +371,9 @@ describe('payload', () => {
     expectCodeWritten(comment.body, '<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 -->')
     // The summary the payload carries says it the same way, in the finding's head.
     expect(document(result).summary.split('\n')).toContain('- **HIGH** security · `src/auth/login.ts` line 42 · `CWE-89` · rule `tests-for-new-code` · kept by 3 of 3 lenses')
-    expect(commentBody(publicView(result).kept[0])).toBe(comment.body)
+    expect(bodyOfFirst(result)).toBe(comment.body)
     // A finding that cites none has the body it always had.
-    expect(commentBody(publicView(reportResult()).kept[0])).toBe([
+    expect(bodyOfFirst(reportResult())).toBe([
       '<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 -->',
       '**HIGH** security · `CWE-89` · kept by 3 of 3 lenses',
       '',
@@ -327,7 +414,7 @@ describe('payload', () => {
     expect(comment.body).not.toContain('##[')
     expect(comment.body).not.toContain(RLO)
     expect(comment.body.split('\n').filter(line => /^\s*::/.test(line))).toEqual([])
-    expect(commentBody(publicView(hostileResult([HOSTILE])).kept[0])).toBe(comment.body)
+    expect(bodyOfFirst(hostileResult([HOSTILE]))).toBe(comment.body)
   })
 
   it('counts a finding of a diff with no per-file headers as unplaced, which the summary still lists', () => {

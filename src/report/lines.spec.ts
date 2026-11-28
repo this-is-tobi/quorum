@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { gapReason } from '../core/result-schema.ts'
 import { inertLine } from '../core/sanitize.ts'
-import type { ContextDocument, ContextReport, FoundBy, LensVote, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
-import { cast, contextDocument, contextReport, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
-import { contextSummary, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, modelLines, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
+import type { ContextDocument, ContextReport, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
+import { cast, contextDocument, contextReport, coverageProfile, coverageRecord, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
+import { contextSummary, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, modelLines, profileMetaOf, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
 import { publicView } from './view.ts'
 
 /** A failed vote of the lens `angle`, which failed with `failure`. */
@@ -1378,6 +1378,91 @@ describe('reportWords', () => {
       issues: issuesOf({ skipped: 2 }),
     }), 1)).toBe('1 sarif "Semgrep" for security: could not be read')
   })
+
+  it.each<[string, ContextReport, number]>([
+    [
+      '2 lcov: 3 of 4 changed file(s) measured; 9 changed line(s) with zero hits, 1 with a missed branch, 6 not measured, 40 covered',
+      coverageRecord(),
+      2,
+    ],
+    [
+      '1 lcov: 1 of 2 changed file(s) measured; 0 changed line(s) with zero hits, 0 with a missed branch, 5 not measured, 0 covered; read in part',
+      coverageRecord({
+        status: 'partial',
+        problems: ['unmapped-paths'],
+        lines: {
+          changedFiles: 2,
+          measuredFiles: 1,
+          covered: 0,
+          partial: 0,
+          zero: 0,
+          notMeasured: 5,
+          unmapped: 3,
+          unreadable: 0,
+        },
+      }),
+      1,
+    ],
+    [
+      '3 lcov: 0 of 0 changed file(s) measured; 0 changed line(s) with zero hits, 0 with a missed branch, 0 not measured, 0 covered',
+      coverageRecord({
+        lines: {
+          changedFiles: 0,
+          measuredFiles: 0,
+          covered: 0,
+          partial: 0,
+          zero: 0,
+          notMeasured: 0,
+          unmapped: 0,
+          unreadable: 0,
+        },
+      }),
+      3,
+    ],
+    [
+      '4 lcov: could not be read',
+      coverageRecord({
+        status: 'unreadable',
+        problems: ['not-the-format'],
+      }),
+      4,
+    ],
+    [
+      '5 lcov: 0 of 0 changed file(s) measured; 0 changed line(s) with zero hits, 0 with a missed branch, 0 not measured, 0 covered',
+      coverageRecord({ lines: undefined }),
+      5,
+    ],
+  ])('writes a coverage report\'s record as %j', (words, record, place) => {
+    expect(reportWords(record, place)).toBe(words)
+  })
+
+  it('writes a coverage report\'s record in a head and a tail that starts with its colon, and names no scanner, profile or issue', () => {
+    expect(reportLineParts(coverageRecord(), 2)).toEqual({
+      head: '2 lcov',
+      tail: ': 3 of 4 changed file(s) measured; 9 changed line(s) with zero hits, 1 with a missed branch, 6 not measured, 40 covered',
+    })
+    expect(reportLineParts(coverageRecord({
+      status: 'unreadable',
+      problems: ['missing'],
+    }), 1)).toEqual({
+      head: '1 lcov',
+      tail: ': could not be read',
+    })
+    // The record's counts are the only words of it: an unmapped or unreadable file record is the status's to say, as `read in part`.
+    expect(reportWords(coverageRecord({
+      status: 'partial',
+      lines: {
+        changedFiles: 4,
+        measuredFiles: 3,
+        covered: 40,
+        partial: 1,
+        zero: 9,
+        notMeasured: 6,
+        unmapped: 2,
+        unreadable: 1,
+      },
+    }), 1)).not.toMatch(/unmapped|unreadable|issue/u)
+  })
 })
 
 describe('reportLineParts', () => {
@@ -1532,5 +1617,63 @@ describe('dismissedScanner', () => {
     expect(view.discarded).toHaveLength(2)
     expect(dismissedScanner(view)).toEqual(view.discarded)
     expect(dismissedScanner(view).map(verdict => verdict.file)).toEqual(dismissedScanner(result).map(verdict => verdict.file))
+  })
+})
+
+describe('testCoverageWords', () => {
+  const found = (testCoverage?: LineTestCoverage): Verdict => ({
+    ...SQL,
+    ...testCoverage === undefined
+      ? {}
+      : { testCoverage },
+  })
+
+  it.each<[string, LineTestCoverage | undefined, 'read' | 'none' | undefined]>([
+    ['zero hits', 'zero', 'read'],
+    ['a missed branch', 'partial', 'read'],
+    ['covered', 'covered', 'read'],
+    ['not measured, so it rests on the diff alone', 'not-measured', 'read'],
+    ['', undefined, 'none'],
+  ])('writes a finding\'s test coverage as %j', (words, state, read) => {
+    const profile = coverageProfile(read)
+    expect(testCoverageWords(found(state), profile)).toBe(words)
+    // A public view's verdict and profile say the same.
+    const view = publicView(reportResult({
+      kept: [
+        found(state),
+      ],
+      meta: {
+        profiles: { security: profile },
+      },
+    }))
+    expect(testCoverageWords(view.kept[0], view.meta.profiles.security)).toBe(words)
+  })
+
+  it('writes nothing for a profile that reads no test coverage, or for a finding that holds no state, whatever the other holds', () => {
+    // A profile that reads none has no `testCoverage` in its meta, and a profile that read no report says `none`: either way, nothing under a finding.
+    expect(testCoverageWords(found('zero'), coverageProfile())).toBe('')
+    expect(testCoverageWords(found('zero'), coverageProfile('none'))).toBe('')
+    expect(testCoverageWords(found('zero'), undefined)).toBe('')
+    // A profile that read a report, and a finding that holds no state of it, which a finding of a hand-made result may be.
+    expect(testCoverageWords(found(), coverageProfile('read'))).toBe('')
+    // A state that is none of the four, which a result made by hand may hold, is no word: not an inherited one either.
+    for (const state of [
+      'constructor',
+      'toString',
+      '',
+      'zero hits',
+      'ZERO',
+    ]) {
+      expect(testCoverageWords(found(state as LineTestCoverage), coverageProfile('read'))).toBe('')
+    }
+  })
+})
+
+describe('profileMetaOf', () => {
+  it('reads the profile of a finding as own data, and none for one the result does not list', () => {
+    const meta = reportMeta()
+    expect(profileMetaOf(meta, SQL)).toBe(meta.profiles.security)
+    expect(profileMetaOf(meta, { ...SQL, profile: 'naming' })).toBeUndefined()
+    for (const profile of ['constructor', 'toString', '__proto__']) expect(profileMetaOf(meta, { ...SQL, profile })).toBeUndefined()
   })
 })

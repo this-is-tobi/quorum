@@ -8,7 +8,8 @@
  *    a rule and was sent none) ending with the rules it was sent and that its research asks nothing;
  * 4. `#### Findings`: the kept and unreviewed findings, each with its claim and its evidence, its head naming the review rule it
  *    cites in a code span, and, for a finding a scanner's report gave, the scanner in a code span, `file-level` when the issue
- *    had no line of its own and `marked suppressed` when its report marks it so;
+ *    had no line of its own and `marked suppressed` when its report marks it so, and ending, for a profile that reads a coverage
+ *    report, with what the tests did to its line (`test coverage: zero hits`);
  * 5. `#### Dismissed scanner issues`: the issues a scanner's report gave that the panel dismissed, each with its file, line, rule
  *    id and scanner in code spans and how the lenses voted, the first 20;
  * 6. `#### Gaps`: one line per profile and reason, in fixed words;
@@ -38,16 +39,16 @@
 import { profileFailOn } from '../core/outcome.ts'
 import type { Outcome } from '../core/outcome.ts'
 import { codeSpan, fencedBlock, inertLine } from '../core/sanitize.ts'
-import type { ContextDocument, ContextReport, Flag, IncompleteReason, LeftOutFile, PublicVerdict, PublicView } from '../core/types.ts'
+import type { ContextDocument, ContextReport, Flag, IncompleteReason, LeftOutFile, ProfileMeta, PublicProfileMeta, PublicVerdict, PublicView } from '../core/types.ts'
 import type { ScannerVerdict } from './lines.ts'
-import { coverageWords, dismissedScanner, documentWords, evidenceRows, GAP_WORDS, isFileLevel, isSuppressed, levelWord, plural, rankedFindings, reportWords, rowText, ruleCountWords, ruleWords, sourcePhrase, verdictWhy, votesWords } from './lines.ts'
+import { coverageWords, dismissedScanner, documentWords, evidenceRows, GAP_WORDS, isFileLevel, isSuppressed, levelWord, plural, profileMetaOf, rankedFindings, reportWords, rowText, ruleCountWords, ruleWords, sourcePhrase, testCoverageWords, verdictWhy, votesWords } from './lines.ts'
 import type { Reporter } from './reporter.ts'
 import { discardedOf, publicView } from './view.ts'
 
 /** The most UTF-16 code units a summary holds, so GitHub's limit on a comment and the job summary's both hold, and no string is ever cut to fit it. */
 export const SUMMARY_BUDGET = 60_000
 
-/** How many of the files left out, of the flags, of the scanner reports, of the dismissed scanner issues and of the documents read, the summary lists; the JSON result lists every one. */
+/** How many of the files left out, of the flags, of the scanner and coverage reports, of the dismissed scanner issues and of the documents read, the summary lists; the JSON result lists every one. */
 export const LISTED = 20
 
 const MARKER = '<!-- quorum:summary:v1 -->'
@@ -225,6 +226,14 @@ export function suppressedClause(verdict: PublicVerdict): string {
     : ''
 }
 
+/** What the tests did to a finding's line as the end of its head, ` · test coverage: zero hits`, or nothing for a finding of a profile that reads no test coverage (`profile` is its meta). Words quorum wrote, so no code span. The finding's line comment shares it. */
+export function testCoverageClause(verdict: PublicVerdict, profile: ProfileMeta | PublicProfileMeta | undefined): string {
+  const words = testCoverageWords(verdict, profile)
+  return words === ''
+    ? ''
+    : ` · test coverage: ${words}`
+}
+
 /** The findings, the ones that fail their profile first, then high, medium, unreviewed and low, each group by file and then by line. */
 function findingsListing(view: PublicView): Listing {
   const items = rankedFindings(view).map((verdict): Item => {
@@ -232,7 +241,7 @@ function findingsListing(view: PublicView): Listing {
     const fileLevel = isFileLevel(verdict)
       ? ' · file-level'
       : ''
-    const head = `- **${level}** ${verdict.profile} · ${codeSpan(verdict.file)} line ${verdict.line} · ${codeSpan(verdict.category)}${ruleSpan(verdict)}${scannerSpan(verdict)}${fileLevel}${suppressedClause(verdict)} · ${votesWords(verdict)}`
+    const head = `- **${level}** ${verdict.profile} · ${codeSpan(verdict.file)} line ${verdict.line} · ${codeSpan(verdict.category)}${ruleSpan(verdict)}${scannerSpan(verdict)}${fileLevel}${suppressedClause(verdict)} · ${votesWords(verdict)}${testCoverageClause(verdict, profileMetaOf(view.meta, verdict))}`
     const evidence = evidenceBlock(verdict)
     return {
       text: `${written(head)}\n\n${written(`  ${codeSpan(verdict.summary)}`)}`,
@@ -318,7 +327,7 @@ function dismissedEntry(verdict: ScannerVerdict): string {
   return `- ${codeSpan(file)} line ${line} · ${codeSpan(foundBy.ruleId)} · ${codeSpan(foundBy.scanner)} · ${votesWords(verdict)}`
 }
 
-/** A report read as an item, the words of its line without the log's first word, `context: report`, and its scanner's name in a code span, at its place from 1. */
+/** A scanner or coverage report read as an item, the words of its line without the log's first word, `context: report`, and a scanner's name in a code span, at its place from 1. */
 const reportEntry = (record: ContextReport, index: number): string => `- ${reportWords(record, index + 1, codeSpan)}`
 
 const evidenceNote = (count: number): string => written(`The evidence of ${plural(count, 'finding')} is left out, to stay within GitHub's limit: the review's JSON result holds it.`)

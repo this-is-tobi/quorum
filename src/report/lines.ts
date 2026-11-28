@@ -1,8 +1,8 @@
 /**
  * The pieces of a line that the text report, the Markdown summary and the progress lines of the CLI write one
  * way: how many of a thing, a file left out, where a flag points, the words of a gap, the words of a verdict, a
- * source, a finding's level, votes, rule and scanner, its place among the findings and its evidence's rows, a document a review read
- * and each profile's summary of them, a scanner report a review read, the scanner issues the panel dismissed, how many rules a profile sent, what each role cost (the by-role line and the tokens
+ * source, a finding's level, votes, rule, scanner and test coverage, its place among the findings and its evidence's rows, a document a review read
+ * and each profile's summary of them, a scanner or coverage report a review read, the scanner issues the panel dismissed, how many rules a profile sent, what each role cost (the by-role line and the tokens
  * clause), and the numbers a person reads: a token count scaled and a duration in one form (past a minute in minutes). None makes its text inert: a file name is a diff's and a
  * flag's detail a diff's too, so the line that holds them passes through `inertLine` whole.
  */
@@ -12,7 +12,7 @@ import { elapsedWords } from '../core/duration.ts'
 import { ownData } from '../core/facts.ts'
 import type { Outcome, OutcomeStatus } from '../core/outcome.ts'
 import { failsItsProfile } from '../core/outcome.ts'
-import type { ContextDocument, ContextRecord, ContextReport, CoverageEntry, CoverageStatus, DocumentKind, Flag, IncompleteReason, IssueOutcome, LeftOutFile, ProfileMeta, PublicMeta, PublicVerdict, PublicView, QuorumMeta, QuorumResult, ResearchRecord, ReviewSource, ScannerFound, StageName, Usage, Verdict, VoteFailure } from '../core/types.ts'
+import type { ContextDocument, ContextRecord, ContextReport, CoverageEntry, CoverageStatus, DocumentKind, Flag, IncompleteReason, IssueOutcome, LeftOutFile, LineTestCoverage, ProfileMeta, PublicMeta, PublicProfileMeta, PublicVerdict, PublicView, QuorumMeta, QuorumResult, ResearchRecord, ReviewSource, ScannerFound, StageName, Usage, Verdict, VoteFailure } from '../core/types.ts'
 import { voteFailed } from './view.ts'
 
 /** A token count told in three significant digits at most, floored: `999`, `1.23k`, `12.3k`, `812k`, `9.86M`. */
@@ -296,6 +296,18 @@ const NO_ISSUES: NonNullable<ContextReport['issues']> = {
   unreadable: 0,
 }
 
+/** The counts of a coverage report's record when it holds none: a record a program wrote by hand, which says nothing of its lines. */
+const NO_LINES: NonNullable<ContextReport['lines']> = {
+  changedFiles: 0,
+  measuredFiles: 0,
+  covered: 0,
+  partial: 0,
+  zero: 0,
+  notMeasured: 0,
+  unmapped: 0,
+  unreadable: 0,
+}
+
 /** What `reportWords` says of each outcome that left an issue aside, in the order it says them. */
 const OUTCOME_WORDS: ReadonlyArray<readonly [IssueOutcome, string]> = [
   ['notInChange', 'not in the change'],
@@ -308,6 +320,18 @@ const OUTCOME_WORDS: ReadonlyArray<readonly [IssueOutcome, string]> = [
   ['unreadable', 'unreadable'],
 ]
 
+/** What a coverage report's tail says: the changed files it measures and the changed lines by state, then `; read in part` for a report that was, after the colon that stands for the profile no coverage report names. */
+function coverageTail({ lines, status }: ContextReport): string {
+  const { changedFiles, measuredFiles, zero, partial, notMeasured, covered } = lines ?? NO_LINES
+  return [
+    `: ${measuredFiles} of ${changedFiles} changed file(s) measured`,
+    `${zero} changed line(s) with zero hits, ${partial} with a missed branch, ${notMeasured} not measured, ${covered} covered`,
+    ...status === 'partial'
+      ? ['read in part']
+      : [],
+  ].join('; ')
+}
+
 /** A report's words in two parts: the `head`, `<n> <format>` and the scanner's name as a JSON string, which stays whole, and the `tail`, the rest, which starts with `for <profile>:` or with a colon when the record names no profile. */
 export interface ReportParts {
   readonly head: string
@@ -315,11 +339,13 @@ export interface ReportParts {
 }
 
 /**
- * A scanner report as the progress lines and the text report write it, at its place `place` from 1 among `meta.context.reports`, in two
+ * A scanner or coverage report as the progress lines and the text report write it, at its place `place` from 1 among `meta.context.reports`, in two
  * parts, so a report that wraps its tail keeps the scanner's name whole: the head is `<n> <format>` and `"<scanner>"` when the record has
  * one, the tail `for <profile>: <used> of <listed> issues used`, then ` (<f> file-level)` when some of the used issues were, then each
  * outcome above 0 after `; `, in a fixed order (`13 not in the change`, `2 unmapped`, `1 held as credentials`), then `; read in part`
- * for a report that was. A report that could not be read has no count: the tail is `for <profile>: could not be read`. The scanner's name,
+ * for a report that was. A coverage report (`lcov`) names no profile, so its tail starts with its colon and holds its counts, all of them,
+ * 0 included: `: <m> of <c> changed file(s) measured; <z> changed line(s) with zero hits, <p> with a missed branch, <u> not measured, <v> covered`,
+ * then `; read in part` for one that was. A report that could not be read has no count: the tail is `for <profile>: could not be read`. The scanner's name,
  * which the report wrote and the core cleaned, is a JSON string, so no quote or line break in it ends the name; the profile is left out
  * when the record has none, and the tail then starts with its colon. `name` writes the scanner's name, a JSON string by default; the Markdown
  * summary passes `codeSpan`. The words are not inert: the line that holds them passes `inertLine` whole.
@@ -333,6 +359,12 @@ export function reportLineParts(record: ContextReport, place: number, name: (sca
     : `for ${record.profile}`
   const head = `${place} ${record.format}${scanner}`
   if (record.status === 'unreadable') return { head, tail: `${profile}: could not be read` }
+  if (record.format === 'lcov') {
+    return {
+      head,
+      tail: coverageTail(record),
+    }
+  }
   const issues = record.issues ?? NO_ISSUES
   return {
     head,
@@ -350,7 +382,7 @@ export function reportLineParts(record: ContextReport, place: number, name: (sca
   }
 }
 
-/** A scanner report as one sentence, `reportLineParts`' head and tail, a space between them but for a tail that starts with a colon: `1 sarif "Trivy" for security: 1 of 14 issues used (1 file-level); 13 not in the change`. `name` writes the scanner's name, as `reportLineParts` takes it. */
+/** A scanner or coverage report as one sentence, `reportLineParts`' head and tail, a space between them but for a tail that starts with a colon: `1 sarif "Trivy" for security: 1 of 14 issues used (1 file-level); 13 not in the change`, `2 lcov: 3 of 4 changed file(s) measured; 9 changed line(s) with zero hits, 1 with a missed branch, 6 not measured, 40 covered`. `name` writes the scanner's name, as `reportLineParts` takes it. */
 export function reportWords(record: ContextReport, place: number, name?: (scanner: string) => string): string {
   const { head, tail } = reportLineParts(record, place, name)
   return tail.startsWith(':')
@@ -380,6 +412,43 @@ export function isFileLevel({ foundBy }: Verdict | PublicVerdict): boolean {
 /** Whether the report that gave a finding marks its issue as suppressed, which quorum does not honour: always false for a finding a model reported. */
 export function isSuppressed({ foundBy }: Verdict | PublicVerdict): boolean {
   return foundBy.kind === 'scanner' && foundBy.suppressed === true
+}
+
+/** What `testCoverageWords` says of each state of a finding's line. `covered` means a test ran the line, not that a test checks it. */
+const TEST_COVERAGE_WORDS: Readonly<Record<LineTestCoverage, string>> = {
+  zero: 'zero hits',
+  partial: 'a missed branch',
+  covered: 'covered',
+  'not-measured': 'not measured, so it rests on the diff alone',
+}
+
+/** The meta a result records for the profile of `verdict`, read as own data: none for a profile the result does not list. */
+export function profileMetaOf(meta: QuorumMeta | PublicMeta, { profile }: Verdict | PublicVerdict): ProfileMeta | PublicProfileMeta | undefined {
+  return ownData(meta.profiles, profile) as ProfileMeta | PublicProfileMeta | undefined
+}
+
+/**
+ * The state of the test coverage of a finding's line, when its profile read a coverage report (`profile.testCoverage` is `read`) and the
+ * finding holds one of the four states: else none. A profile that reads none, or that read no report, writes none, whatever a result
+ * made by hand holds on its findings.
+ */
+export function testCoverageOf({ testCoverage }: Verdict | PublicVerdict, profile: ProfileMeta | PublicProfileMeta | undefined): LineTestCoverage | undefined {
+  return profile?.testCoverage === 'read' && typeof testCoverage === 'string' && Object.hasOwn(TEST_COVERAGE_WORDS, testCoverage)
+    ? testCoverage
+    : undefined
+}
+
+/**
+ * What the tests did to a finding's line, in words: `zero hits`, `a missed branch`, `covered` or `not measured, so it rests on the diff alone`,
+ * or nothing (the empty text) for a finding of a profile that reads no test coverage, that read no report (`none`: the review's gap and the
+ * profile's record say that once) or whose finding holds no state. `covered` means a test ran the line, not that a test checks it. The words
+ * are quorum's, so they hold nothing of the change.
+ */
+export function testCoverageWords(verdict: Verdict | PublicVerdict, profile: ProfileMeta | PublicProfileMeta | undefined): string {
+  const state = testCoverageOf(verdict, profile)
+  return state === undefined
+    ? ''
+    : TEST_COVERAGE_WORDS[state]
 }
 
 /** A verdict a scanner's report gave: its `foundBy` is the scanner's form. */

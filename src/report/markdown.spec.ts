@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
-import type { ContextReport, Flag, LeftOutFile, PublicView, QuorumResult, Verdict } from '../core/types.ts'
+import type { ContextReport, Flag, LeftOutFile, LineTestCoverage, PublicView, QuorumResult, Verdict } from '../core/types.ts'
 import { expectCodeWritten as expectWritten, HOSTILE, RLO } from '../testing/markdown.ts'
-import { blankResult, cast, contextDocument, contextReport, dismissedAt, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, PASS, reportResult, SCANNED_CONTEXT, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
+import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, PASS, reportResult, SCANNED_CONTEXT, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
 import { LISTED, markdown, SUMMARY_BUDGET, summaryMarkdown } from './markdown.ts'
 import { renderReport } from './registry.ts'
 import { publicView } from './view.ts'
@@ -278,6 +278,59 @@ describe('markdown', () => {
     expect(render(publicView(result))).toEqual(lines)
     // A review that read no report writes what it always wrote.
     expect(render(reportResult()).join('\n')).not.toContain('suppressed')
+    expect(render(reportResult())).toEqual(MAIN)
+  })
+
+  it('ends a finding\'s head with its test coverage, and says nothing of it for a profile that reads none', () => {
+    const finding = (file: string, profile: string, testCoverage?: LineTestCoverage, changes: Partial<Verdict> = {}): Verdict => ({
+      ...SQL,
+      profile,
+      file,
+      line: 2,
+      ...testCoverage === undefined
+        ? {}
+        : { testCoverage },
+      ...changes,
+    })
+    const result = reportResult({
+      kept: [
+        finding('a.ts', 'security', 'zero'),
+        finding('b.ts', 'security', 'partial'),
+        finding('c.ts', 'security', 'covered'),
+        finding('d.ts', 'security', 'not-measured', { rule: 'tests-for-new-code' }),
+        // A state a hand-made result gives a finding of a profile that reads none is never written, and a profile that read no report has none to give.
+        finding('e.ts', 'naming', 'zero'),
+        finding('f.ts', 'docs'),
+      ],
+      unreviewed: [],
+      meta: {
+        profiles: {
+          security: coverageProfile('read'),
+          naming: coverageProfile(),
+          docs: coverageProfile('none'),
+        },
+        context: {
+          documents: [],
+          reports: [
+            coverageRecord(),
+          ],
+        },
+      },
+    })
+    const lines = render(result)
+    expect(lines).toContain('- **HIGH** security · `a.ts` line 2 · `CWE-89` · kept by 3 of 3 lenses · test coverage: zero hits')
+    expect(lines).toContain('- **HIGH** security · `b.ts` line 2 · `CWE-89` · kept by 3 of 3 lenses · test coverage: a missed branch')
+    expect(lines).toContain('- **HIGH** security · `c.ts` line 2 · `CWE-89` · kept by 3 of 3 lenses · test coverage: covered')
+    expect(lines).toContain('- **HIGH** security · `d.ts` line 2 · `CWE-89` · rule `tests-for-new-code` · kept by 3 of 3 lenses · test coverage: not measured, so it rests on the diff alone')
+    expect(lines).toContain('- **HIGH** naming · `e.ts` line 2 · `CWE-89` · kept by 3 of 3 lenses')
+    expect(lines).toContain('- **HIGH** docs · `f.ts` line 2 · `CWE-89` · kept by 3 of 3 lenses')
+    expect(lines.filter(line => line.includes('test coverage'))).toHaveLength(4)
+    // The coverage report's own line is among the reports.
+    expect(lines).toContain('- 1 lcov: 3 of 4 changed file(s) measured; 9 changed line(s) with zero hits, 1 with a missed branch, 6 not measured, 40 covered')
+    expectCodeWritten(lines.join('\n'))
+    expect(render(publicView(result))).toEqual(lines)
+    // A review that read no coverage report writes what it always wrote.
+    expect(render(reportResult()).join('\n')).not.toContain('test coverage')
     expect(render(reportResult())).toEqual(MAIN)
   })
 

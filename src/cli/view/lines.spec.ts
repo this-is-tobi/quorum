@@ -4,7 +4,7 @@ import type { ContextDocument, ContextReport, Estimate, LeftOutFile, Position, Q
 import { durationText } from '../../report/lines.ts'
 import { resolvedConfig } from '../../testing/bench.ts'
 import { longReview, replay, slowResearch } from '../../testing/events.ts'
-import { contextDocument, contextReport } from '../../testing/report.ts'
+import { contextDocument, contextReport, coverageRecord } from '../../testing/report.ts'
 import { viewFacts } from '../render.ts'
 import { elapsedWords, heartbeatLine, logLines, renderEvent, STATE_NOTICE_MS } from './lines.ts'
 import { DEFAULT_FACTS, fold, startState } from './model.ts'
@@ -1662,6 +1662,30 @@ describe('logLines', () => {
     ]))
     expect(line).not.toMatch(new RegExp(`[${HIDDEN_CLASS}]`, 'u'))
     expect(line).toContain('<U+202E>')
+  })
+
+  it('writes a coverage report\'s record as a line of a context event, among the scanner reports\' in their order', () => {
+    const lines = [
+      'context: report 1 sarif for security: could not be read',
+      'context: report 2 lcov: 3 of 4 changed file(s) measured; 9 changed line(s) with zero hits, 1 with a missed branch, 6 not measured, 40 covered',
+      'context: report 3 lcov: could not be read',
+    ]
+    const event = reportsEvent([
+      contextReport({
+        scanner: undefined,
+        status: 'unreadable',
+        problems: ['missing'],
+      }),
+      coverageRecord(),
+      coverageRecord({
+        status: 'unreadable',
+        problems: ['not-the-format'],
+      }),
+    ])
+    // The same in the full and the public view, and the live view's line is the plain mode's.
+    for (const view of ['full', 'public'] as const) {
+      expect(textsOf(event, undefined, view)).toEqual(lines)
+    }
   })
 
   it('writes no rules line for an event that holds no rules, and one for each document alone', () => {

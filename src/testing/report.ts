@@ -1,7 +1,7 @@
 /** The results the reporters' specs render: a review of a range with one kept, one unreviewed and one discarded finding, and a blank one. */
 
 import type { Outcome } from '../core/outcome.ts'
-import type { ContextDocument, ContextReport, LensVote, QuorumMeta, QuorumResult, ReviewSettings, ReviewSource, ScannerFound, Verdict } from '../core/types.ts'
+import type { ContextDocument, ContextReport, LensVote, ProfileMeta, QuorumMeta, QuorumResult, ReviewSettings, ReviewSource, ScannerFound, Verdict } from '../core/types.ts'
 
 const id = (start: string, length = 40): string => start.padEnd(length, 'a')
 export function cast(keep: boolean): LensVote {
@@ -282,6 +282,37 @@ export function contextReport(changes: Partial<ContextReport> = {}): ContextRepo
       unreadable: 0,
     },
     ...changes,
+  }
+}
+
+/** A coverage report the review read: an lcov tracefile that lists 3 of the change's 4 files, whose changed lines ended 9 with zero hits, 1 with a missed branch, 6 not measured and 40 covered; `changes` replaces its fields. */
+export function coverageRecord(changes: Partial<ContextReport> = {}): ContextReport {
+  return {
+    format: 'lcov',
+    sha256: 'f'.repeat(64),
+    status: 'read',
+    problems: [],
+    lines: {
+      changedFiles: 4,
+      measuredFiles: 3,
+      covered: 40,
+      partial: 1,
+      zero: 9,
+      notMeasured: 6,
+      unmapped: 0,
+      unreadable: 0,
+    },
+    ...changes,
+  }
+}
+
+/** The meta of the profile `security` of `reportMeta`, as a review that read test coverage records it: `testCoverage` is `read` or `none`, or absent for a profile that reads none. */
+export function coverageProfile(testCoverage?: 'read' | 'none'): ProfileMeta {
+  return {
+    ...reportMeta().profiles.security,
+    ...testCoverage === undefined
+      ? {}
+      : { testCoverage },
   }
 }
 
