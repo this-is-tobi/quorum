@@ -10,7 +10,7 @@ import { MAX_REPORT_BYTES } from '../core/reports.ts'
 import type { ScannerReport } from '../core/types.ts'
 import { securityProfile } from '../profiles/security.ts'
 import { reportPathsOf } from './paths.ts'
-import { readReports, reportRequestIssues } from './reports.ts'
+import { isReportRequest, readReports, reportRequestIssues } from './reports.ts'
 import type { ReportRequest } from './reports.ts'
 
 /** How many files the bounded reader has open at once, counted through a spy that calls through to it. */
@@ -118,6 +118,12 @@ describe('readReports', () => {
       'not-the-format',
       'binary.sarif',
       createHash('sha256').update(Buffer.from([0x7B, 0xFF, 0xFE, 0x7D])).digest('hex'),
+    ],
+    [
+      'is named by a path that holds a NUL, which the runtime refuses with a message of its own',
+      'cannot-read',
+      'nul\x00.sarif',
+      undefined,
     ],
   ] as const)('reads a report file that %s as %s', async (_words, problem, file, sha256) => {
     for (const format of ['sarif', 'sonarqube'] as const) {
@@ -369,5 +375,54 @@ describe('reportRequestIssues', () => {
       { path: '--sonarqube', message: 'must name a profile when several run' },
       { path: '--sonarqube', message: 'names a profile that does not run' },
     ])
+  })
+})
+
+describe('isReportRequest', () => {
+  it('takes an object of data with a format there is a reader for and a path that is a string, with a profile or none', () => {
+    expect(isReportRequest({ format: 'sarif', path: 'a.sarif' })).toBe(true)
+    expect(isReportRequest({ format: 'sonarqube', path: '', profile: 'security' })).toBe(true)
+    expect(isReportRequest({ format: 'sarif', path: 'a.sarif', profile: 4 })).toBe(true)
+    expect(isReportRequest(Object.assign(Object.create(null), { format: 'sarif', path: 'a.sarif' }))).toBe(true)
+  })
+
+  it.each([
+    [
+      'a format that is none of the readers\'',
+      { format: 'lcov', path: 'a.info' },
+    ],
+    [
+      'a format in another case',
+      { format: 'SARIF', path: 'a.sarif' },
+    ],
+    [
+      'a format every object has a property of',
+      { format: 'hasOwnProperty', path: 'a.sarif' },
+    ],
+    [
+      'a format that is no string',
+      {
+        format: ['sarif'],
+        path: 'a.sarif',
+      },
+    ],
+    [
+      'no format',
+      { path: 'a.sarif' },
+    ],
+    [
+      'a path that is no string',
+      { format: 'sarif', path: 7 },
+    ],
+    [
+      'no path',
+      { format: 'sarif' },
+    ],
+    ['null', null],
+    ['undefined', undefined],
+    ['a string', 'sarif'],
+    ['an array', []],
+  ])('refuses %s', (_words, request) => {
+    expect(isReportRequest(request)).toBe(false)
   })
 })

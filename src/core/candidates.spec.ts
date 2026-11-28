@@ -7,6 +7,7 @@ import { credentialIn } from './secrets.ts'
 import { findingFingerprint, findingId, rankFingerprint } from './stages/research.ts'
 import type { Ranks } from './stages/research.ts'
 import type { ContextReport, IssueOutcome, LeftOutFile, ReportProblem, ReviewSource, ScannerIssue, ScannerReport } from './types.ts'
+import { verifyFindings } from './verify.ts'
 
 // The real detector, counted, so a test can say how many times a text was read.
 vi.mock('./secrets.ts', async (importOriginal) => {
@@ -14,6 +15,15 @@ vi.mock('./secrets.ts', async (importOriginal) => {
   return {
     ...actual,
     credentialIn: vi.fn(actual.credentialIn),
+  }
+})
+
+// The real check of a finding against the diff, spied on, so a test can say what a scan does when it drops a candidate.
+vi.mock('./verify.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./verify.ts')>()
+  return {
+    ...actual,
+    verifyFindings: vi.fn(actual.verifyFindings),
   }
 })
 
@@ -779,6 +789,27 @@ describe('the candidate an issue becomes', () => {
     expect(own.finding).toMatchObject({ line: 12, quoteMatched: true, evidenceRow: 2 })
   })
 
+  it('throws an error that names the invariant when the check drops a candidate, which a line near the change cannot do', () => {
+    vi.mocked(verifyFindings).mockReturnValueOnce({
+      findings: [],
+      invalid: ['src/db.js:12 is not in the diff'],
+    })
+    let thrown: unknown
+    try {
+      scan([
+        report(),
+      ])
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(Error)
+    expect((thrown as Error).message).toBe('a scanner issue placed near the change cannot be dropped by verifyFindings: nearChange and locate agree')
+    // The check is real again after: the same report makes its candidate.
+    expect(scan([
+      report(),
+    ]).profiles.get('security')?.candidates).toHaveLength(1)
+  })
+
   it('says a candidate with no snippet matches none, and keeps the evidence the diff gives', () => {
     const [candidate] = scan([
       report(),
@@ -1211,6 +1242,36 @@ describe('the commit a report states', () => {
     expect(Object.hasOwn(stating(['4444444', 'v1.0']).records[0], 'commit')).toBe(false)
   })
 
+  it('records a revision of 64 digits, the longest a commit has, and none of 65, which is no commit id', () => {
+    const longest = '4'.repeat(64)
+    expect(stating([longest], false).records[0]).toMatchObject({ status: 'read', problems: [], commit: longest })
+    // Reviewed at a commit of 64 digits (a SHA-256 repository), a report of 64 states it; 65 digits are no commit id, so they refuse it and record none.
+    expect(scan([
+      report([
+        issue(),
+      ], {
+        commits: [longest],
+      }),
+    ], { commit: longest }).records[0]).toMatchObject({ status: 'read', commit: longest })
+    const past = '4'.repeat(65)
+    const unchecked = stating([past], false).records[0]
+    expect(unchecked).toMatchObject({ status: 'read', problems: [] })
+    expect(Object.hasOwn(unchecked, 'commit')).toBe(false)
+    const refused = scan([
+      report([
+        issue(),
+      ], {
+        commits: [past],
+      }),
+    ], { commit: longest }).records[0]
+    expect(refused).toMatchObject({
+      status: 'unreadable',
+      problems: ['another-commit'],
+    })
+    expect(Object.hasOwn(refused, 'commit')).toBe(false)
+    expect(JSON.stringify(refused)).not.toContain(past)
+  })
+
   it('refuses one report and keeps another, each by its own commits', () => {
     const result = scan([
       report([
@@ -1424,6 +1485,42 @@ describe('what a report is', () => {
       'partial',
       ['too-many'],
       'report 1 (sarif) was read in part: 4 of its 5 results were not read',
+    ],
+    [
+      'partial for a report that did not read some of its issues and states no problem, as for one that states too-many',
+      [
+        issue(),
+      ],
+      { notRead: 4 },
+      'partial',
+      ['too-many'],
+      'report 1 (sarif) was read in part: 4 of its 5 results were not read',
+    ],
+    [
+      'partial, with the problems it states, for a report that did not read some of its issues and states another problem',
+      [
+        issue(),
+      ],
+      {
+        problems: ['scanner-failed'],
+        notRead: 4,
+      },
+      'partial',
+      ['scanner-failed', 'too-many'],
+      'report 1 (sarif) was read in part: a run says its scanner failed, or holds no result list; 4 of its 5 results were not read',
+    ],
+    [
+      'partial for a response that did not read some of its issues and states no problem, said as N of M issues',
+      [
+        issue(),
+      ],
+      {
+        format: 'sonarqube',
+        notRead: 4,
+      },
+      'partial',
+      ['too-many'],
+      'report 1 (sonarqube) was read in part: 4 of its 5 issues were not read',
     ],
     [
       'partial for a log with runs past its limit that hold no result, said as N of M runs',

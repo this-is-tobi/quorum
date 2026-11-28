@@ -32,7 +32,7 @@ const RULE = z.object({
   defaultConfiguration: lenient(z.object({ level: NAME })),
 })
 
-/** The fields of a result that quorum reads, but where it stands: `kind` is read strictly, and `locations` is checked as far as its first entry. */
+/** The fields of a result that quorum reads, but where it stands: `kind` is read strictly, and `locations` is kept as it is, for `issueOf` to say whether it is a list and to check its first entry. */
 const RESULT = z.object({
   kind: z.string().optional(),
   ruleId: NAME,
@@ -47,14 +47,15 @@ const RESULT = z.object({
   suppressions: lenient(z.array(lenient(z.object({
     status: z.string().optional(),
   })))),
-  locations: lenient(z.array(z.unknown())),
+  locations: z.unknown().optional(),
 })
 
-/** A result's first location: where it stands, as far as quorum reads. A malformed container or a line that is no line makes the result unreadable. */
+/** A result's first location: where it stands, as far as quorum reads. A malformed container or a line that is no line makes the result unreadable. An `index` is kept as it is: one that is no index into the run's artifacts is a place quorum cannot find, which is no malformed result. */
 const LOCATION = z.object({
   physicalLocation: z.object({
     artifactLocation: z.object({
       uri: z.string().optional(),
+      index: z.unknown().optional(),
     }).optional(),
     region: z.object({
       startLine: LINE.optional(),
@@ -148,6 +149,63 @@ function rulesOfRun(tool: Record<string, unknown>): (id: string, index: number |
   }
 }
 
+/** The repository path of the artifact a location names by its `index` in a run's `artifacts`, or undefined when quorum cannot place it. */
+type ArtifactPath = (index: unknown) => string | undefined
+
+/**
+ * The paths of a run's artifacts, found by index and read leniently: `artifacts` that is no list is an empty one, and an index that is
+ * no safe integer of at least 0 or is past the list, an entry that is no object, one with no `location.uri` string and a uri quorum
+ * cannot place name no path. The path of each index is worked out once, so results that name one artifact never place its uri again,
+ * and the work stays what the file holds and not what its results multiply.
+ */
+function artifactPaths(artifacts: unknown, paths: ReportPaths): ArtifactPath {
+  const listed = Array.isArray(artifacts)
+    ? artifacts
+    : []
+  const known = new Map<number, string | undefined>()
+  return (index) => {
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) return undefined
+    if (known.has(index)) return known.get(index)
+    const artifact: unknown = listed[index]
+    const uri = isPlainObject(artifact) && isPlainObject(artifact.location)
+      ? artifact.location.uri
+      : undefined
+    const path = typeof uri === 'string'
+      ? reportPath(uri, paths, 'uri')
+      : undefined
+    known.set(index, path)
+    return path
+  }
+}
+
+/** What places the files of a run's results: the path rules, and the run's artifacts by index. */
+interface Where {
+  readonly paths: ReportPaths
+  readonly artifactPath: ArtifactPath
+}
+
+/** Where a result stands: a path, or `unmapped` for a place quorum cannot find, or neither for a result that names no file. */
+type Whereabouts = Pick<ScannerIssue, 'path' | 'unmapped'>
+
+/**
+ * Where a result stands, as its locations say. A result with no `locations`, an empty list, or a first location that names neither a
+ * `uri` nor an `index` names no file. A `locations` that is no list, a `uri` that does not map and an `index` that names no artifact of
+ * the run with a uri that maps are places quorum cannot find, so `unmapped`: such an issue may sit on a changed file. A `uri` is read
+ * before an `index`.
+ */
+function whereabouts(locations: unknown, artifact: { readonly uri?: string, readonly index?: unknown } | undefined, where: Where): Whereabouts {
+  if (locations !== undefined && !Array.isArray(locations)) return { unmapped: true }
+  const uri = artifact?.uri
+  const index = artifact?.index
+  if (uri === undefined && index === undefined) return {}
+  const path = uri === undefined
+    ? where.artifactPath(index)
+    : reportPath(uri, where.paths, 'uri')
+  return path === undefined
+    ? { unmapped: true }
+    : { path }
+}
+
 /** A SARIF level as the core's, and any other word, or none, as unknown. */
 function levelOf(level: string | undefined): IssueLevel {
   return level === 'error' || level === 'warning' || level === 'note' || level === 'none'
@@ -178,12 +236,14 @@ function isSuppressed(suppressions: readonly (SuppressionRead | undefined)[] | u
 }
 
 /** The issue a result is, or why it is none: a result of another kind is skipped, and one quorum cannot read is unreadable. */
-function issueOf(entry: unknown, scanner: string, findRule: ReturnType<typeof rulesOfRun>, paths: ReportPaths): ScannerIssue | 'skipped' | 'unreadable' {
+function issueOf(entry: unknown, scanner: string, findRule: ReturnType<typeof rulesOfRun>, where: Where): ScannerIssue | 'skipped' | 'unreadable' {
   const parsed = RESULT.safeParse(entry)
   if (!parsed.success) return 'unreadable'
   const result = parsed.data
   if (result.kind !== undefined && result.kind !== 'fail') return 'skipped'
-  const first = result.locations?.[0]
+  const first: unknown = Array.isArray(result.locations)
+    ? result.locations[0]
+    : undefined
   const location = first === undefined
     ? undefined
     : LOCATION.safeParse(first)
@@ -194,19 +254,10 @@ function issueOf(entry: unknown, scanner: string, findRule: ReturnType<typeof ru
   const rule = findRule(ruleId, result.rule?.index ?? result.ruleIndex, result.rule?.toolComponent?.index)
   const message = result.message?.text ?? rule?.short
   if (message === undefined) return 'unreadable'
-  const uri = physical?.artifactLocation?.uri
-  const path = uri === undefined
-    ? undefined
-    : reportPath(uri, paths, 'uri')
   const line = physical?.region?.startLine
   const snippet = physical?.region?.snippet?.text
   return {
-    ...(path === undefined
-      ? {}
-      : { path }),
-    ...(uri !== undefined && path === undefined
-      ? { unmapped: true as const }
-      : {}),
+    ...whereabouts(result.locations, physical?.artifactLocation, where),
     ...(line === undefined
       ? {}
       : { line }),
@@ -257,13 +308,17 @@ function runOf(run: unknown, paths: ReportPaths): RunRead {
   }
   const notRead = Math.max(record.results.length - MAX_RESULTS, 0)
   const findRule = rulesOfRun(tool)
+  const where: Where = {
+    paths,
+    artifactPath: artifactPaths(record.artifacts, paths),
+  }
   const issues: ScannerIssue[] = []
   let skipped = 0
   let unreadable = 0
   for (const entry of notRead > 0
     ? record.results.slice(0, MAX_RESULTS)
     : record.results) {
-    const read = issueOf(entry, scanner, findRule, paths)
+    const read = issueOf(entry, scanner, findRule, where)
     if (read === 'skipped') skipped += 1
     else if (read === 'unreadable') unreadable += 1
     else issues.push(read)
@@ -321,7 +376,9 @@ function problemsOf(found: Record<'noResults' | 'tooMany' | 'failed', boolean>):
  * than 25 000 results, is read to those limits (`too-many`), the results past them counted in `notRead` (every result of a run
  * past the 20th, by its list's length) and the log's runs in `runs`. It never throws: text that is no JSON, or no log, is
  * `not-the-format`. Only the location of a result's first entry is read, its path by the path rules and never opened, whatever its
- * `uriBaseId` says.
+ * `uriBaseId` says: the `uri` it states, else the `uri` of the entry of the run's `artifacts` its `index` names. A location quorum
+ * cannot place (a `locations` that is no list, an `index` that names no entry with a uri that maps, a uri that does not map) is
+ * `unmapped`, and one that names no file at all has neither a path nor that mark.
  */
 export function sarifReport(text: string, paths: ReportPaths): ReaderResult {
   let log: unknown

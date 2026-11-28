@@ -1111,11 +1111,11 @@ describe('text', () => {
 
   it('lists five dismissed scanner issues, then a count', () => {
     // A short rule id keeps each issue on one line.
-    const issues = (count: number): Verdict[] => Array.from({ length: count }, (_, index) => dismissedAt(`src/f${index}.js`, index + 1, {}, 'r1'))
+    const issues = (count: number, rule = 'r1'): Verdict[] => Array.from({ length: count }, (_, index) => dismissedAt(`src/f${index}.js`, index + 1, {}, rule))
     const entry = (index: number): string => `  src/f${index}.js:${index + 1}  r1  (Semgrep OSS), kept by 0 of 3 lenses`
     /** The dismissed list: from its count to the line of the first profile. */
-    const listing = (count: number): string[] => {
-      const lines = render(scannedResult(issues(count)))
+    const listing = (count: number, rule?: string): string[] => {
+      const lines = render(scannedResult(issues(count, rule)))
       return lines.slice(lines.findIndex(line => line.startsWith('dismissed by')), lines.findIndex(line => line.startsWith('security (')))
     }
     expect(listing(7)).toEqual([
@@ -1132,6 +1132,25 @@ describe('text', () => {
     expect(listing(5).at(-1)).toBe(entry(4))
     expect(listing(6).slice(-2)).toEqual([
       entry(4),
+      '  and 1 more',
+    ])
+    // A rule id long enough to wrap each head puts an entry on two lines, and five entries are listed, not five lines: the count names the rest.
+    const long = 'r'.repeat(70)
+    const wrapped = (index: number): string[] => [
+      `  src/f${index}.js:${index + 1}  ${long}  (Semgrep OSS),`,
+      '  kept by 0 of 3 lenses',
+    ]
+    expect(listing(7, long)).toEqual([
+      'dismissed by the panel: 7 scanner issues',
+      ...[0, 1, 2, 3, 4].flatMap(wrapped),
+      '  and 2 more',
+    ])
+    expect(listing(5, long)).toEqual([
+      'dismissed by the panel: 5 scanner issues',
+      ...[0, 1, 2, 3, 4].flatMap(wrapped),
+    ])
+    expect(listing(6, long).slice(-3)).toEqual([
+      ...wrapped(4),
       '  and 1 more',
     ])
   })

@@ -53,6 +53,7 @@ The log is read as SARIF 2.1.0 reads it, its optional parts as optional, at most
 
 - **A result is an issue** when its `kind` is absent or `fail`. Any other kind, `pass` or `informational`, is counted as skipped, and so is no issue.
 - **What is read of a result** is its rule (`ruleId`, else `rule.id`), its level, its message and its first location: `physicalLocation.artifactLocation.uri`, `region.startLine` and `region.snippet.text`. Later locations, related locations and code flows are not read, nor is `uriBaseId`: [The paths](#the-paths).
+- **A location with an index and no uri** is placed through the run's `artifacts`: the `uri` of the entry its `artifactLocation.index` names, read as any `uri` is. A `uri` the location states is read before its index. An index that is no whole number of 0 or more, is past the list or names an entry with no `uri` string, and a run with no `artifacts` list, leave the issue unmapped, and so does a `locations` that is no list: quorum cannot say where such an issue is. A result with no `locations`, an empty list, or a location that names neither a `uri` nor an index names no file, and is not in the change.
 - **The message** is `message.text`, else the rule's `shortDescription.text`. A result with neither, with no rule id, or whose line is no whole number of 0 or more, is counted as unreadable, and the rest are read.
 - **The rule's text**, which the voters of the issue read, is the first of the rule's `help.text`, `fullDescription.text`, `shortDescription.text` and `name`, found by the result's rule index (in the extension the result names, else the driver) and else by the rule's id.
 - **A missing level is unknown, never ignorable.** The level is the result's, else its rule's `defaultConfiguration.level`, else `unknown`. An issue of unknown severity is a candidate like any other and is capped last.
@@ -75,7 +76,7 @@ The response is what `api/issues/search` answers, saved to a file by the scan jo
 
 A report names a file as its scan job saw it, so quorum makes the path the repository's own by rules that never open a file and never match by suffix:
 
-1. A SARIF `uri` with a scheme other than `file`, or a `file` URI whose host is not empty or `localhost`, is unmapped. A `uri` is percent-decoded once, and one that does not decode is unmapped. A SonarQube path or any other path is never decoded.
+1. A SARIF `uri` with a scheme other than `file`, or a `file` URI whose host is not empty or `localhost`, is unmapped. A `uri` is percent-decoded once, and one that does not decode is unmapped. A SonarQube path or any other path is never decoded. A path that holds a NUL, another control character below the space, or DEL, as it was written or once decoded, is unmapped.
 2. An absolute path under the scan root loses that prefix. Any other absolute path is unmapped.
 3. A leading `./` is dropped, and a path with an empty, `.` or `..` segment is unmapped.
 4. The scan root's own place below the repository's top level, with its trailing `/`, goes in front of the path.
@@ -85,7 +86,7 @@ A report names a file as its scan job saw it, so quorum makes the path the repos
 - **A monorepo package's place.** A package's scan writes paths relative to the package, such as `src/a.ts`. Named `--scan-root <top>/packages/app`, with `<top>` the repository's top level, the root's place below it is `packages/app/`, so the path becomes `packages/app/src/a.ts`, the file the diff names. A scan root outside the top level, a container's `/src`, stands for the top level itself and adds no place.
 - **A diff file or standard input has no top level.** A review of one has no repository to ask, so an absolute path is placed only under a `--scan-root`, and a relative path is read as the repository's own. Without a root, an absolute path is unmapped.
 - **Windows paths.** A backslash is a character like any other, since a file name may hold one, and a Windows drive path is no absolute path quorum reads, so an absolute path a Windows scan wrote is unmapped or names no file of the change, and a `--scan-root` of `C:/src` is refused. Convert the paths to relative paths with forward slashes in the scan job. The git sources run on Linux and macOS, and a diff piped in on Windows has no top level.
-- **An unmapped path makes the report partial**, since an issue that quorum could not place may sit on a changed file: an absolute path outside the scan root is how a whole report once made every file look unreported.
+- **An unmapped path makes the report partial**, since an issue that quorum could not place may sit on a changed file: an absolute path outside the scan root is how a whole report once made every file look unreported. A SARIF location quorum cannot place, such as an artifact index that names no entry, counts the same.
 
 ## The commit
 

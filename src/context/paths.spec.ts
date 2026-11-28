@@ -79,6 +79,8 @@ describe('reportPath', () => {
     ['src/a%20b.js', 'src/a%20b.js', 'path'],
     ['file:///home/runner/work/app/app/src/a%20b.js', 'src/a b.js', 'uri'],
     ['file://localhost/home/runner/work/app/app/src/a.js', 'src/a.js', 'uri'],
+    ['FILE://LOCALHOST/home/runner/work/app/app/src/a.js', 'src/a.js', 'uri'],
+    ['file://LocalHost/home/runner/work/app/app/src/a.js', 'src/a.js', 'uri'],
     ['FILE:///home/runner/work/app/app/src/a.js', 'src/a.js', 'uri'],
     ['file:/home/runner/work/app/app/src/a.js', 'src/a.js', 'uri'],
     ['file://host/src/a.js', undefined, 'uri'],
@@ -92,9 +94,36 @@ describe('reportPath', () => {
     ['src/%2e%2e/a.js', undefined, 'uri'],
     ['src%2Fa.js', 'src/a.js', 'uri'],
     ['src/a%20b.js', 'src/a b.js', 'uri'],
+    ['src/a%7E.js', 'src/a~.js', 'uri'],
     ['src/a.js', 'src/a.js', 'uri'],
   ] as const)('maps %s to %j', (written, mapped, kind) => {
     expect(reportPath(written, checkout, kind)).toBe(mapped)
+  })
+
+  it.each([
+    ['a decoded NUL', 'src/a%00.js', 'uri'],
+    ['a decoded tab', 'src/a%09.js', 'uri'],
+    ['a decoded line feed', 'src/a%0A.js', 'uri'],
+    ['the last C0 control, decoded', 'src/a%1F.js', 'uri'],
+    ['a decoded DEL', 'src/a%7F.js', 'uri'],
+    ['a decoded control in a file URI', 'file:///home/runner/work/app/app/src/a%0D.js', 'uri'],
+    ['a decoded control at the start', '%00src/a.js', 'uri'],
+    ['a decoded control after the scan root', `${CHECKOUT}/src/%1Bz.js`, 'uri'],
+    ['a NUL the report wrote', 'src/a\x00.js', 'path'],
+    ['a NUL a URI wrote', 'src/a\x00.js', 'uri'],
+    ['a line feed the report wrote', 'src/a\n.js', 'path'],
+    ['a DEL the report wrote', 'src/a\x7F.js', 'path'],
+    ['a control in an absolute path under the scan root', `${CHECKOUT}/src/a\x1B.js`, 'path'],
+  ] as const)('maps no path with %s', (_words, written, kind) => {
+    expect(reportPath(written, checkout, kind)).toBeUndefined()
+    // The scan root's place does not change that.
+    expect(reportPath(written, reportPathsOf('/repo/app', '/repo'), kind)).toBeUndefined()
+  })
+
+  it('maps a path with the characters next to the controls: a space, a tilde and text past DEL', () => {
+    expect(reportPath('src/a b.js', checkout, 'path')).toBe('src/a b.js')
+    expect(reportPath('src/a~.js', checkout, 'path')).toBe('src/a~.js')
+    expect(reportPath('src/%C3%A9.js', checkout, 'uri')).toBe('src/é.js')
   })
 
   it('puts a scan root\'s place below the top level in front of every path it maps', () => {

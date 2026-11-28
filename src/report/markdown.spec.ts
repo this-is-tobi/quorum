@@ -340,6 +340,21 @@ describe('markdown', () => {
     expect(tight.length).toBeLessThanOrEqual(fits - 1)
   })
 
+  it('writes the file, rule id and scanner of a dismissed issue in code spans, whatever they hold', () => {
+    const text = '@octocat `x` #1 :smile: |'
+    const hostile = foundByScanner(dismissedAt(text, 12, {}, text), {
+      report: 1,
+      scanner: text,
+      ruleId: text,
+      level: 'warning',
+    })
+    const lines = render(scannedResult([hostile]))
+    const span = '``@octocat `x` #1 :smile: |``'
+    expect(listUnder(lines, '#### Dismissed scanner issues')).toEqual([`- ${span} line 12 · ${span} · ${span} · kept by 0 of 3 lenses`])
+    expectCodeWritten(lines.join('\n'))
+    expect(render(publicView(scannedResult([hostile])))).toEqual(lines)
+  })
+
   it('lists no dismissed section for a review whose panel dismissed only the finder\'s findings', () => {
     const lines = render(reportResult({
       discarded: [UPLOAD, UPLOAD],

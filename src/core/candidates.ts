@@ -381,7 +381,10 @@ function keptBy(entries: readonly Entry[], max: number): ReadonlySet<number> {
 /**
  * The candidate an issue that is used becomes: its path and line the diff's, its summary and category (the rule id) cleaned and capped
  * as a finding's are, its snippet the quote `verifyFindings` compares with the evidence there, and a `foundBy` that says what found
- * it. The check never moves it, and cannot drop it: its line is one a hunk shows (`nearChange`).
+ * it. The check never moves it, and cannot drop it: its line is one a hunk shows (`nearChange`, which `place` asks, and `locate`, which
+ * the check asks, agree). A drop would be a bug, so it is an `Error` and never a candidate made of what is left.
+ *
+ * @throws Error when `verifyFindings` drops the candidate
  */
 function candidateOf(entry: Entry, profile: string, sections: ReadonlyMap<string, string>): Candidate {
   const { issue, path, line, fileLevel } = entry.used
@@ -395,6 +398,7 @@ function candidateOf(entry: Entry, profile: string, sections: ReadonlyMap<string
       summary: cleanProse(issue.message).text,
     },
   ], sections, { anchor: false }).findings
+  if (verified === undefined) throw new Error('a scanner issue placed near the change cannot be dropped by verifyFindings: nearChange and locate agree')
   const foundBy: ScannerFound = {
     kind: 'scanner',
     report: entry.report,
@@ -546,6 +550,8 @@ function recordOf(reading: Reading, held: Placing['held']): ContextReport {
   const problems: ReportProblem[] = [
     ...new Set(report.problems),
   ]
+  // A report that did not read some of its issues says so whatever its reader said, so a caller's report never reads whole for want of the word.
+  if (counts.notRead !== undefined && !problems.includes('too-many')) problems.push('too-many')
   if (commit.refused) problems.push('another-commit')
   if (report.unreadable > 0) problems.push('unreadable-entries')
   if (counts.unmapped > 0) problems.push('unmapped-paths')
