@@ -4,8 +4,8 @@ import { excludeMatcher } from './exclude.ts'
 import { stripHidden } from './sanitize.ts'
 import type { Finding, FindingDetails, ReviewRule } from './types.ts'
 
-/** A finding as the harness verified it, before the research stage names it, tags its profile and says what found it. */
-export type VerifiedFinding = Omit<Finding, 'id' | 'fingerprint' | 'profile' | 'foundBy'>
+/** A finding as the harness verified it, before the research stage names it, tags its profile and says what found it, and before the review says how its line was tested. */
+export type VerifiedFinding = Omit<Finding, 'id' | 'fingerprint' | 'profile' | 'foundBy' | 'testCoverage'>
 
 /** The most characters of a finding's summary, which the finder writes, as the harness caps it. */
 export const MAX_SUMMARY = 500

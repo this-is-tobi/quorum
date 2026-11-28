@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { splitDiff } from '../diff.ts'
+import { diffSections, splitDiff } from '../diff.ts'
 import { OutputError } from '../errors.ts'
-import { capDepths, checkReplies, checkReply, DEFAULT_MAX_FINDINGS, findingFingerprint, findingId, FINGERPRINT_PATTERN, rankFingerprint } from './research.ts'
+import { partText } from '../parts.ts'
+import type { CompletionRequest, Provider } from '../ports.ts'
+import { researchRequest } from '../prompts.ts'
+import { mergeCoverage, testCoverageBlock } from '../test-coverage.ts'
+import { requestTokens } from '../tokens.ts'
+import type { CoverageReport } from '../types.ts'
+import { targetOf } from './context.ts'
+import type { ProfileRun } from './context.ts'
+import { capDepths, checkReplies, checkReply, DEFAULT_MAX_FINDINGS, findingFingerprint, findingId, FINGERPRINT_PATTERN, planResearch, rankFingerprint } from './research.ts'
 
 const diff = [
   'diff --git a/a.js b/a.js',
@@ -953,5 +961,153 @@ describe('checkReplies', () => {
     ], removed, 'security').findings
     expect(Object.hasOwn(finding, 'evidenceRow')).toBe(false)
     expect(finding.fingerprint).toBe(`${findingFingerprint('security', 'a.js', 'CWE-78', '')}:1`)
+  })
+})
+
+describe('planResearch with test coverage', () => {
+  const INSTRUCTIONS = 'Review this diff.'
+  const ROWS = 300
+  /** A file of `ROWS` added lines, about 4600 tokens. */
+  const wide = (file: string): string => [
+    `diff --git a/${file} b/${file}`,
+    '--- /dev/null',
+    `+++ b/${file}`,
+    `@@ -0,0 +1,${ROWS} @@`,
+    ...Array.from({ length: ROWS }, (_, row) => `+let v${row} = ${row}`),
+  ].join('\n')
+  const changed = [
+    wide('a.js'),
+    wide('b.js'),
+  ].join('\n')
+  const filtered = diffSections(changed)
+  /** A report that lists each odd line of both files with no hit and each even one with a hit: a long block of ranges. */
+  const report: CoverageReport = {
+    problems: [],
+    unreadable: 0,
+    unmapped: 0,
+    files: ['a.js', 'b.js'].map(path => ({
+      path,
+      lines: Array.from({ length: ROWS }, (_, row) => ({ line: row + 1, hits: row % 2 })),
+    })),
+  }
+  const states = mergeCoverage([report])
+  const base = requestTokens(researchRequest(INSTRUCTIONS, ''))
+
+  interface Asked extends Provider {
+    /** Whether each room asked was of a request holding a `tests` block, and the text of that block. */
+    readonly rooms: Array<string | undefined>
+  }
+
+  /** A provider whose request leaves `room` tokens for the diff when it holds none, and records the `tests` block of each request it states the room of. */
+  function stating(room: number | undefined): Asked {
+    const rooms: Array<string | undefined> = []
+    return {
+      id: 'finder',
+      model: 'finder-model',
+      rooms,
+      ...room === undefined
+        ? {}
+        : {
+            room: (request: CompletionRequest): number => {
+              rooms.push(/<untrusted-tests-[0-9a-f]{8}>\n([\s\S]*?)\n<\/untrusted-tests-/.exec(request.messages[0].content)?.[1])
+              return base + room - requestTokens(request)
+            },
+          },
+      complete: () => Promise.reject(new Error('the plan sends no request')),
+    }
+  }
+
+  const runOf = (provider: Provider, changes: Partial<ProfileRun> = {}): ProfileRun => ({
+    id: 'naming',
+    research: {
+      instructions: INSTRUCTIONS,
+      ...targetOf(provider),
+    },
+    lenses: [],
+    thresholds: { high: 1, medium: null, low: null },
+    failOn: 'none',
+    gating: false,
+    texts: {
+      prompt: INSTRUCTIONS,
+      guidelines: [],
+      doNotReport: [],
+      rules: [],
+      records: [],
+    },
+    rules: [],
+    requireRule: false,
+    maxFindings: 50,
+    ownMaxFindings: false,
+    changedLinesOnly: false,
+    testCoverage: true,
+    ...changes,
+  })
+  const settings = { partTokens: 100_000, maxFindings: 50 }
+
+  it('asks every room of a request with the block at a quarter of the room, so no part outgrows its window', () => {
+    const provider = stating(12_000)
+    const run = runOf(provider)
+    const budget = 3000
+    const without = planResearch(run, changed, filtered, settings)
+    // The diff fits one request, 12000 tokens of room being its own, until the block takes its quarter.
+    expect(without.packing).toBeUndefined()
+    expect(provider.rooms).toEqual([undefined])
+    provider.rooms.length = 0
+    const plan = planResearch(run, changed, filtered, { ...settings, coverage: states })
+    expect(plan.testCoverage).toEqual({ states, budget })
+    // The first room asked is the one request's with no block, which the budget is a quarter of; every other is asked of a request with the block, the size of the budget.
+    expect(provider.rooms[0]).toBeUndefined()
+    expect(provider.rooms.slice(1).length).toBeGreaterThanOrEqual(2)
+    for (const asked of provider.rooms.slice(1)) expect(asked).toBe('x'.repeat(budget))
+    // So the change is packed in two parts, each of which, with the block it really carries, fits the room.
+    const { packing, listed } = plan
+    expect(packing?.parts).toHaveLength(2)
+    for (const [index, part] of packing!.parts.entries()) {
+      const text = partText(plan.sections, packing!, part)
+      const block = testCoverageBlock(splitDiff(text), states, budget)
+      expect(block, `part ${index + 1}`).toBeDefined()
+      const request = researchRequest(INSTRUCTIONS, text, undefined, { index: index + 1, count: 2, ...listed! }, { findings: 50 }, undefined, block)
+      expect(provider.room!(request), `part ${index + 1}`).toBeGreaterThanOrEqual(0)
+    }
+    // The whole diff with a block of the budget's size is over the room, though it was within it with no block.
+    expect(provider.room!(researchRequest(INSTRUCTIONS, changed, undefined, undefined, { findings: 50 }))).toBeGreaterThan(0)
+    expect(provider.room!(researchRequest(INSTRUCTIONS, changed, undefined, undefined, { findings: 50 }, undefined, 'x'.repeat(budget)))).toBeLessThan(0)
+  })
+
+  it('keeps a diff that fits with the block in one request, and sizes the budget by partTokens when the provider states no room', () => {
+    const roomy = stating(40_000)
+    const one = planResearch(runOf(roomy), changed, filtered, { ...settings, coverage: states })
+    expect(one.packing).toBeUndefined()
+    // The lesser of partTokens and the room is partTokens' 100000 here, and 40000 the room: a quarter of 40000.
+    expect(one.testCoverage).toEqual({ states, budget: 10_000 })
+    // A partTokens below the room is the lesser: a quarter of 4000.
+    const small = planResearch(runOf(stating(40_000)), changed, filtered, { partTokens: 4000, maxFindings: 50, coverage: states })
+    expect(small.testCoverage).toEqual({ states, budget: 1000 })
+    const silent = stating(undefined)
+    const plan = planResearch(runOf(silent), changed, filtered, { partTokens: 4000, maxFindings: 50, coverage: states })
+    expect(plan).toEqual({
+      sections: filtered,
+      testCoverage: { states, budget: 1000 },
+    })
+    expect(silent.rooms).toEqual([])
+  })
+
+  it('keeps a profile\'s plan as it was when it reads no test coverage, or no report was read', () => {
+    const provider = stating(12_000)
+    const plain = planResearch(runOf(provider, { testCoverage: false }), changed, filtered, settings)
+    const asked = [...provider.rooms]
+    provider.rooms.length = 0
+    // A profile that does not read it is given the states, and plans the research it always did, room for room.
+    const given = planResearch(runOf(provider, { testCoverage: false }), changed, filtered, { ...settings, coverage: states })
+    expect(given).toEqual(plain)
+    expect(given).not.toHaveProperty('testCoverage')
+    expect(provider.rooms).toEqual(asked)
+    provider.rooms.length = 0
+    // A profile that reads it and no report was read: no states, no block asked of any room.
+    const unread = planResearch(runOf(provider), changed, filtered, settings)
+    expect(unread).toEqual(plain)
+    expect(unread).not.toHaveProperty('testCoverage')
+    expect(provider.rooms).toEqual(asked)
+    expect(provider.rooms.every(block => block === undefined)).toBe(true)
   })
 })

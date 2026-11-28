@@ -65,6 +65,8 @@ export interface Target {
 export interface LensRun extends Target {
   readonly id: string
   readonly instructions: string
+  /** Whether this lens's votes carry the cited file's line of the test-coverage block (`Lens.testCoverage`), when the profile reads test coverage and the review read a report. */
+  readonly testCoverage: boolean
 }
 
 /**
@@ -106,6 +108,8 @@ export interface ProfileRun {
   readonly ownMaxFindings: boolean
   /** Whether a finding stands only near a changed line (`Profile.changedLinesOnly`): one on a context row three rows or more from every changed row is dropped, once its anchor has placed it and before its rule citation is checked. */
   readonly changedLinesOnly: boolean
+  /** Whether the profile reads test coverage (`Profile.testCoverage`): when the review read a coverage report, its research requests carry the block of their files' changed lines and its findings the state of their line. */
+  readonly testCoverage: boolean
 }
 
 /**

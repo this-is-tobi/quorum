@@ -1493,6 +1493,175 @@ describe('the schemas of a result', () => {
     }
   })
 
+  it('reads a finding\'s testCoverage, a profile\'s and a coverage record', () => {
+    const base = reportMeta()
+    const { providers, policy, failOn, gating, invalidFindings, rules, invalidRules, research, stages, coverage } = base.profiles.security
+    const lines = {
+      changedFiles: 1,
+      measuredFiles: 1,
+      covered: 1,
+      partial: 0,
+      zero: 1,
+      notMeasured: 0,
+      unmapped: 0,
+      unreadable: 0,
+    }
+    // The finding as the core writes it: the line's state right after its foundBy, then its votes; the profile's after its count of findings away.
+    const stated = Object.fromEntries(Object.entries(SQL).flatMap(([key, value]) => key === 'foundBy'
+      ? [
+          [key, value],
+          ['testCoverage', 'zero'],
+        ]
+      : [
+          [key, value],
+        ])) as unknown as Verdict
+    const counted = reportResult({
+      kept: [stated],
+      meta: {
+        ...base,
+        profiles: {
+          security: {
+            providers,
+            policy,
+            failOn,
+            gating,
+            invalidFindings,
+            rules,
+            invalidRules,
+            awayFromChange: 1,
+            testCoverage: 'read',
+            research,
+            stages,
+            coverage,
+          },
+        },
+        context: {
+          documents: [],
+          reports: [
+            {
+              format: 'lcov',
+              status: 'read',
+              problems: [],
+              lines,
+            },
+          ],
+        },
+      },
+    })
+    const full = saved(counted)
+    const view = saved(publicView(counted))
+    for (const [schema, saving] of [
+      [resultSchema, full],
+      [publicViewSchema, view],
+    ] as const) {
+      expect(schema.parse(saving)).toEqual(saving)
+      expect(JSON.stringify(schema.parse(saving))).toBe(JSON.stringify(saving))
+    }
+    expect(Object.keys(full.kept[0]).slice(9, 13)).toEqual([
+      'quoteMatched',
+      'foundBy',
+      'testCoverage',
+      'keptVotes',
+    ])
+    expect(Object.keys(view.kept[0]).slice(9, 13)).toEqual([
+      'quoteMatched',
+      'foundBy',
+      'testCoverage',
+      'keptVotes',
+    ])
+    expect(Object.keys(full.meta.profiles.security).slice(6, 10)).toEqual([
+      'invalidRules',
+      'awayFromChange',
+      'testCoverage',
+      'research',
+    ])
+    expect(Object.keys(view.meta.profiles.security).slice(6, 9)).toEqual(['invalidRules', 'awayFromChange', 'testCoverage'])
+    expect(view.meta.profiles.security.testCoverage).toBe('read')
+    expect(view.kept[0].testCoverage).toBe('zero')
+    // Each of the four words is a state a finding holds, and each of the two a profile's.
+    const verdictWith = (testCoverage: unknown): Forged => ({
+      ...full,
+      kept: [
+        { ...full.kept[0], testCoverage },
+      ],
+    })
+    for (const word of [
+      'covered',
+      'partial',
+      'zero',
+      'not-measured',
+    ]) expect(resultSchema.safeParse(verdictWith(word)).success, word).toBe(true)
+    const profileWith = (meta: { profiles: Record<string, Forged> }, testCoverage: unknown): Forged => ({
+      ...meta,
+      profiles: {
+        security: { ...meta.profiles.security, testCoverage },
+      },
+    })
+    for (const word of ['read', 'none']) {
+      expect(resultSchema.safeParse({
+        ...full,
+        meta: profileWith(full.meta, word),
+      }).success, word).toBe(true)
+      expect(publicViewSchema.safeParse({
+        ...view,
+        meta: profileWith(view.meta, word),
+      }).success, word).toBe(true)
+    }
+    // Any other word is refused, at the field, in the full result and in the public view.
+    for (const word of [
+      'Covered',
+      'hit',
+      'unknown',
+      'not measured',
+      '',
+      0,
+      null,
+      true,
+    ]) {
+      expect(resultSchema.safeParse(verdictWith(word)).error?.issues.map(issue => issue.path.join('.')), JSON.stringify(word)).toEqual(['kept.0.testCoverage'])
+      expect(publicViewSchema.safeParse({
+        ...view,
+        kept: [
+          { ...view.kept[0], testCoverage: word },
+        ],
+      }).error?.issues.map(issue => issue.path.join('.')), JSON.stringify(word)).toEqual(['kept.0.testCoverage'])
+    }
+    for (const word of [
+      'yes',
+      'covered',
+      'Read',
+      '',
+      0,
+      null,
+      true,
+    ]) {
+      expect(resultSchema.safeParse({
+        ...full,
+        meta: profileWith(full.meta, word),
+      }).error?.issues.map(issue => issue.path.join('.')), JSON.stringify(word)).toEqual(['meta.profiles.security.testCoverage'])
+      expect(publicViewSchema.safeParse({
+        ...view,
+        meta: profileWith(view.meta, word),
+      }).error?.issues.map(issue => issue.path.join('.')), JSON.stringify(word)).toEqual(['meta.profiles.security.testCoverage'])
+    }
+    // A result of an earlier release, or of a profile that reads none, holds neither, and is returned as it was.
+    const plain = saved(reportResult())
+    expect(resultSchema.parse(plain).kept[0]).not.toHaveProperty('testCoverage')
+    expect(resultSchema.parse(plain).meta.profiles.security).not.toHaveProperty('testCoverage')
+    const plainView = saved(publicView(reportResult()))
+    expect(publicViewSchema.parse(plainView).kept[0]).not.toHaveProperty('testCoverage')
+    expect(publicViewSchema.parse(plainView).meta.profiles.security).not.toHaveProperty('testCoverage')
+    // The coverage record the same result holds is read with them: its lines and no profile and no issues.
+    expect(full.meta.context.reports).toEqual([
+      {
+        format: 'lcov',
+        status: 'read',
+        problems: [],
+        lines,
+      },
+    ])
+  })
+
   it('reads meta.reused strictly, in the public view too, and does not require it', () => {
     const result = reportResult({
       meta: {

@@ -105,6 +105,7 @@ describe('profileBudgets', () => {
       lenses: securityProfile.lenses.map(lens => ({
         id: lens.id,
         instructions: 'V',
+        testCoverage: false,
         ...targetOf(voters[lens.id]),
       })),
       thresholds: thresholdsFor(securityProfile),
@@ -122,6 +123,7 @@ describe('profileBudgets', () => {
       maxFindings: 50,
       ownMaxFindings: false,
       changedLinesOnly: false,
+      testCoverage: false,
     }
   }
 
@@ -182,6 +184,7 @@ describe('profileBudgets', () => {
       lenses: securityProfile.lenses.map(lens => ({
         id: lens.id,
         instructions: renderTemplate(securityProfile.prompts.vote, { 'lens.id': lens.id, 'lens.question': lens.question, 'panel.size': panel }),
+        testCoverage: false,
         ...targetOf(voter),
       })),
     }
@@ -266,6 +269,7 @@ describe('profileBudgets', () => {
       lenses: naming.lenses.map(lens => ({
         id: lens.id,
         instructions: renderTemplate(naming.prompts.vote, { 'lens.id': lens.id, 'lens.question': lens.question, 'panel.size': panel }),
+        testCoverage: false,
         ...targetOf(voter),
       })),
       thresholds: thresholdsFor(naming),
@@ -287,6 +291,7 @@ describe('profileBudgets', () => {
       maxFindings: 50,
       ownMaxFindings: false,
       changedLinesOnly: false,
+      testCoverage: false,
       ...documents.rules === undefined || documents.rules.length === 0
         ? {}
         : { sent: documents.rules },

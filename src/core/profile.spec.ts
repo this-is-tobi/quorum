@@ -286,6 +286,35 @@ describe('profileIssues', () => {
   })
 
   it.each([
+    [
+      'profile',
+      'naming.testCoverage',
+      (testCoverage: unknown): Profile => ({ ...valid, id: 'naming', testCoverage }) as unknown as Profile,
+    ],
+    [
+      'lens',
+      'naming.lenses.1.testCoverage',
+      (testCoverage: unknown): Profile => ({
+        ...valid,
+        id: 'naming',
+        lenses: [
+          valid.lenses[0],
+          { ...valid.lenses[1], testCoverage },
+        ],
+      }) as unknown as Profile,
+    ],
+  ])('refuses a %s testCoverage that is not true or false', (_kind, path, build) => {
+    for (const testCoverage of ['yes', 'true', 1, 0, null, [], {}]) {
+      expect(profileIssues(build(testCoverage)), JSON.stringify(testCoverage)).toEqual([
+        { path, message: 'must be true or false' },
+      ])
+    }
+    for (const testCoverage of [true, false, undefined]) {
+      expect(profileIssues(build(testCoverage)), String(testCoverage)).toEqual([])
+    }
+  })
+
+  it.each([
     [0, 'must be a positive integer, got 0'],
     [1.5, 'must be a positive integer, got 1.5'],
     [2 ** 53, 'must be a positive integer, got 9007199254740992'],
@@ -374,6 +403,40 @@ describe('profileWarnings', () => {
       ...securityProfile,
       failOn: 'low',
       policy: { high: 'unanimous', medium: 'majority', low: 'any' },
+    })).toEqual([])
+  })
+
+  it('warns of a lens that asks for test coverage in a profile that reads none', () => {
+    const asking: Profile = {
+      ...valid,
+      id: 'naming',
+      policy: { high: 'unanimous', medium: 'any', low: 'off' },
+      lenses: [
+        { id: 'a', question: 'A?', testCoverage: true },
+        { id: 'b-2', question: 'B?' },
+        { id: 'c', question: 'C?', testCoverage: true },
+        { id: 'd', question: 'D?', testCoverage: false },
+      ],
+    }
+    const words = 'has no effect while the profile reads no test coverage'
+    const unreading = profileWarnings({
+      ...asking,
+      policy: { high: 'majority', medium: 'any', low: 'off' },
+    })
+    expect(unreading).toEqual([
+      `naming.lenses.0.testCoverage: ${words}`,
+      `naming.lenses.2.testCoverage: ${words}`,
+    ])
+    // A profile that sets it false says the same as one that sets none, and a profile that reads it warns of nothing.
+    expect(profileWarnings({
+      ...asking,
+      testCoverage: false,
+      policy: { high: 'majority', medium: 'any', low: 'off' },
+    })).toEqual(unreading)
+    expect(profileWarnings({
+      ...asking,
+      testCoverage: true,
+      policy: { high: 'majority', medium: 'any', low: 'off' },
     })).toEqual([])
   })
 

@@ -495,10 +495,13 @@ function partialWords(record: ContextReport, problem: ReportProblem, { total, ru
     case 'scanner-failed':
       return 'a run says its scanner failed, or holds no result list'
     case 'unreadable-entries':
+      // A coverage record keeps no count of all its file records, so it cannot say `<u> of its <l> entries`.
+      if (record.lines !== undefined) return `${record.lines.unreadable} file record(s) could not be read`
       return counts === undefined
         ? undefined
         : `${counts.unreadable} of its ${counts.listed} entries could not be read`
     case 'unmapped-paths':
+      if (record.lines !== undefined) return `${record.lines.unmapped} file record(s) name a path quorum could not place in the repository`
       return counts === undefined
         ? undefined
         : `${counts.unmapped} issue(s) name a path quorum could not place in the repository`

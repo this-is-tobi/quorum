@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DEFAULT_MAX_FINDINGS, factsOf, replyBudget } from '../budgets.ts'
+import { splitDiff } from '../diff.ts'
 import type { DiffSection } from '../diff.ts'
 import { cutOf, OutputError, ProviderDownError } from '../errors.ts'
 import { isLimit, isLimitName } from '../limits.ts'
@@ -9,9 +10,11 @@ import { cutSection, listedFiles, packParts, partText } from '../parts.ts'
 import type { Cut, Packing, PartOutcome, PartResult, Slice, UnreadPlace } from '../parts.ts'
 import type { CompletionRequest } from '../ports.ts'
 import { researchRequest } from '../prompts.ts'
-import type { Ask } from '../prompts.ts'
+import type { Ask, PartOf } from '../prompts.ts'
 import { halves, unitsOf } from '../recovery.ts'
 import type { Piece } from '../recovery.ts'
+import { testCoverageBlock } from '../test-coverage.ts'
+import type { CoverageStates } from '../test-coverage.ts'
 import { replyLimit, tokenBound } from '../tokens.ts'
 import type { CallFailure, Finding, FindingDetails, IncompleteEntry, Position, ProfileMeta, QuorumEvent, ReviewRule } from '../types.ts'
 import { checkCitations, checkNearChange, collapse, placeOf, verifyFindings } from '../verify.ts'
@@ -149,6 +152,11 @@ export interface ResearchPlan {
   readonly packing?: Packing
   /** The files the parts' requests name; set with `packing`. */
   readonly listed?: ListedFiles
+  /**
+   * What the profile's requests carry of test coverage, set for a profile that reads it when the review read a coverage report: the merged
+   * states, and the tokens each request's block may take, which every room was asked of a request holding a block of that size.
+   */
+  readonly testCoverage?: { readonly states: CoverageStates, readonly budget: number }
 }
 
 /** The files a part's request names, as the diff writes them, and how many are left out. */
@@ -188,37 +196,80 @@ function lineCount(text: string): number {
  * block that lists no name (`and <n> more` alone), asked at the same widest position, because the list
  * may be what left the unit out: the second packing and its block are kept when it sets fewer units aside,
  * else the first, and the rule above (5) applies to the packing kept.
+ *
+ * A profile that reads test coverage (`run.testCoverage`), given the `settings.coverage` states of a review that read a report, plans for the
+ * block its requests carry: its budget is a quarter of the lesser of `partTokens` and the room of the one request with no block (a quarter of
+ * `partTokens` for a provider that states no room), the plan holds it with the states (`testCoverage`), and every room is asked of a request
+ * whose `tests` block is as large as the budget, so the one-request rule (3) and the packing leave room for the block each request really
+ * carries (`testsOf`). The files a request lists keep their own quarter, of the room with no block. A profile that reads none, or a review
+ * that read no report, plans as it always did, room for room.
  */
-export function planResearch(run: ProfileRun, diff: string, sections: readonly DiffSection[], settings: { readonly partTokens: number, readonly maxFindings: number, readonly replyTokens?: number }): ResearchPlan {
-  const whole: ResearchPlan = { sections }
-  if (asksNothing(run) || run.research.room === undefined) return whole
+export function planResearch(run: ProfileRun, diff: string, sections: readonly DiffSection[], settings: { readonly partTokens: number, readonly maxFindings: number, readonly replyTokens?: number, readonly coverage?: CoverageStates }): ResearchPlan {
+  const plain: ResearchPlan = { sections }
+  if (asksNothing(run)) return plain
   const { instructions } = run.research
   const { partTokens } = settings
   const ask: Ask = { findings: settings.maxFindings, replyTokens: settings.replyTokens }
-  const one = roomOf(run.research, researchRequest(instructions, '', run.guidelines, undefined, ask, run.sent))
+  const states = run.testCoverage
+    ? settings.coverage
+    : undefined
+  const bare = run.research.room === undefined
+    ? undefined
+    : roomOf(run.research, researchRequest(instructions, '', run.guidelines, undefined, ask, run.sent))
+  const stated = bare !== undefined && bare >= 0
+  // The block's budget is a quarter of the lesser of partTokens and the room of the one request with no block, of partTokens alone when the provider states none.
+  const budget = Math.floor((stated
+    ? Math.min(partTokens, bare)
+    : partTokens) / 4)
+  const whole: ResearchPlan = states === undefined
+    ? plain
+    : {
+        sections,
+        testCoverage: { states, budget },
+      }
+  if (!stated) return whole
+  // Every room from here is asked of a request that carries the block at its widest, so no part of the plan outgrows the window with the block it really sends.
+  const block = states === undefined
+    ? undefined
+    : 'x'.repeat(budget)
+  const roomWith = (part?: PartOf): number | undefined => roomOf(run.research, researchRequest(instructions, '', run.guidelines, part, ask, run.sent, block))
+  const one = block === undefined
+    ? bare
+    : roomWith()
   if (one === undefined || one < 0) return whole
   const tokens = tokenBound(diff)
   if (tokens <= Math.min(partTokens, one)) return whole
   const widest = lineCount(diff)
-  const roomWith = (names: ListedFiles): number | undefined => roomOf(run.research, researchRequest(instructions, '', run.guidelines, { index: widest, count: widest, ...names }, ask, run.sent))
-  let listed: ListedFiles = listedFiles(sections, Math.floor(Math.min(partTokens, one) / 4))
-  const room = roomWith(listed)
+  const roomNamed = (names: ListedFiles): number | undefined => roomWith({ index: widest, count: widest, ...names })
+  let listed: ListedFiles = listedFiles(sections, Math.floor(Math.min(partTokens, bare) / 4))
+  const room = roomNamed(listed)
   if (room === undefined || room < 0) return whole
   let packing = packParts(sections, { partTokens, room })
   if (packing.tooLarge.length > 0 && listed.files.length > 0) {
     // The names a request lists take room a hunk may need: pack again with none listed, and keep that when it leaves fewer units out.
-    const bare = { files: [], unlisted: listed.files.length + listed.unlisted }
-    const bareRoom = roomWith(bare)
-    const again = bareRoom !== undefined && bareRoom >= 0
-      ? packParts(sections, { partTokens, room: bareRoom })
+    const unnamed = { files: [], unlisted: listed.files.length + listed.unlisted }
+    const unnamedRoom = roomNamed(unnamed)
+    const again = unnamedRoom !== undefined && unnamedRoom >= 0
+      ? packParts(sections, { partTokens, room: unnamedRoom })
       : undefined
     if (again !== undefined && again.tooLarge.length < packing.tooLarge.length) {
       packing = again
-      listed = bare
+      listed = unnamed
     }
   }
   if (packing.tooLarge.length > 0 && tokens <= one) return whole
-  return { sections, packing, listed }
+  return { ...whole, packing, listed }
+}
+
+/**
+ * The block of test coverage a research request holding `text` carries: the changed lines of the files of that text, by the state the review's
+ * coverage reports give them, within the budget its plan asked every room for. None when the profile reads none or no report was read, and
+ * when no file of the text has an added row.
+ */
+function testsOf(plan: ResearchPlan, text: string): string | undefined {
+  return plan.testCoverage === undefined
+    ? undefined
+    : testCoverageBlock(splitDiff(text), plan.testCoverage.states, plan.testCoverage.budget)
 }
 
 /** A research reply to read: its text, the label its unreadable findings are reported under, and the findings its request asked for at most. */
@@ -952,7 +1003,7 @@ async function researchInOne(ctx: RunContext, run: ProfileRun, plan: ResearchPla
         piece: positionOf(piece),
         files: [],
         unlisted: 0,
-      }, ask, run.sent))
+      }, ask, run.sent, testsOf(plan, diff)))
   if (part.recovered !== undefined) {
     return concluded(ctx, run, scope, {
       parts: packing?.parts ?? [
@@ -1021,7 +1072,7 @@ async function researchInParts(ctx: RunContext, run: ProfileRun, plan: ResearchP
             },
         files,
         unlisted,
-      }, ask, run.sent))
+      }, ask, run.sent, testsOf(plan, text)))
     }
   }
   await Promise.all(Array.from({

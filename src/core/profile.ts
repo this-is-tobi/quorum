@@ -21,7 +21,7 @@ const OPEN_PART_ISSUE = 'holds a {{ that opens no placeholder: write \\{{ for a 
 /**
  * Every problem that keeps a profile from running, all at once. Each field is checked by shape
  * first, because an untyped caller can hand over anything and a `TypeError` is no report: the
- * profile itself, the id, the lenses (and each lens), the policy, both prompts, `failOn`, `gating`, `requireRule`, `changedLinesOnly`, `maxFindings` and
+ * profile itself, the id, the lenses (and each lens, its `testCoverage` too), the policy, both prompts, `failOn`, `gating`, `requireRule`, `changedLinesOnly`, `testCoverage`, `maxFindings` and
  * the documents (`guidelines`, `doNotReport`, `rules` and `documents`, which are cleaned as a review sends them and refused
  * over their caps, too deep to clean or, for the rules, a repeated id: see `profileDocumentIssues`). What follows the shape
  * is the policy for the lens count and both templates, so a library caller gets the checks a config file gets, and a typo
@@ -50,6 +50,7 @@ export function profileIssues(profile: Profile, fallbackRoot = 'profile'): Confi
   else if (profile.gating !== undefined && profile.failOn !== undefined) issues.push({ path: `${root}.gating`, message: 'is deprecated and cannot be set with failOn: remove it' })
   if (profile.requireRule !== undefined && typeof profile.requireRule !== 'boolean') issues.push({ path: `${root}.requireRule`, message: 'must be true or false' })
   if (profile.changedLinesOnly !== undefined && typeof profile.changedLinesOnly !== 'boolean') issues.push({ path: `${root}.changedLinesOnly`, message: 'must be true or false' })
+  if (profile.testCoverage !== undefined && typeof profile.testCoverage !== 'boolean') issues.push({ path: `${root}.testCoverage`, message: 'must be true or false' })
   const maxFindings = positiveIntegerProblem(profile.maxFindings)
   if (maxFindings !== undefined) issues.push({ path: `${root}.maxFindings`, message: maxFindings })
   issues.push(...profileDocumentIssues(profile, root))
@@ -59,8 +60,8 @@ export function profileIssues(profile: Profile, fallbackRoot = 'profile'): Confi
 /**
  * What a profile `profileIssues` accepts still cannot take full effect: a policy level that never
  * applies with its lens count, a vote template that gives every lens the same instructions, the
- * deprecated `gating`, and a `failOn` of `low` while the policy's `low` is off, which then acts as
- * `medium`: no kept finding is `low`. The profile must be one `profileIssues` accepts: nothing is
+ * deprecated `gating`, a `failOn` of `low` while the policy's `low` is off, which then acts as
+ * `medium`: no kept finding is `low`, and a lens that asks for test coverage in a profile that reads none. The profile must be one `profileIssues` accepts: nothing is
  * re-validated here. Each warning starts at the profile id.
  */
 export function profileWarnings(profile: Profile): string[] {
@@ -72,6 +73,11 @@ export function profileWarnings(profile: Profile): string[] {
   }
   if (profile.gating !== undefined) warnings.push(`${profile.id}.gating is deprecated: set failOn instead, high for true and none for false`)
   if (profile.failOn === 'low' && resolved.thresholds.low === null) warnings.push(`${profile.id}.failOn is low, but policy.low is off, so it acts as medium`)
+  if (profile.testCoverage !== true) {
+    for (const [index, lens] of profile.lenses.entries()) {
+      if (lens.testCoverage === true) warnings.push(`${profile.id}.lenses.${index}.testCoverage: has no effect while the profile reads no test coverage`)
+    }
+  }
   return warnings
 }
 
@@ -141,6 +147,7 @@ function lensIssues(lenses: unknown, root: string): ConfigIssue[] {
     seen.add(lens.id)
     if (typeof lens.question !== 'string') issues.push({ path: `${path}.question`, message: 'must be a string' })
     else if (lens.question.trim() === '') issues.push({ path: `${path}.question`, message: 'must not be empty' })
+    if (lens.testCoverage !== undefined && typeof lens.testCoverage !== 'boolean') issues.push({ path: `${path}.testCoverage`, message: 'must be true or false' })
   })
   return issues
 }

@@ -103,6 +103,13 @@ const foundBy = z.discriminatedUnion('kind', [
     suppressed: z.literal(true).optional(),
   }),
 ])
+/** What the tests of a project did to a finding's line, as the coverage reports the review read say it (`LineTestCoverage`). */
+const lineTestCoverage = z.enum([
+  'covered',
+  'partial',
+  'zero',
+  'not-measured',
+])
 /** A verdict whose votes are `votes`: one shape for the full result and the public view. */
 function verdictOf<Votes extends z.ZodType>(votes: Votes) {
   return z.strictObject({
@@ -119,6 +126,7 @@ function verdictOf<Votes extends z.ZodType>(votes: Votes) {
     evidenceRow: z.int().min(0).max(2).optional(),
     quoteMatched: z.boolean(),
     foundBy,
+    testCoverage: lineTestCoverage.optional(),
     keptVotes: count,
     totalVotes: count,
     confidence: confidence.optional(),
@@ -235,6 +243,8 @@ const researchRecord = z.strictObject({
   capped: count,
   saturated: count,
 })
+/** Whether a profile that reads test coverage was sent it: a coverage report was read, or none (`ProfileMeta.testCoverage`). */
+const profileTestCoverage = z.enum(['read', 'none'])
 /** What a profile's meta records of a review. The keys of each shape are in the order the core writes them, so a result read back is written as it was. */
 const profileMeta = z.strictObject({
   providers: z.strictObject({
@@ -248,6 +258,7 @@ const profileMeta = z.strictObject({
   rules: ruleCounts,
   invalidRules: count,
   awayFromChange: count.optional(),
+  testCoverage: profileTestCoverage.optional(),
   research: researchRecord,
   stages,
   asksNothing: z.literal(true).optional(),
@@ -264,6 +275,7 @@ const publicProfileMeta = z.strictObject({
   rules: ruleCounts,
   invalidRules: count,
   awayFromChange: count.optional(),
+  testCoverage: profileTestCoverage.optional(),
   stages,
   asksNothing: z.literal(true).optional(),
   coverage: z.array(coverageEntry),

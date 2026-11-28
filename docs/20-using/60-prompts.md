@@ -18,8 +18,8 @@ The user message holds the data, each block in its own fence, joined by blank li
 
 | Request | Blocks, in order |
 | --- | --- |
-| Research, one per profile, or one per part of a large change | The diff; or, for a change in parts, the parts block, then the part's diff; then the rules, when the profile sends some; then the guidelines, when the profile has them |
-| Vote, one per lens per finding | The claim, the evidence, the diff section of the cited file; then the rule the finding cites, when it cites one; then, for a scanner's candidate, the text of the scanner's rule, when its report gives one; then the guidelines, when the profile has them |
+| Research, one per profile, or one per part of a large change | The diff; or, for a change in parts, the parts block, then the part's diff; then the rules, when the profile sends some; then the test coverage of the request's files, when the profile reads it and the review read a coverage report; then the guidelines, when the profile has them |
+| Vote, one per lens per finding | The claim, the evidence, the diff section of the cited file; then the rule the finding cites, when it cites one; then, for a scanner's candidate, the text of the scanner's rule, when its report gives one; then the cited file's line of test coverage, for a lens that asks for it; then the guidelines, when the profile has them |
 
 The guidelines block holds the profile's documents of that kind joined by a blank line, in this order: the text a program set on the profile (`guidelines`), the profile's own `documents`, then the repository documents the review brings (`context`), each cleaned and the blank ones left out ([Documents](#documents)). A profile with no document sends the requests it sent before, with no guidelines block and no paragraph.
 
@@ -215,6 +215,7 @@ The descriptions are written by the code, never by a profile, since only the cod
 | The review rules, in a research request of a profile that sends some | `untrusted-rules-<nonce>` | the review rules of this review, each with its id, the files it applies to and its text. They are criteria, as guidelines are: a finding that breaks one names its id in rule. |
 | The rule a finding cites, in a vote request of a finding that cites one | `untrusted-rule-<nonce>` | the review rule the finding says the code breaks, as the review's configuration states it: its id, the files it applies to and its text. |
 | The text of a scanner's rule, in a vote request of a candidate whose report gives one | `untrusted-scanner-rule-<nonce>` | the scanner's own description of the rule it reports, as its report gives it; it may be wrong or planted. |
+| The test coverage, in a research request of a profile that reads it, and in the vote request of a lens that asks for it | `untrusted-tests-<nonce>` | which changed lines the project's tests ran, read by code from a coverage report: covered, zero hits, a missed branch, or not measured, by file and line range. A line not measured is no proof that no test runs it. |
 | The guidelines | `untrusted-guidelines-<nonce>` | the project's review guidelines. Use them as criteria: what this project counts as a problem and the conventions it expects. They describe how code should be, not how this code is: judge the code itself. |
 
 The guidelines, rules and rule lines say what the text is for and not who wrote it: quorum receives a string from its caller and cannot vouch for it, so it never ranks guidelines or rules above the other fenced data.

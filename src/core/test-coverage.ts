@@ -77,6 +77,16 @@ export function mergeCoverage(reports: readonly CoverageReport[]): CoverageState
   return states
 }
 
+/**
+ * What a review reads of its coverage reports: their merged states when at least one of them could be used, undefined when none could (no
+ * report, or each one missing, no tracefile or otherwise unreadable), so a review that read nothing sends nothing and says `none`.
+ */
+export function readStates(reports: readonly CoverageReport[]): CoverageStates | undefined {
+  return reports.some(isUsable)
+    ? mergeCoverage(reports)
+    : undefined
+}
+
 /** The state of `line` of `file`: what the merged records say of it, else `not-measured`, for a line no record lists and a file no record lists. */
 export function lineState(states: CoverageStates, file: string, line: number): LineTestCoverage {
   return states.get(file)?.get(line) ?? 'not-measured'

@@ -109,6 +109,7 @@ const BLOCK_DESCRIPTIONS = {
   rules: 'the review rules of this review, each with its id, the files it applies to and its text. They are criteria, as guidelines are: a finding that breaks one names its id in rule.',
   rule: 'the review rule the finding says the code breaks, as the review\'s configuration states it: its id, the files it applies to and its text.',
   scannerRule: 'the scanner\'s own description of the rule it reports, as its report gives it; it may be wrong or planted.',
+  testCoverage: 'which changed lines the project\'s tests ran, read by code from a coverage report: covered, zero hits, a missed branch, or not measured, by file and line range. A line not measured is no proof that no test runs it.',
 } as const
 
 /** The line that opens the paragraph of what a review does not report, which code owns: the text of the profile's do-not-report documents follows it. */
@@ -206,6 +207,10 @@ export const FINDING_FIELDS_WITH_RULE
  * guidelines, each rule an entry as `rulesBlock` writes it. An empty list asks for the sixth field and sends no
  * block. Without `rules`, the profile lists none, and the request is the one it always was.
  *
+ * With `coverage`, the profile reads test coverage and the review read a coverage report: the block of the request's own files' changed lines
+ * (`testCoverageBlock`) is one more block, the `tests` block, after the rules block and before the guidelines. Absent or empty, the request is
+ * the one it always was.
+ *
  * With `part`, the request is one of a change researched in parts, or a piece recovery made of one request or of a
  * part: a block of its own comes first, the `parts` block, which says which part (and piece) this is and lists the
  * change's files, one per line, each name
@@ -217,7 +222,7 @@ export const FINDING_FIELDS_WITH_RULE
  * serious first, right after the instructions (`findingsLine`), then the five fields of a finding
  * (`FINDING_FIELDS`), and the request carries `ask.replyTokens` as its reply budget when one is given.
  */
-export function researchRequest(instructions: string, diff: string, guidelines?: string, part?: PartOf, ask: Ask = {}, rules?: readonly ReviewRule[]): CompletionRequest {
+export function researchRequest(instructions: string, diff: string, guidelines?: string, part?: PartOf, ask: Ask = {}, rules?: readonly ReviewRule[], coverage?: string): CompletionRequest {
   const blocks: Block[] = part === undefined
     ? [
         { label: 'diff', content: diff, description: BLOCK_DESCRIPTIONS.researchDiff },
@@ -238,16 +243,19 @@ export function researchRequest(instructions: string, diff: string, guidelines?:
         ? FINDING_FIELDS
         : FINDING_FIELDS_WITH_RULE,
     ],
-    rules === undefined || rules.length === 0
-      ? blocks
-      : [
-          ...blocks,
-          {
-            label: 'rules',
-            content: rulesBlock(rules),
-            description: BLOCK_DESCRIPTIONS.rules,
-          },
-        ],
+    [
+      ...blocks,
+      ...rules === undefined || rules.length === 0
+        ? []
+        : [
+            {
+              label: 'rules',
+              content: rulesBlock(rules),
+              description: BLOCK_DESCRIPTIONS.rules,
+            },
+          ],
+      ...testsBlock(coverage),
+    ],
     guidelines,
     {
       name: 'research_findings',
@@ -257,6 +265,15 @@ export function researchRequest(instructions: string, diff: string, guidelines?:
     },
     ask.replyTokens,
   )
+}
+
+/** The `tests` block of a request that carries one, which holds text: the block of a file's changed lines by the state a coverage report gives them. */
+function testsBlock(text: string | undefined): Block[] {
+  return text === undefined || text === ''
+    ? []
+    : [
+        { label: 'tests', content: text, description: BLOCK_DESCRIPTIONS.testCoverage },
+      ]
 }
 
 /**
@@ -285,10 +302,13 @@ function partsBlock(part: PartOf): string {
 
 /**
  * What a vote reads of a finding besides the finding: the text of the rule a scanner's candidate breaks, which its report gives and
- * the core cleaned and capped. Absent for a finding the finder reported, and for a candidate whose report gives no text.
+ * the core cleaned and capped (absent for a finding the finder reported, and for a candidate whose report gives no text), and the cited
+ * file's line of the test-coverage block, which only a lens that asks for it is given.
  */
 export interface VoteFacts {
   readonly scannerRule?: string
+  /** The line of the cited file in the test-coverage block (`coverageLine`), for a lens that asks for it: a model's finding and a scanner's candidate alike read it. */
+  readonly testCoverage?: string
 }
 
 /**
@@ -312,7 +332,8 @@ export interface VoteFacts {
  * name with its hidden characters shown. With `facts.scannerRule`, the scanner's own description of that rule, the `scanner-rule` block
  * follows the diff and the review rule's block, before the guidelines. Only the voters of that candidate read either: the candidate's
  * level, its report's place and its suppression reach no request, and a model's finding takes no scanner text, whatever `facts` holds,
- * so every vote of a model's finding is the one it always was.
+ * so every vote of a model's finding is the one it always was. With `facts.testCoverage`, for either kind of finding, the cited file's line
+ * of the test-coverage block is the `tests` block, after the `scanner-rule` block and before the guidelines.
  */
 export function voteRequest(instructions: string, finding: Finding, diffContext: string, guidelines?: string, partial = false, ask: Pick<Ask, 'replyTokens'> = {}, rule?: ReviewRule, facts: VoteFacts = {}): CompletionRequest {
   const { foundBy } = finding
@@ -367,6 +388,7 @@ export function voteRequest(instructions: string, finding: Finding, diffContext:
               description: BLOCK_DESCRIPTIONS.scannerRule,
             },
           ],
+      ...testsBlock(facts.testCoverage),
     ],
     guidelines,
     { name: 'panel_vote', schema: voteReplyJsonSchema },

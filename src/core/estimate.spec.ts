@@ -7,8 +7,9 @@ import { doNotReportInstructions, researchRequest, voteRequest } from './prompts
 import type { PartOf } from './prompts.ts'
 import { createQuorum } from './quorum.ts'
 import { rulesBlock } from './rules.ts'
+import { MAX_VOTE_COVERAGE, mergeCoverage, testCoverageBlock } from './test-coverage.ts'
 import { DEFAULT_REPLY_TOKENS, expectedOf, requestTokens, tokenBound } from './tokens.ts'
-import type { Estimate, Finding, Profile, Quorum, QuorumEvent, QuorumOptions, ReviewRule, ScannerIssue, ScannerReport } from './types.ts'
+import type { CoverageReport, Estimate, Finding, Profile, Quorum, QuorumEvent, QuorumOptions, ReviewRule, ScannerIssue, ScannerReport } from './types.ts'
 import { MAX_SCANNER_RULE } from './candidates.ts'
 import { longestCandidate, longestFinding } from './verify.ts'
 
@@ -1291,6 +1292,130 @@ describe('estimate', () => {
     }, docs)
     expect(lone.profiles.naming.vote).toEqual(estimateOf(naming, docs).profiles.naming.vote)
     expect(lone.profiles.naming.documents).toEqual({ research: 0, vote: 0 })
+  })
+
+  describe('a review that reads test coverage', () => {
+    const bare: Profile = {
+      id: 'naming',
+      prompts: { research: 'Review this diff for names that mislead.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+      lenses: [
+        { id: 'absent', question: 'Is a test missing?', testCoverage: true },
+        { id: 'clarity', question: 'Does the name mislead?' },
+      ],
+      policy: { high: 'unanimous', medium: 'off', low: 'off' },
+    }
+    const reading: Profile = { ...bare, testCoverage: true }
+    /** A report that lists each odd line of both files with no hit and each even one with a hit: a block of many ranges for each file. */
+    const report: CoverageReport = {
+      problems: [],
+      unreadable: 0,
+      unmapped: 0,
+      files: ['a.js', 'b.js'].map(path => ({
+        path,
+        lines: Array.from({ length: 100 }, (_, index) => ({ line: index + 1, hits: index % 2 })),
+      })),
+    }
+    const states = mergeCoverage([report])
+    const estimateOf = (profile: Profile, diff: string, coverage?: readonly CoverageReport[]): Estimate['profiles'][string] => createQuorum({
+      profiles: [profile],
+      partTokens: 8192,
+    }, portsFor(profile, windowed(200_000, () => '{"findings":[]}'))).estimate({
+      diff,
+      ...coverage === undefined
+        ? {}
+        : {
+            context: { testCoverage: coverage },
+          },
+    }).profiles[profile.id]
+    const reserved = (request: CompletionRequest): number => requestTokens(request) + RESERVE
+    const ask = { findings: 50, replyTokens: 21_024 }
+    /** The tokens of a quarter of the lesser of partTokens and the room, which a 200000 window leaves partTokens' 8192 the lesser of. */
+    const BUDGET = 2048
+
+    it('counts the test-coverage block in each part and the line in each flagged lens\'s votes', () => {
+      const one = addedFile('a.js', 100)
+      const mixed = [
+        addedFile('a.js', 100),
+        addedFile('b.js', 100),
+      ].join('\n')
+      const plainOne = estimateOf(bare, one)
+      const readOne = estimateOf(reading, one, [report])
+      // A change within one request: the request holds the block of its files, as the review builds it.
+      expect(plainOne.parts).toHaveLength(1)
+      const block = testCoverageBlock(splitDiff(one), states, BUDGET)
+      expect(block).toBeDefined()
+      const request = (text: string, coverage?: string, part?: PartOf): number => reserved(researchRequest(bare.prompts.research, text, undefined, part, ask, undefined, coverage))
+      expect(readOne.parts).toEqual([
+        request(one, block),
+      ])
+      expect(readOne.parts[0]).toBeGreaterThan(plainOne.parts[0] + tokenBound(block!))
+      // Each part of a larger change holds the block of the files of its own part.
+      const plainParts = estimateOf(bare, mixed)
+      const readParts = estimateOf(reading, mixed, [report])
+      expect(plainParts.parts).toHaveLength(2)
+      expect(readParts.parts).toHaveLength(2)
+      const files = ['a.js', 'b.js']
+      expect(readParts.parts).toEqual(files.map((file, index) => request(splitDiff(mixed).get(file)!, testCoverageBlock(splitDiff(splitDiff(mixed).get(file)!), states, BUDGET), {
+        index: index + 1,
+        count: 2,
+        files,
+        unlisted: 0,
+      })))
+      // The flagged lens's vote holds a line of the most a vote reads, a block of its own: the other lens's is the one it was.
+      const line = 'x'.repeat(MAX_VOTE_COVERAGE)
+      const vote = (instructions: string, coverage?: string): number => reserved(voteRequest(instructions, longestFinding(''), '', undefined, false, { replyTokens: 9216 }, undefined, coverage === undefined
+        ? {}
+        : { testCoverage: coverage }))
+      const added = vote('Judge absent: Is a test missing?', line) - vote('Judge absent: Is a test missing?')
+      expect(added).toBeGreaterThan(MAX_VOTE_COVERAGE)
+      expect(readOne.vote.absent - plainOne.vote.absent).toBe(added)
+      expect(readOne.vote.clarity).toBe(plainOne.vote.clarity)
+      expect(readOne.worst - plainOne.worst).toBeGreaterThan(50 * added)
+      expect(readOne.documents).toEqual(plainOne.documents)
+    })
+
+    it('estimates a profile that reads none, a review that read none and a report that could not be read as it was', () => {
+      const diff = [
+        addedFile('a.js', 100),
+        addedFile('b.js', 100),
+      ].join('\n')
+      const plain = estimateOf(bare, diff)
+      // A profile that reads none is given a report, beside one that reads it, and counts none of it.
+      const other: Profile = { ...reading, id: 'other' }
+      const beside = createQuorum({
+        profiles: [bare, other],
+        partTokens: 8192,
+      }, {
+        profiles: {
+          ...portsFor(bare, windowed(200_000, () => '{"findings":[]}')).profiles,
+          ...portsFor(other, windowed(200_000, () => '{"findings":[]}')).profiles,
+        },
+      }).estimate({
+        diff,
+        context: {
+          testCoverage: [report],
+        },
+      }).profiles
+      expect(beside.naming).toEqual(plain)
+      expect(beside.other).not.toEqual(estimateOf(other, diff))
+      expect(estimateOf({ ...reading, testCoverage: undefined }, diff)).toEqual(plain)
+      // A profile that reads it, in a review with no report, or none that could be used, is counted as it was.
+      const unflagged = estimateOf({
+        ...bare,
+        lenses: bare.lenses.map(({ id, question }) => ({ id, question })),
+      }, diff)
+      expect(estimateOf(reading, diff)).toEqual(unflagged)
+      expect(estimateOf(reading, diff, [])).toEqual(unflagged)
+      expect(estimateOf(reading, diff, [
+        {
+          problems: ['not-the-format'],
+          unreadable: 0,
+          unmapped: 0,
+          files: [],
+        },
+      ])).toEqual(unflagged)
+      expect(estimateOf(reading, diff, [report])).not.toEqual(unflagged)
+    })
   })
 
   describe('a review that reads scanner reports', () => {

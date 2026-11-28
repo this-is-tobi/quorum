@@ -44,7 +44,28 @@ The other three built-in profiles ([The built-in profiles](./40-profiles.md#the-
 | `hot` | Does this run often or on input that can grow: per request, per item or per message, on data a user or the outside world controls? Keep=false for code that runs once or on small fixed input. |
 | `unmitigated` | Is the cost left in place: does no batching, cache, index, limit, pagination or early exit, in the diff or the other blocks, already bound it? |
 
-Every lens's vote receives the one rule its finding cites, in the `rule` block ([The citation](./60-prompts.md#the-citation)), and the `asked` lens judges by it. `absent` speaks of a test-coverage block that quorum does not send yet: a review that reads a coverage report comes with phase 6c. The clause ships now so the lens's text, and with it every vote's digest, stays as it is when the block arrives, and a bench of `best-practices` before and after compares. Until then a voter with no such block reads a clause about a block it does not have, and judges from the diff and the other blocks it does receive.
+Every lens's vote receives the one rule its finding cites, in the `rule` block ([The citation](./60-prompts.md#the-citation)), and the `asked` lens judges by it. `absent` speaks of a test-coverage block, which a lens that sets `testCoverage` is sent in a review that reads a coverage report ([Test coverage in a lens](#test-coverage-in-a-lens)). The built-in `best-practices` profile sets neither flag yet, so its voters still read a clause about a block they do not have, and judge from the diff and the other blocks they do receive: the clause ships so the lens's text, and with it every vote's digest, stays as it is when the block arrives, and a bench of `best-practices` before and after compares.
+
+### Test coverage in a lens
+
+A lens sets `testCoverage: true` to be sent the state of the lines the change adds in the file its finding cites:
+
+```ts
+import { bestPracticesProfile } from '@tobi-or-not/quorum'
+import type { Profile } from '@tobi-or-not/quorum'
+
+const tested: Profile = {
+  ...bestPracticesProfile,
+  testCoverage: true,
+  lenses: bestPracticesProfile.lenses.map(lens => lens.id === 'absent'
+    ? { ...lens, testCoverage: true }
+    : lens),
+}
+```
+
+Its profile reads test coverage too (`testCoverage: true`, [Writing a profile](./40-profiles.md#writing-a-profile)): a lens that sets it in a profile that does not warns `<id>.lenses.<index>.testCoverage: has no effect while the profile reads no test coverage`, and takes nothing. When the review read a coverage report ([Test coverage](../95-reference/30-library-api.md#test-coverage)), such a lens's vote carries one more block, `tests`, after the rule blocks and before the guidelines: the line of the cited file as the research's block writes it, `src/a.js: zero hits 12-15, 20; missed branch 16; not measured 22-24; covered 10-11` or `src/a.js: not in the coverage report`, cut at 1,024 bytes with `, and <n> more range(s)`. The data notice names it: `which changed lines the project's tests ran, read by code from a coverage report: covered, zero hits, a missed branch, or not measured, by file and line range. A line not measured is no proof that no test runs it.` The line is code's words and the diff's own file name, and no word of the report.
+
+Only the lenses that ask are sent it, and not every voter of the profile. A text sent to every voter lowered kept recall in an ablation of 0.13, from 60% to 40%: a voter judging whether a rule fits, or whether code is new, has no use for it, and its votes stay the ones they were. The line is evidence for one refutation angle, whether the required piece is really missing, which is the angle `absent` takes: a line the block shows as covered refutes the claim that no test runs it. A lens that asks for it is sent it for every finding it votes on, a scanner's candidate or the finder's, and the state of the finding's line is kept in the verdict whatever the lenses read.
 
 ## Policy rules
 
