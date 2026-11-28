@@ -7,9 +7,9 @@ import type { Clock } from './clock.ts'
 import { createClocks } from './clocks.ts'
 import { leftOutGaps, reviewScope } from './coverage.ts'
 import type { ReviewScope } from './coverage.ts'
-import { diffSections, splitDiff } from './diff.ts'
+import { diffSections, sectionFor, splitDiff } from './diff.ts'
 import { createHealth } from './down.ts'
-import { candidateFindings, DEFAULT_MAX_SCANNER_ISSUES, reviewedCommit, scannerReportIssues, scanReports } from './candidates.ts'
+import { candidateFindings, DEFAULT_MAX_SCANNER_ISSUES, reportGaps, reviewedCommit, scannerReportIssues, scanReports } from './candidates.ts'
 import type { ProfileScan, ScanResult } from './candidates.ts'
 import { contextTotalIssues, documentCommit, documentIssues, joined, profileTexts, withRepository } from './documents.ts'
 import type { ProfileTexts } from './documents.ts'
@@ -23,6 +23,7 @@ import { leftOutIssues, mergeLeftOut, sendIssues, sourceIssues, sourceOf } from 
 import { createLanes, REVIEW_CEILING } from './lanes.ts'
 import { createLedger, DEFAULT_MAX_REVIEW_TOKENS, DEFAULT_REVIEW_TIMEOUT_MS, INTERRUPT_GRACE_MS, isLimitName, LimitError, limitGaps, maxReviewTokensProblem } from './limits.ts'
 import { isRecord } from './output.ts'
+import { MAX_REPORTS } from './reports.ts'
 import { coverageOf, DEFAULT_PART_TOKENS, partTokensProblem, tooLargeGap, withCapped } from './parts.ts'
 import type { Packing, PartResult, UnreadPlace } from './parts.ts'
 import { MAX_SERVED, settingsSchema } from './result-schema.ts'
@@ -38,7 +39,9 @@ import { panel } from './stages/panel.ts'
 import type { PanelOutcome } from './stages/panel.ts'
 import { planResearch, research } from './stages/research.ts'
 import type { ResearchOutcome, ResearchPlan } from './stages/research.ts'
-import type { ContextDocument, ContextRecord, CoverageEntry, Estimate, Profile, ProfileMeta, ProfileProviders, ProviderCalls, Quorum, QuorumEvent, QuorumMeta, QuorumOptions, QuorumResult, ResearchRecord, ReviewContext, ReviewDocument, ReviewInput, ReviewSource, RoleCalls, Usage } from './types.ts'
+import { coverageRecords, coverageReportIssues, lineState, readStates } from './test-coverage.ts'
+import type { CoverageStates } from './test-coverage.ts'
+import type { ContextDocument, ContextRecord, CoverageEntry, Estimate, Finding, Profile, ProfileMeta, ProfileProviders, ProviderCalls, Quorum, QuorumEvent, QuorumMeta, QuorumOptions, QuorumResult, ResearchRecord, ReviewContext, ReviewDocument, ReviewInput, ReviewSource, RoleCalls, Usage } from './types.ts'
 
 const PROVIDER_SHAPE = 'must be a provider: an object with a string id, a string model and a complete function'
 
@@ -295,13 +298,14 @@ export function createQuorumWith(options: QuorumOptions, ports: QuorumPorts, clo
  *
  * `input.context` is the review's repository documents, each sent with the profile it names after the profile's own and its
  * config documents, so the estimate counts them in each part's reservation and each vote's bound as `review` sends them. An
- * estimate names no source, so it checks no document's commit.
+ * estimate names no source, so it checks no document's commit. Its `testCoverage` reports are counted as `review` sends them: each part's
+ * block of test coverage, and each flagged lens's line, for a profile that reads it.
  *
  * @throws ConfigError listing every issue of the input that `review` refuses: an input that is not an object, a `diff` that is not a string, a `source`, a `settings` that is no record `reviewSettings` builds, a `leftOut`, a `send` or a `context` it cannot take, repository documents that leave a research provider less than 1024 tokens of diff or take a profile's texts over their caps; and of the `limits`: a `maxReviewTokens` or a `reviewTimeoutMs` out of range, a `findingsCap` that is no positive integer
  */
 function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimits = {}): Estimate {
   const issues = [
-    ...reviewIssues(input, {}, new Set(compiled.runs.map(run => run.id)), false, compiled.heldRules),
+    ...reviewIssues(input, {}, compiled.runs, false, compiled.heldRules),
     ...isRecord(limits)
       ? [
           ...reviewLimitIssues(limits),
@@ -319,7 +323,7 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
     maxReviewTokens: limits.maxReviewTokens ?? compiled.maxReviewTokens,
     reviewTimeoutMs: limits.reviewTimeoutMs ?? compiled.reviewTimeoutMs,
     findingsCap: limits.findingsCap ?? compiled.findingsCap,
-  }, input.diff, path => sent.has(path), input.context?.reports)
+  }, input.diff, path => sent.has(path), input.context?.reports, input.context?.testCoverage)
 }
 
 /**
@@ -345,8 +349,8 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * one `guideline-edited` flag for each profile and path, after the diff's flags, naming the profile and the
  * commit the review read the document from instead; a path review raises none.
  * Everything it knows before a call is sent in this order: `run:start`, then a `left-out` event naming those files when it leaves one
- * out, then a `context` event holding `meta.context` when a profile has a document or the review reads a scanner report, then the gaps' `incomplete` events (each profile's `binary`, `submodule` and `secret` gaps, then its
- * `too-large` gap, then its reports' `report-unreadable` and `report-partial` gaps and its `issues-capped` gap), then the `flag` events of the advisory flags, the `secret-file` flags first and the
+ * out, then a `context` event holding `meta.context` when a profile has a document or the review reads a scanner or a coverage report, then the gaps' `incomplete` events (each profile's `binary`, `submodule` and `secret` gaps, then its
+ * `too-large` gap, then its scanner reports' `report-unreadable` and `report-partial` gaps and its `issues-capped` gap, then, for a profile that reads test coverage, its coverage reports' `report-unreadable` and `report-partial` gaps), then the `flag` events of the advisory flags, the `secret-file` flags first and the
  * `guideline-edited` flags last, kept in `meta.flags`, none of which changes a verdict, then the stages. Each event is handed to the sink
  * as a copy, so a sink that changes one changes nothing else. The review reports itself through
  * events, from `run:start` to `run:end`, and its result merges the profiles' verdicts and gaps in
@@ -479,6 +483,16 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * (`report-unreadable`, `report-partial`, `issues-capped`) that no flag lifts. `meta.profiles.<id>.research.panel` counts the finder's
  * findings alone.
  *
+ * `input.context.testCoverage` are coverage reports (`CoverageReport`, as `readContext` hands them over), at most 16 with the scanner reports in
+ * all, and some profile of the quorum must read them (`Profile.testCoverage`). The review merges their states (`mergeCoverage`) and records each
+ * after the scanner reports in `meta.context.reports` (`coverageRecords`: counts over the changed lines, never a path or a text of the report),
+ * with the same gaps as a scanner report's for each profile that reads test coverage. When at least one report could be used, each research
+ * request of such a profile carries a block of its own files' changed lines by state, within a quarter of its room (`planResearch` asks every
+ * room of a request that holds it, so no part outgrows its window), a lens of the profile that asks for it (`Lens.testCoverage`) is sent the cited
+ * file's line of it, and each finding of the profile carries its line's state (`Finding.testCoverage`), which the panel judges and no finding is
+ * dropped for. `meta.profiles.<id>.testCoverage` says `read`, or `none` when no report could be used. A profile that reads none sends, and records,
+ * what it did without the reports.
+ *
  * A profile may also list review rules (`Profile.rules`, its `documents` of kind `rules` and the repository's), and each
  * research request of such a profile carries the rules whose `paths` match a file of the review's filtered diff, the same block
  * in every part, after the diff and before the guidelines, and asks for a sixth field of each finding, `rule`. A rule without
@@ -505,7 +519,7 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * @throws ProviderDownError when no research call of any profile answered and a research provider was found down, or each of whose calls failed for a reason of its own
  */
 async function review(compiled: Compiled, input: ReviewInput, options: ReviewOptions = {}): Promise<QuorumResult> {
-  const issues = reviewIssues(input, options, new Set(compiled.runs.map(run => run.id)), true, compiled.heldRules)
+  const issues = reviewIssues(input, options, compiled.runs, true, compiled.heldRules)
   if (issues.length > 0) throw new ConfigError(issues)
   const reviewed = reviewRuns(compiled, input.context)
   options.signal?.throwIfAborted()
@@ -617,10 +631,27 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     commit: reviewedCommit(source),
     maxScannerIssues: compiled.maxScannerIssues,
   })
-  const record: ContextRecord = { documents: reviewed.documents, reports: scanned.records }
+  // The coverage reports' states are merged once, and a profile that reads test coverage is sent them when at least one report could be used.
+  const coverage = input.context?.testCoverage ?? []
+  const states = readStates(coverage)
+  const coverageRecs = coverageRecords(coverage, sections ?? new Map())
+  const record: ContextRecord = {
+    documents: reviewed.documents,
+    reports: [
+      ...scanned.records,
+      ...coverageRecs,
+    ],
+  }
   const plans = sections === undefined
     ? []
-    : runs.map(run => planResearch(run, scope.diff, filtered, { partTokens: compiled.partTokens, maxFindings: run.maxFindings, replyTokens: compiled.budgets[run.id].research.replyTokens }))
+    : runs.map(run => planResearch(run, scope.diff, filtered, {
+        partTokens: compiled.partTokens,
+        maxFindings: run.maxFindings,
+        replyTokens: compiled.budgets[run.id].research.replyTokens,
+        ...states === undefined
+          ? {}
+          : { coverage: states },
+      }))
   const gaps = new Map(runs.map((run, index) => {
     const tooLarge = tooLargeGap(run.id, filtered, plans[index]?.packing, scope.leftOut)
     return [
@@ -631,6 +662,9 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
           ? []
           : [tooLarge],
         ...scanned.profiles.get(run.id)?.gaps ?? [],
+        ...run.testCoverage
+          ? coverageRecs.flatMap((entry, at) => reportGaps(entry, scanned.records.length + at + 1, run.id))
+          : [],
       ],
     ] as const
   }))
@@ -749,7 +783,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
   interrupt.stop.addEventListener('abort', onInterrupt, { once: true })
   // An interrupt that came before the stages ran stops nothing in flight, and is said all the same.
   if (interrupt.stop.aborted) onInterrupt()
-  const outcomes = await reviewAll(ctx, runs, plans, scope.diff, sections, scanned).catch((error: unknown) => {
+  const outcomes = await reviewAll(ctx, runs, plans, scope.diff, sections, scanned, states).catch((error: unknown) => {
     // A failure that is no gap (a sink's error, a bug) aborts the review here. The first reason stays the reason.
     const reason: unknown = signal.aborted ? signal.reason : error
     internal.abort(reason)
@@ -778,7 +812,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     settings,
     profiles: Object.fromEntries(runs.map((run, index) => [
       run.id,
-      profileMeta(run, tally.invalidFindings.get(run.id) ?? 0, tally.invalidRules.get(run.id) ?? 0, tally.awayFromChange.get(run.id) ?? 0, outcomes[index]?.research ?? NO_RESEARCH, tally.stages.get(run.id) ?? {}, withCapped(coverageOf(scope, filtered, outcomes[index]?.packing ?? plans[index]?.packing, outcomes[index]?.parts ?? []), outcomes[index]?.unread ?? []), outcomes[index]?.recovery),
+      profileMeta(run, tally.invalidFindings.get(run.id) ?? 0, tally.invalidRules.get(run.id) ?? 0, tally.awayFromChange.get(run.id) ?? 0, outcomes[index]?.research ?? NO_RESEARCH, tally.stages.get(run.id) ?? {}, withCapped(coverageOf(scope, filtered, outcomes[index]?.packing ?? plans[index]?.packing, outcomes[index]?.parts ?? []), outcomes[index]?.unread ?? []), outcomes[index]?.recovery, states !== undefined),
     ])),
     ...(tally.usage === undefined
       ? {}
@@ -860,16 +894,16 @@ interface ProfileOutcome extends PanelOutcome {
 }
 
 /** Run every profile through its stages at once on the diff's sections, each on its own plan; a blank diff, which has none, runs no stage. */
-async function reviewAll(ctx: RunContext, runs: readonly ProfileRun[], plans: readonly ResearchPlan[], diff: string, sections: ReadonlyMap<string, string> | undefined, scan: ScanResult): Promise<ProfileOutcome[]> {
+async function reviewAll(ctx: RunContext, runs: readonly ProfileRun[], plans: readonly ResearchPlan[], diff: string, sections: ReadonlyMap<string, string> | undefined, scan: ScanResult, states: CoverageStates | undefined): Promise<ProfileOutcome[]> {
   if (sections === undefined) return []
-  return Promise.all(runs.map((run, index) => reviewProfile(ctx, run, plans[index], diff, sections, scan.profiles.get(run.id))))
+  return Promise.all(runs.map((run, index) => reviewProfile(ctx, run, plans[index], diff, sections, scan.profiles.get(run.id), states)))
 }
 
 /**
  * One profile's review: its panel's outcome, with the research gaps before the panel's own, and last the
  * gap of each limit that stopped its work, reported by an `incomplete` event once the panel's stage has ended.
  */
-async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPlan, diff: string, sections: ReadonlyMap<string, string>, scan: ProfileScan | undefined): Promise<ProfileOutcome> {
+async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPlan, diff: string, sections: ReadonlyMap<string, string>, scan: ProfileScan | undefined, coverage: CoverageStates | undefined): Promise<ProfileOutcome> {
   // A profile that asks its research nothing has no part to read: its research makes no call.
   const parts = asksNothing(run)
     ? 0
@@ -877,11 +911,11 @@ async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPla
   const researched = await stage(ctx, run.id, 'research', () => research(ctx, run, plan, diff, sections), outcome => outcome.findings.length, { parts })
   // The finder's findings come first, then the scanner's candidates, which the same panel judges: whatever research read, the candidates stay.
   const named = candidatesAfter(run.id, researched, scan)
-  const judging = await stage(ctx, run.id, 'dedup', () => dedup([
+  const judging = await stage(ctx, run.id, 'dedup', () => stated(run, coverage, sections, dedup([
     ...researched.findings,
     ...named.findings,
-  ]), found => found.length)
-  const judged = await stage(ctx, run.id, 'panel', () => panel(ctx, run, judging, sections, diff, named.ruleTexts), outcome => outcome.kept.length + outcome.discarded.length + outcome.unreviewed.length, { votes: judging.length * run.lenses.length })
+  ])), found => found.length)
+  const judged = await stage(ctx, run.id, 'panel', () => panel(ctx, run, judging, sections, diff, named.ruleTexts, coverage), outcome => outcome.kept.length + outcome.discarded.length + outcome.unreviewed.length, { votes: judging.length * run.lenses.length })
   const limits = limitGaps(run.id, researched.parts.map(limitOf), [
     ...judged.kept,
     ...judged.discarded,
@@ -914,6 +948,27 @@ async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPla
 }
 
 /**
+ * The findings of a profile that reads test coverage, each with the state of the line it stands on (`lineState`, any row, the merged states of
+ * every coverage report read), in a review that read one: a fact about the line, set by code after dedup, which no finding is dropped for. The
+ * file is the diff's own name for it, the path of the section the finding cites (`sectionFor`, as the panel's line of a vote reads it), never the
+ * name a model wrote: a finding on a diff with no per-file headers, whose one section has no path, is `not-measured`, as its block and its vote
+ * line say nothing of it. Every other profile's findings, and every finding of a review that read none, are returned as they are.
+ */
+function stated(run: ProfileRun, coverage: CoverageStates | undefined, sections: ReadonlyMap<string, string>, findings: Finding[]): Finding[] {
+  return coverage === undefined || !run.testCoverage
+    ? findings
+    : findings.map((finding) => {
+        const path = sectionFor(sections, finding.file)?.path ?? ''
+        return {
+          ...finding,
+          testCoverage: path === ''
+            ? 'not-measured'
+            : lineState(coverage, path, finding.line),
+        }
+      })
+}
+
+/**
  * A profile's candidates named as findings, after the finder's: the candidates on a file, line and category a finder's finding holds are
  * left out, so a candidate never displaces the finder's finding (dedup keeps the first finding anchored where it was cited, and would
  * keep a candidate over one the finder's anchor moved) and the finder's findings are the ones the research counts. The report that held it
@@ -934,7 +989,7 @@ function candidatesAfter(profile: string, researched: Pick<ResearchOutcome, 'fin
  * each profile take as it was compiled, which the rules of a context's documents are counted after. The signal
  * and the interrupt must be real AbortSignals: `AbortSignal.any` accepts nothing else.
  */
-function reviewIssues(input: unknown, options: unknown, profiles: ReadonlySet<string>, commit: boolean, held: ReadonlyMap<string, number>): ConfigIssue[] {
+function reviewIssues(input: unknown, options: unknown, runs: readonly ProfileRun[], commit: boolean, held: ReadonlyMap<string, number>): ConfigIssue[] {
   const issues: ConfigIssue[] = []
   if (!isRecord(input)) {
     issues.push({ path: 'input', message: 'must be an object holding the diff string' })
@@ -942,7 +997,7 @@ function reviewIssues(input: unknown, options: unknown, profiles: ReadonlySet<st
     if (typeof input.diff !== 'string') issues.push({ path: 'diff', message: 'must be a string' })
     const source = sourceIssues(input.source)
     issues.push(...source, ...settingsIssues(input.settings), ...leftOutIssues(input.leftOut), ...sendIssues(input.send))
-    issues.push(...contextIssues(input.context, profiles, {
+    issues.push(...contextIssues(input.context, new Set(runs.map(run => run.id)), runs.some(run => run.testCoverage), {
       held,
       ...commit && source.length === 0
         ? { commit: documentCommit(sourceOf(input.source as ReviewSource | undefined)) ?? null }
@@ -977,8 +1032,13 @@ function settingsIssues(settings: unknown): ConfigIssue[] {
   ]
 }
 
-/** The problems of a review's `context`: it is an object, its documents are repository documents of the quorum's profiles, at the commit `rule` names, and its reports are scanner reports as the readers hand them over, each for a profile of the quorum. */
-function contextIssues(context: unknown, profiles: ReadonlySet<string>, rule: { readonly commit?: string | null, readonly held?: ReadonlyMap<string, number> }): ConfigIssue[] {
+/**
+ * The problems of a review's `context`: it is an object, its documents are repository documents of the quorum's profiles, at the commit `rule`
+ * names, its reports are scanner reports as the readers hand them over, each for a profile of the quorum, and its test coverage is coverage
+ * reports as the readers hand them over, which some profile reads (`reads`). The scanner reports and the coverage reports are counted together
+ * against the `MAX_REPORTS` a review reads, once each list is within them.
+ */
+function contextIssues(context: unknown, profiles: ReadonlySet<string>, reads: boolean, rule: { readonly commit?: string | null, readonly held?: ReadonlyMap<string, number> }): ConfigIssue[] {
   if (context === undefined) return []
   if (!isRecord(context)) {
     return [
@@ -992,7 +1052,33 @@ function contextIssues(context: unknown, profiles: ReadonlySet<string>, rule: { 
     ...context.reports === undefined
       ? []
       : scannerReportIssues(context.reports, 'context.reports', profiles),
+    ...context.testCoverage === undefined
+      ? []
+      : coverageReportIssues(context.testCoverage, 'context.testCoverage'),
+    ...reportCountIssues(context),
+    ...!reads && Array.isArray(context.testCoverage) && context.testCoverage.length > 0
+      ? [
+          { path: 'context.testCoverage', message: 'no profile of the quorum reads test coverage' },
+        ]
+      : [],
   ]
+}
+
+/** The one problem of a context whose scanner reports and coverage reports, each list within the most a review reads, are more than that in all. */
+function reportCountIssues(context: Record<string, unknown>): ConfigIssue[] {
+  const counts = [context.reports, context.testCoverage].flatMap(list => list === undefined
+    ? []
+    : [
+        Array.isArray(list)
+          ? list.length
+          : Infinity,
+      ])
+  const total = counts.reduce((sum, count) => sum + count, 0)
+  return counts.every(count => count <= MAX_REPORTS) && total > MAX_REPORTS
+    ? [
+        { path: 'context', message: `holds ${total} reports in all, past the ${MAX_REPORTS} a review reads` },
+      ]
+    : []
 }
 
 /**
@@ -1084,7 +1170,7 @@ function ruleCounts(runs: readonly ProfileRun[]): Record<string, { listed: numbe
       ]))
 }
 
-function profileMeta(run: ProfileRun, invalidFindings: number, invalidRules: number, awayFromChange: number, research: ResearchRecord, stages: ProfileMeta['stages'], coverage: CoverageEntry[], recovery: ProfileMeta['recovery']): ProfileMeta {
+function profileMeta(run: ProfileRun, invalidFindings: number, invalidRules: number, awayFromChange: number, research: ResearchRecord, stages: ProfileMeta['stages'], coverage: CoverageEntry[], recovery: ProfileMeta['recovery'], testCoverageRead: boolean): ProfileMeta {
   return {
     providers: providersOf(run),
     policy: { ...run.thresholds },
@@ -1095,6 +1181,11 @@ function profileMeta(run: ProfileRun, invalidFindings: number, invalidRules: num
     invalidRules,
     ...run.changedLinesOnly
       ? { awayFromChange }
+      : {},
+    ...run.testCoverage
+      ? {
+          testCoverage: testCoverageRead ? 'read' as const : 'none' as const,
+        }
       : {},
     research: { ...research },
     stages: { ...stages },
@@ -1123,6 +1214,7 @@ function compile(profile: Profile, ports: ProfilePorts, maxFindings: number): Pr
   const lenses = profile.lenses.map(lens => Object.freeze({
     id: lens.id,
     instructions: renderTemplate(profile.prompts.vote, { 'lens.id': lens.id, 'lens.question': lens.question, 'panel.size': panelSize }),
+    testCoverage: lens.testCoverage === true,
     ...targetOf(ports.voters[lens.id]),
   }))
   const { instructions, ...texts } = fromTexts(profileTexts(profile, renderTemplate(profile.prompts.research, {})))
@@ -1140,6 +1232,7 @@ function compile(profile: Profile, ports: ProfilePorts, maxFindings: number): Pr
     maxFindings: profile.maxFindings ?? maxFindings,
     ownMaxFindings: profile.maxFindings !== undefined,
     changedLinesOnly: profile.changedLinesOnly === true,
+    testCoverage: profile.testCoverage === true,
     ...texts,
   })
 }

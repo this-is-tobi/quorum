@@ -90,6 +90,12 @@ export interface Finding {
    * `{ kind: 'scanner', ... }` for a candidate a scanner's report gave, whose voters read its scanner, its rule and its claim.
    */
   foundBy: FoundBy
+  /**
+   * What the tests of the project did to the line the finding stands on, as the coverage reports the review read say it, set by code for a finding of a
+   * profile that reads test coverage when a report was read: `covered`, `partial`, `zero`, or `not-measured`. A fact about the line, never a verdict: the
+   * panel judges the finding. Absent, never `undefined`, for a finding of any other profile and when no coverage report was read.
+   */
+  testCoverage?: LineTestCoverage
 }
 
 /**
@@ -106,6 +112,13 @@ export interface Lens {
   readonly id: string
   /** What the voter judging from this lens is asked, filled into the vote template's `{{lens.question}}`. */
   readonly question: string
+  /**
+   * Whether this lens's votes carry the cited file's line of the test-coverage block, when its profile reads test coverage (`Profile.testCoverage`)
+   * and the review read a coverage report. Per lens and not per profile: a text sent to every voter lowered kept recall in the 0.13 ablation, and the
+   * line is evidence for one refutation angle alone. `false` when unset, so the lens's votes are the ones they were; set on a lens of a profile that
+   * reads none, it has no effect and warns.
+   */
+  readonly testCoverage?: boolean
 }
 
 /**
@@ -218,6 +231,13 @@ export interface Profile {
    * cites the diff stands.
    */
   readonly changedLinesOnly?: boolean
+  /**
+   * Whether the profile reads test coverage: when the review read a coverage report (`ReviewContext.testCoverage`), each research request of the
+   * profile carries a block of its own files' changed lines by the state the report gives them, each of its findings carries its cited line's state
+   * (`Finding.testCoverage`), and a lens that asks for it (`Lens.testCoverage`) gets the cited file's line in its votes. No finding is dropped on a
+   * report's word. `false` when unset: the profile's requests, findings and meta are as they were.
+   */
+  readonly testCoverage?: boolean
 }
 
 /**
@@ -269,6 +289,12 @@ export interface ReviewContext {
    * for. The core places each issue against the change and judges the ones on it, as candidates, with the profile's own panel.
    */
   readonly reports?: readonly ScannerReport[]
+  /**
+   * The coverage reports of the review, as `readContext` reads them (`CoverageReport`), at most 16 with the scanner reports in all. Each profile
+   * that reads test coverage (`Profile.testCoverage`) is sent the state of its files' changed lines; a review with such a report and no profile that
+   * reads test coverage is refused.
+   */
+  readonly testCoverage?: readonly CoverageReport[]
 }
 
 /**
@@ -512,10 +538,10 @@ export type VerdictStatus = 'kept' | 'discarded' | 'unreviewed'
  * `reply-cut-off`: a research reply was cut off at its limit even for the hunks it held after recovery split
  * its part as far as it goes (three splits deep, or one hunk), so those hunks went unreviewed; one entry per
  * profile counts them, `meta.profiles.<id>.coverage` lists their ranges, and no flag lifts it.
- * `report-unreadable`: a scanner report no issue of which was used, since its file could not be read, is no report of its format,
- * holds no result list or states another commit than the reviewed one; `report-partial`: a report was read in part (a truncated
- * search, a run that failed, entries that could not be read, paths that could not be placed, issues held as credentials); one entry
- * per report and profile it feeds. `issues-capped`: more scanner issues fell on the change than the profile's panel reviews
+ * `report-unreadable`: a scanner or coverage report nothing of which was used, since its file could not be read, is no report of its
+ * format, holds no result list or states another commit than the reviewed one; `report-partial`: a report was read in part (a truncated
+ * search, a run that failed, entries or file records that could not be read, paths that could not be placed, issues held as credentials);
+ * one entry per report and profile it feeds, a coverage report's for each profile that reads test coverage. `issues-capped`: more scanner issues fell on the change than the profile's panel reviews
  * (`maxScannerIssues`), one entry per profile; none of these three is lifted by a flag.
  * For a large change researched in parts, `research-failed`, `provider-down` and `request-too-large` count the
  * parts that failed, were not sent or were refused, and each of the other reasons its parts' share.
@@ -704,6 +730,12 @@ export interface ProfileMeta {
    * profile, so a result with none is unchanged.
    */
   awayFromChange?: number
+  /**
+   * Whether a profile that reads test coverage (`Profile.testCoverage`) was sent it: `read` when a coverage report the review read gave states, so each
+   * finding of the profile holds its line's state and each research request its files' block, `none` when none was read. Absent, never `none`, for a
+   * profile that reads none, so a result with none is unchanged.
+   */
+  testCoverage?: 'read' | 'none'
   /** What its research came to: the parts, the findings its replies listed, those the panel was asked about, those the cap left unread and the replies that listed all they were asked for. */
   research: ResearchRecord
   /**

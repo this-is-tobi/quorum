@@ -1875,6 +1875,66 @@ describe('reportGaps', () => {
     }, 2, 'best-practices')).toEqual([])
   })
 
+  it('says what a coverage report\'s reader could not read or place from the record\'s lines, each alone and together, and never writes an empty detail', () => {
+    const lines = {
+      changedFiles: 3,
+      measuredFiles: 2,
+      covered: 4,
+      partial: 1,
+      zero: 2,
+      notMeasured: 0,
+      unmapped: 2,
+      unreadable: 5,
+    }
+    const coverage = (problems: ContextReport['problems'], changes: Partial<NonNullable<ContextReport['lines']>> = {}): ContextReport => ({
+      format: 'lcov',
+      status: 'partial',
+      problems,
+      lines: {
+        ...lines,
+        ...changes,
+      },
+    })
+    const detail = (record: ContextReport, place = 2): string => reportGaps(record, place, 'best-practices')[0].detail
+    expect(detail(coverage(['unreadable-entries']))).toBe('report 2 (lcov) was read in part: 5 file record(s) could not be read')
+    expect(detail(coverage(['unmapped-paths']))).toBe('report 2 (lcov) was read in part: 2 file record(s) name a path quorum could not place in the repository')
+    expect(detail(coverage(['unreadable-entries', 'unmapped-paths']))).toBe('report 2 (lcov) was read in part: 5 file record(s) could not be read; 2 file record(s) name a path quorum could not place in the repository')
+    expect(detail(coverage(['unmapped-paths', 'unreadable-entries']), 4)).toBe('report 4 (lcov) was read in part: 2 file record(s) name a path quorum could not place in the repository; 5 file record(s) could not be read')
+    // The count is the record's, a 1 included, and a scanner report's words stay as they were.
+    expect(detail(coverage(['unreadable-entries'], { unreadable: 1 }))).toBe('report 2 (lcov) was read in part: 1 file record(s) could not be read')
+    expect(detail(record({
+      problems: ['unreadable-entries'],
+      issues: {
+        ...record({}).issues as NonNullable<ContextReport['issues']>,
+        unreadable: 2,
+        listed: 9,
+      },
+    }))).toBe('report 2 (sarif) was read in part: 2 of its 9 entries could not be read')
+    // Whatever problems a library caller hands over with a coverage report, the detail is never empty.
+    for (const problems of [
+      ['unreadable-entries'],
+      ['unmapped-paths'],
+      ['unreadable-entries', 'unmapped-paths'],
+      ['too-many'],
+      ['truncated'],
+      ['scanner-failed'],
+      ['too-many', 'unmapped-paths'],
+    ] as const) {
+      const text = detail(coverage([...problems]))
+      expect(text, problems.join(',')).toMatch(/^report 2 \(lcov\) was read in part: \S/)
+      expect(text.endsWith(': '), problems.join(',')).toBe(false)
+      expect(text).not.toMatch(/[\n\r]/)
+    }
+    // Holding no profile, the detail's head names none, and a record that was read writes no gap.
+    expect(reportGaps(coverage(['unmapped-paths']), 2, 'best-practices')).toEqual([
+      { profile: 'best-practices', reason: 'report-partial', detail: 'report 2 (lcov) was read in part: 2 file record(s) name a path quorum could not place in the repository' },
+    ])
+    expect(reportGaps({
+      ...coverage([]),
+      status: 'read',
+    }, 2, 'best-practices')).toEqual([])
+  })
+
   it('says the commit a refused report states, and the reviewed one cut at 7 digits', () => {
     const refused = record({
       status: 'unreadable',

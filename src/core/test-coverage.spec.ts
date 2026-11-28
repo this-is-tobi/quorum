@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { splitDiff } from './diff.ts'
-import { coverageLine, coverageRecords, coverageReportIssues, lineState, MAX_VOTE_COVERAGE, mergeCoverage, testCoverageBlock } from './test-coverage.ts'
+import { coverageLine, coverageRecords, coverageReportIssues, lineState, MAX_VOTE_COVERAGE, mergeCoverage, readStates, testCoverageBlock } from './test-coverage.ts'
 import { tokenBound, utf8Length } from './tokens.ts'
 import type { CoverageReport } from './types.ts'
 
@@ -862,5 +862,49 @@ describe('coverageReportIssues', () => {
     expect(issues.map(issue => issue.path)).toEqual(['context.testCoverage.0', 'context.testCoverage.2'])
     expect(JSON.stringify(issues)).not.toContain('ignore')
     expect(issues[1].message).toBe('must be a coverage report as readContext reads it: files.0.lines.0 does not match')
+  })
+})
+
+describe('readStates', () => {
+  const read = (...reports: CoverageReport[]): ReturnType<typeof readStates> => readStates(reports)
+
+  it('gives the merged states when one report could be used, and none when no report was read or none could be', () => {
+    expect(read()).toBeUndefined()
+    expect(read({
+      problems: ['not-the-format'],
+      unreadable: 0,
+      unmapped: 0,
+      files: [],
+    })).toBeUndefined()
+    expect(read({
+      problems: ['missing'],
+      unreadable: 0,
+      unmapped: 0,
+      files: vitest.files,
+    })).toBeUndefined()
+    expect(read(vitest)).toEqual(mergeCoverage([vitest]))
+    // A report that lists no file is read: its changed files are not in it. One that was unreadable adds nothing to the merge.
+    expect(read({
+      problems: [],
+      unreadable: 0,
+      unmapped: 1,
+      files: [],
+    })).toEqual(new Map())
+    expect(read({
+      problems: ['too-large'],
+      unreadable: 0,
+      unmapped: 0,
+      files: vitest.files,
+    }, {
+      problems: [],
+      unreadable: 0,
+      unmapped: 0,
+      files: [],
+    })).toEqual(new Map())
+    // A report read in part is read.
+    expect(read({
+      ...vitest,
+      problems: ['too-many'],
+    })).toEqual(mergeCoverage([vitest]))
   })
 })

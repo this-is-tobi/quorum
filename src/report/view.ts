@@ -126,6 +126,11 @@ function publicProfile(entry: unknown, discarded: number): PublicProfileMeta {
       : {
           awayFromChange: ownData(entry, 'awayFromChange') as number,
         },
+    ...ownData(entry, 'testCoverage') === undefined
+      ? {}
+      : {
+          testCoverage: ownData(entry, 'testCoverage') as 'read' | 'none',
+        },
     stages: structuredClone(ownData(entry, 'stages')) as PublicProfileMeta['stages'],
     ...ownData(entry, 'asksNothing') === undefined
       ? {}

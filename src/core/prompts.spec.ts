@@ -684,6 +684,119 @@ describe('review rules', () => {
   })
 })
 
+describe('the test-coverage block', () => {
+  const NOTICE = 'which changed lines the project\'s tests ran, read by code from a coverage report: covered, zero hits, a missed branch, or not measured, by file and line range. A line not measured is no proof that no test runs it.'
+  const LINE = 'src/x.ts: zero hits 3; covered 1-2'
+  const diff = 'diff --git a/src/x.ts b/src/x.ts\n+const x: any = 1'
+  const license: ReviewRule = { id: 'license', text: 'Each file starts with the license header.' }
+  /** The blocks of a request, in order, by label and content: a label may hold hyphens (`scanner-rule`). */
+  const blocksOf = (request: CompletionRequest): Array<{ tag: string, label: string, content: string }> => [
+    ...request.messages[0].content.matchAll(/<(untrusted-([a-z-]+)-[0-9a-f]{8})>\n([\s\S]*?)\n<\/\1>/g),
+  ].map(match => ({ tag: match[1], label: match[2], content: match[3] }))
+  const labelsOf = (request: CompletionRequest): string[] => blocksOf(request).map(block => block.label)
+
+  it('puts the test-coverage block after the rules and before the guidelines, in research and in a vote', () => {
+    const research = researchRequest('Review.', diff, 'Use parameters.', undefined, { findings: 9 }, [license], LINE)
+    expect(labelsOf(research)).toEqual(['diff', 'rules', 'tests', 'guidelines'])
+    const [, , tests] = blocksOf(research)
+    expect(tests.content).toBe(LINE)
+    // The data notice carries the spec's line, the block's tag first, as for every block.
+    expect(research.system).toContain(`- <${tests.tag}>: ${NOTICE}\n`)
+    const { content } = research.messages[0]
+    expect(content.indexOf(`<${tests.tag}>`)).toBeGreaterThan(content.indexOf('</untrusted-rules-'))
+    expect(content.indexOf('<untrusted-guidelines-')).toBeGreaterThan(content.indexOf(`</${tests.tag}>`))
+    // A request of a part carries it after its own diff and its rules too, and a profile with no rule after the diff.
+    const part = researchRequest('Review.', diff, 'Use parameters.', {
+      index: 2,
+      count: 3,
+      files: ['src/x.ts'],
+      unlisted: 0,
+    }, {}, [license], LINE)
+    expect(labelsOf(part)).toEqual([
+      'parts',
+      'diff',
+      'rules',
+      'tests',
+      'guidelines',
+    ])
+    expect(labelsOf(researchRequest('Review.', diff, undefined, undefined, {}, undefined, LINE))).toEqual(['diff', 'tests'])
+    // A vote carries the cited file's line after the rule block and the scanner's rule text, before the guidelines.
+    const cited = { ...finding, file: 'src/x.ts', rule: 'license' }
+    const vote = voteRequest('Judge.', cited, diff, 'Use parameters.', false, {}, license, { testCoverage: LINE })
+    expect(labelsOf(vote)).toEqual([
+      'claim',
+      'evidence',
+      'diff',
+      'rule',
+      'tests',
+      'guidelines',
+    ])
+    expect(blocksOf(vote)[4].content).toBe(LINE)
+    expect(vote.system).toContain(`- <${blocksOf(vote)[4].tag}>: ${NOTICE}\n`)
+    const candidate: Finding = {
+      ...finding,
+      foundBy: {
+        kind: 'scanner',
+        report: 0,
+        scanner: 'Semgrep',
+        ruleId: 'js.exec',
+        level: 'error',
+      },
+    }
+    const both = voteRequest('Judge.', candidate, diff, 'Use parameters.', false, {}, license, { scannerRule: 'The rule text.', testCoverage: LINE })
+    expect(labelsOf(both)).toEqual([
+      'claim',
+      'evidence',
+      'diff',
+      'rule',
+      'scanner-rule',
+      'tests',
+      'guidelines',
+    ])
+    // A model's finding takes it as a scanner's candidate does: the line is a fact about the cited file, whoever found the finding.
+    expect(labelsOf(voteRequest('Judge.', finding, diff, undefined, false, {}, undefined, { testCoverage: LINE }))).toEqual(['claim', 'evidence', 'diff', 'tests'])
+  })
+
+  it('sends no block for a text that is absent or empty, and the request is the one it always was, digest for digest', () => {
+    const none = researchRequest('Review.', diff, 'Use parameters.', undefined, { findings: 9 }, [license])
+    for (const coverage of [undefined, '']) {
+      const same = researchRequest('Review.', diff, 'Use parameters.', undefined, { findings: 9 }, [license], coverage)
+      expect(requestDigest(same)).toBe(requestDigest(none))
+      expect(labelsOf(same)).toEqual(['diff', 'rules', 'guidelines'])
+      expect(same.system).not.toContain('which changed lines the project')
+    }
+    const plain = voteRequest('Judge.', finding, diff, 'Use parameters.')
+    for (const testCoverage of [undefined, '']) {
+      const same = voteRequest('Judge.', finding, diff, 'Use parameters.', false, {}, undefined, { testCoverage })
+      expect(requestDigest(same)).toBe(requestDigest(plain))
+      expect(labelsOf(same)).toEqual([
+        'claim',
+        'evidence',
+        'diff',
+        'guidelines',
+      ])
+    }
+    expect(requestDigest(voteRequest('Judge.', finding, diff, 'Use parameters.', false, {}, undefined, {}))).toBe(requestDigest(plain))
+  })
+
+  it('gives two requests that differ in the block two digests, and the same block one', () => {
+    const digest = (coverage: string | undefined): string | undefined => requestDigest(researchRequest('Review.', diff, undefined, undefined, {}, undefined, coverage))
+    expect(digest(LINE)).toBe(digest([
+      LINE.slice(0, 7),
+      LINE.slice(7),
+    ].join('')))
+    expect(digest(LINE)).not.toBe(digest('src/x.ts: zero hits 4; covered 1-2'))
+    expect(digest(LINE)).not.toBe(digest(undefined))
+    const vote = (testCoverage: string | undefined): string | undefined => requestDigest(voteRequest('Judge.', finding, diff, undefined, false, {}, undefined, { testCoverage }))
+    expect(vote(LINE)).toBe(vote([
+      LINE.slice(0, 7),
+      LINE.slice(7),
+    ].join('')))
+    expect(vote(LINE)).not.toBe(vote('src/x.ts: zero hits 4; covered 1-2'))
+    expect(vote(LINE)).not.toBe(vote(undefined))
+  })
+})
+
 describe('the digests of 0.12.0', () => {
   const diff = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1 @@\n+exec(cmd)\n'
 

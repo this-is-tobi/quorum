@@ -8,6 +8,8 @@ import { confidenceFor, undecidedLevel, verdictStatus } from '../policy.ts'
 import type { CompletionRequest } from '../ports.ts'
 import { voteRequest } from '../prompts.ts'
 import type { VoteFacts } from '../prompts.ts'
+import { coverageLine, MAX_VOTE_COVERAGE } from '../test-coverage.ts'
+import type { CoverageStates } from '../test-coverage.ts'
 import { tokenBound } from '../tokens.ts'
 import type { Confidence, Finding, IncompleteEntry, LensVote, ReviewRule, Verdict, VerdictStatus, Vote, VoteFailure } from '../types.ts'
 import { isTooLarge, lackOf, providerFailure, refusalMessage } from '../facts.ts'
@@ -31,11 +33,15 @@ interface Judged {
   gaps: IncompleteEntry[]
 }
 
-/** What the votes on one finding read of the diff: the text of the cited file's section, the whole diff when the file has none, and the sections that text is one of, and the facts its request holds besides the finding (a scanner candidate's rule text). */
+/**
+ * What the votes on one finding read of the diff: the text of the cited file's section, the whole diff when the file has none, and the sections that text is one of, the facts its request holds besides the finding
+ * (a scanner candidate's rule text), and the cited file's line of the test-coverage block, which only a lens that asks for it is given.
+ */
 interface VoteContext {
   readonly text: string
   readonly sections: ReadonlyMap<string, string>
   readonly facts: VoteFacts
+  readonly coverage?: string
 }
 
 /** One lens's vote, and, when its provider refused the request as too large, the refusal's message. */
@@ -75,15 +81,30 @@ interface Cast {
  * lens's own provider: the request holds the scanner's claim, and the text of the scanner's rule, which `ruleTexts` gives by the
  * finding's id, in a block of its own (`voteRequest`). No other finding's vote holds either, and a model's finding's votes are
  * the ones they always were.
+ *
+ * A lens that asks for test coverage (`LensRun.testCoverage`) of a profile that reads it (`ProfileRun.testCoverage`), in a review that read
+ * a coverage report (`coverage`, the merged states), is given the cited file's line of the research's block (`coverageLine`, at most
+ * `MAX_VOTE_COVERAGE` bytes) as a block of its own, whoever found the finding; every other lens's vote is the one it always was.
  */
-export async function panel(ctx: RunContext, run: ProfileRun, findings: readonly Finding[], sections: ReadonlyMap<string, string>, diff: string, ruleTexts: ReadonlyMap<string, string> = new Map()): Promise<PanelOutcome> {
-  const judged = await Promise.all(findings.map(finding => judge(ctx, run, finding, {
-    text: diffSectionFor(sections, finding.file, diff),
-    sections,
-    facts: {
-      scannerRule: ruleTexts.get(finding.id),
-    },
-  })))
+export async function panel(ctx: RunContext, run: ProfileRun, findings: readonly Finding[], sections: ReadonlyMap<string, string>, diff: string, ruleTexts: ReadonlyMap<string, string> = new Map(), coverage?: CoverageStates): Promise<PanelOutcome> {
+  const states = run.testCoverage
+    ? coverage
+    : undefined
+  const judged = await Promise.all(findings.map((finding) => {
+    const line = states === undefined
+      ? undefined
+      : coverageLine(sectionFor(sections, finding.file)?.path ?? '', states, sections, MAX_VOTE_COVERAGE)
+    return judge(ctx, run, finding, {
+      text: diffSectionFor(sections, finding.file, diff),
+      sections,
+      facts: {
+        scannerRule: ruleTexts.get(finding.id),
+      },
+      ...line === undefined
+        ? {}
+        : { coverage: line },
+    })
+  }))
   const outcome: PanelOutcome = {
     kept: [],
     discarded: [],
@@ -233,12 +254,15 @@ function requestFor(ctx: RunContext, run: ProfileRun, finding: Finding, lens: Le
     }, stated.window, run.maxFindings).vote
   const ask = { replyTokens }
   const rule = citedRule(run, finding)
+  const facts: VoteFacts = lens.testCoverage && context.coverage !== undefined
+    ? { ...context.facts, testCoverage: context.coverage }
+    : context.facts
   const nearest = lens.room === undefined
     ? undefined
-    : nearestContext(run, finding, lens, context, ask, rule)
+    : nearestContext(run, finding, lens, context, ask, rule, facts)
   return nearest === undefined
-    ? voteRequest(lens.instructions, finding, context.text, run.guidelines, false, ask, rule, context.facts)
-    : voteRequest(lens.instructions, finding, nearest, run.guidelines, true, ask, rule, context.facts)
+    ? voteRequest(lens.instructions, finding, context.text, run.guidelines, false, ask, rule, facts)
+    : voteRequest(lens.instructions, finding, nearest, run.guidelines, true, ask, rule, facts)
 }
 
 /**
@@ -252,8 +276,8 @@ function citedRule(run: ProfileRun, finding: Finding): ReviewRule | undefined {
     : run.sent?.find(rule => rule.id === finding.rule)
 }
 
-/** The partial context of a voter that states a room, or undefined when the whole section fits, or nothing of it does. The rooms are asked of the requests that carry the rule the finding cites, and the scanner's claim and rule text of a candidate. */
-function nearestContext(run: ProfileRun, finding: Finding, lens: LensRun, { sections, facts }: VoteContext, ask: { readonly replyTokens?: number }, rule: ReviewRule | undefined): string | undefined {
+/** The partial context of a voter that states a room, or undefined when the whole section fits, or nothing of it does. The rooms are asked of the requests that carry the rule the finding cites, the scanner's claim and rule text of a candidate, and the lens's line of test coverage (`facts`). */
+function nearestContext(run: ProfileRun, finding: Finding, lens: LensRun, { sections }: VoteContext, ask: { readonly replyTokens?: number }, rule: ReviewRule | undefined, facts: VoteFacts): string | undefined {
   const section = sectionFor(sections, finding.file)
   if (section === undefined) return undefined
   const room = roomOf(lens, voteRequest(lens.instructions, finding, '', run.guidelines, false, ask, rule, facts))

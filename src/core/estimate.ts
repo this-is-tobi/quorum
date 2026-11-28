@@ -10,15 +10,17 @@ import { cutSection, partText } from './parts.ts'
 import type { Cut, Slice } from './parts.ts'
 import type { CompletionRequest, Provider } from './ports.ts'
 import { researchRequest, voteRequest } from './prompts.ts'
-import type { Ask, PartOf } from './prompts.ts'
+import type { Ask, PartOf, VoteFacts } from './prompts.ts'
 import { MAX_DEPTH } from './recovery.ts'
 import { largestRule } from './rules.ts'
 import { asksNothing, reservationOf, roomOf, withSent } from './stages/context.ts'
 import type { LensRun, ProfileRun, Target } from './stages/context.ts'
 import { dispatchOrder, planResearch } from './stages/research.ts'
 import type { ResearchPlan } from './stages/research.ts'
+import { MAX_VOTE_COVERAGE, readStates, testCoverageBlock } from './test-coverage.ts'
+import type { CoverageStates } from './test-coverage.ts'
 import { DEFAULT_REPLY_TOKENS, expectedOf, tokenBound } from './tokens.ts'
-import type { DocumentKind, Estimate, ProfileEstimate, ScannerReport } from './types.ts'
+import type { CoverageReport, DocumentKind, Estimate, ProfileEstimate, ScannerReport } from './types.ts'
 import { longestCandidate, longestFinding } from './verify.ts'
 
 /** What the estimate reads of a quorum's settings. */
@@ -93,8 +95,13 @@ interface Section {
  * candidates` findings, and `worst` and `inFlight` count each candidate's votes at a candidate's bound: the longest scanner name, rule
  * id, rule text and summary, citing the largest section (`longestCandidate`). A profile whose research makes no call still judges its
  * candidates, so it reserves for them.
+ *
+ * `coverage` are the review's coverage reports: when one could be used (`readStates`), each profile that reads test coverage plans its
+ * research as the review does (`planResearch`) and each part's request carries the block of its own files' changed lines, as `research` builds
+ * it, and each of its lenses that asks for the line is bounded with a line of `MAX_VOTE_COVERAGE` bytes, whoever found the finding. A review that
+ * read none, and a profile that reads none, are estimated as they were.
  */
-export function estimateReview(given: readonly ProfileRun[], settings: EstimateSettings, diff: string, sent: (path: string) => boolean = () => false, reports: readonly ScannerReport[] = []): Estimate {
+export function estimateReview(given: readonly ProfileRun[], settings: EstimateSettings, diff: string, sent: (path: string) => boolean = () => false, reports: readonly ScannerReport[] = [], coverage: readonly CoverageReport[] = []): Estimate {
   const scope = reviewScope(diff, settings.excluded, sent)
   const filtered = diffSections(scope.diff)
   // Each run sends the rules whose paths match a file of the filtered diff, as the review does.
@@ -111,15 +118,23 @@ export function estimateReview(given: readonly ProfileRun[], settings: EstimateS
     leftOut: scope.leftOut,
     maxScannerIssues: settings.maxScannerIssues,
   })
+  const states = readStates(coverage)
   const planned = runs.map((run) => {
     const budgets = settings.budgets[run.id]
-    const judging = judgingOf(run, largest, budgets, scanned.get(run.id)?.candidates.length ?? 0)
+    const judging = judgingOf(run, largest, budgets, scanned.get(run.id)?.candidates.length ?? 0, states)
     return {
       id: run.id,
       run,
       ...largest === undefined || asksNothing(run)
         ? noCall(budgets, run, judging)
-        : profileEstimate(run, planResearch(run, scope.diff, filtered, { partTokens: settings.partTokens, maxFindings: run.maxFindings, replyTokens: budgets.research.replyTokens }), scope.diff, largest, settings, judging),
+        : profileEstimate(run, planResearch(run, scope.diff, filtered, {
+            partTokens: settings.partTokens,
+            maxFindings: run.maxFindings,
+            replyTokens: budgets.research.replyTokens,
+            ...states === undefined
+              ? {}
+              : { coverage: states },
+          }), scope.diff, largest, settings, judging, states),
     }
   })
   const profiles = planned.map(({ estimate }) => estimate)
@@ -230,12 +245,12 @@ function panelVotes(run: ProfileRun, finder: { readonly count: number, readonly 
 }
 
 /** The candidates `run`'s panel judges, `candidates` of them, with the bound of a vote of each lens for one: none for a blank diff, which has no section to cite. */
-function judgingOf(run: ProfileRun, largest: Section | undefined, budgets: ProfileBudgets, candidates: number): Judging {
+function judgingOf(run: ProfileRun, largest: Section | undefined, budgets: ProfileBudgets, candidates: number, states: CoverageStates | undefined): Judging {
   return largest === undefined || candidates === 0
     ? { candidates: 0, bounds: [] }
     : {
         candidates,
-        bounds: run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, true)),
+        bounds: run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, states, true)),
       }
 }
 
@@ -340,13 +355,13 @@ function documentsAdd(run: ProfileRun, budgets: ProfileBudgets): ProfileEstimate
 }
 
 /** One profile's estimate, from the plan its research follows. */
-function profileEstimate(run: ProfileRun, plan: ResearchPlan, diff: string, largest: Section, settings: EstimateSettings, judging: Judging): Planned {
+function profileEstimate(run: ProfileRun, plan: ResearchPlan, diff: string, largest: Section, settings: EstimateSettings, judging: Judging, states: CoverageStates | undefined): Planned {
   const { findingsCap } = settings
   const budgets = settings.budgets[run.id]
   const reply = budgets.research.replyTokens ?? DEFAULT_REPLY_TOKENS
   const research = researchCalls(run, plan, diff, { findings: budgets.research.findings, replyTokens: budgets.research.replyTokens })
   if (research.length === 0) return noCall(budgets, run, judging)
-  const bounds = run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens))
+  const bounds = run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, states))
   const panel = panelVotes(run, { count: findingsCap, bounds }, judging)
   const parts = research.map(call => call.reservation)
   const partsExpected = inSendOrder(research, plan).map(call => expectedOf(call.reservation, reply))
@@ -399,12 +414,16 @@ function inSendOrder(calls: readonly ResearchCall[], plan: ResearchPlan): Resear
 function researchCalls(run: ProfileRun, plan: ResearchPlan, diff: string, ask: Ask): ResearchCall[] {
   const { instructions } = run.research
   const reserve = (request: CompletionRequest): number => reservationOf(run.research, request)
+  // The block each request carries is the one `research` builds for the files of its own text.
+  const tests = (text: string): string | undefined => plan.testCoverage === undefined
+    ? undefined
+    : testCoverageBlock(splitDiff(text), plan.testCoverage.states, plan.testCoverage.budget)
   const { packing } = plan
   if (packing === undefined) {
     return [
       {
         part: 0,
-        reservation: reserve(researchRequest(instructions, diff, run.guidelines, undefined, ask, run.sent)),
+        reservation: reserve(researchRequest(instructions, diff, run.guidelines, undefined, ask, run.sent, tests(diff))),
         diff: tokenBound(diff),
         header: largestHeader(plan.sections, new Map(), plan.sections.map((_, section) => ({ section }))),
         extra: pieceExtra(run, ask, undefined),
@@ -427,7 +446,7 @@ function researchCalls(run: ProfileRun, plan: ResearchPlan, diff: string, ask: A
     return [
       {
         part: index,
-        reservation: reserve(researchRequest(instructions, text, run.guidelines, position, ask, run.sent)),
+        reservation: reserve(researchRequest(instructions, text, run.guidelines, position, ask, run.sent, tests(text))),
         diff: part.tokens,
         header: largestHeader(plan.sections, packing.cuts, part.slices),
         extra: pieceExtra(run, ask, position),
@@ -446,8 +465,11 @@ function researchCalls(run: ProfileRun, plan: ResearchPlan, diff: string, ask: A
  *
  * With `candidate`, the vote is a scanner's candidate's: the longest one (`longestCandidate`, its scanner's name and rule id at their caps)
  * with the longest rule text a report gives (`MAX_SCANNER_RULE`) in its own block, and no review rule, which a candidate never cites.
+ *
+ * A lens that asks for test coverage of a run that reads it, in a review that read a coverage report (`states`), holds the longest line the
+ * block gives a vote, `MAX_VOTE_COVERAGE` bytes, in a block of its own, whoever found the finding.
  */
-function voteBound(run: ProfileRun, lens: LensRun, largest: Section, replyTokens: number | undefined, candidate = false): number {
+function voteBound(run: ProfileRun, lens: LensRun, largest: Section, replyTokens: number | undefined, states: CoverageStates | undefined, candidate = false): number {
   const finding = candidate
     ? longestCandidate(largest.path)
     : longestFinding(largest.path)
@@ -455,11 +477,18 @@ function voteBound(run: ProfileRun, lens: LensRun, largest: Section, replyTokens
   const rule = candidate
     ? undefined
     : largestRule(run.sent ?? [])
-  const facts = candidate
-    ? {
-        scannerRule: 'x'.repeat(MAX_SCANNER_RULE),
-      }
-    : {}
+  const facts: VoteFacts = {
+    ...candidate
+      ? {
+          scannerRule: 'x'.repeat(MAX_SCANNER_RULE),
+        }
+      : {},
+    ...run.testCoverage && lens.testCoverage && states !== undefined
+      ? {
+          testCoverage: 'x'.repeat(MAX_VOTE_COVERAGE),
+        }
+      : {},
+  }
   const request = (context: string, partial = false): CompletionRequest => voteRequest(lens.instructions, finding, context, run.guidelines, partial, { replyTokens }, rule, facts)
   const room = roomOf(lens, request(''))
   if (room !== undefined && largest.tokens > room) {

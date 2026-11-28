@@ -455,6 +455,124 @@ describe('publicView', () => {
     })).toThrow('the public view is not one quorum writes, at meta.profiles.security.awayFromChange')
   })
 
+  it('keeps the test-coverage fields in the public view', () => {
+    const base = reportMeta()
+    const { providers, policy, failOn, gating, invalidFindings, rules, invalidRules, research, stages, coverage } = base.profiles.security
+    const lines = {
+      changedFiles: 2,
+      measuredFiles: 1,
+      covered: 3,
+      partial: 1,
+      zero: 2,
+      notMeasured: 4,
+      unmapped: 0,
+      unreadable: 1,
+    }
+    const stated = reportResult({
+      kept: [
+        { ...SQL, testCoverage: 'partial' },
+      ],
+      unreviewed: [
+        { ...TOKEN, testCoverage: 'not-measured' },
+      ],
+      meta: {
+        ...base,
+        profiles: {
+          security: {
+            providers,
+            policy,
+            failOn,
+            gating,
+            invalidFindings,
+            rules,
+            invalidRules,
+            testCoverage: 'read',
+            research,
+            stages,
+            coverage,
+          },
+        },
+        context: {
+          documents: [],
+          reports: [
+            {
+              format: 'lcov',
+              sha256: 'a'.repeat(64),
+              status: 'partial',
+              problems: ['unreadable-entries'],
+              lines,
+            },
+          ],
+        },
+      },
+    })
+    const view = publicView(stated)
+    // The finding's state is a word quorum wrote about a line, kept on every verdict, and the profile's is kept after its counts.
+    expect(view.kept[0].testCoverage).toBe('partial')
+    expect(view.unreviewed[0].testCoverage).toBe('not-measured')
+    expect(view.meta.profiles.security.testCoverage).toBe('read')
+    expect(Object.keys(view.meta.profiles.security)).toEqual([
+      'policy',
+      'failOn',
+      'gating',
+      'discarded',
+      'invalidFindings',
+      'rules',
+      'invalidRules',
+      'testCoverage',
+      'stages',
+      'coverage',
+    ])
+    // The coverage record is counts and code words, and the view keeps it whole.
+    expect(view.meta.context.reports).toEqual(stated.meta.context.reports)
+    expect(view.meta.context.reports[0]).not.toBe(stated.meta.context.reports[0])
+    expect(publicView(view)).toBe(view)
+    expect(inertJson(view)).toContain('"testCoverage": "read"')
+    expect(inertJson(view)).toContain('"testCoverage": "partial"')
+    // A profile that records none, and a finding that holds none, leave the view as it was.
+    const plain = publicView(reportResult())
+    expect(plain.meta.profiles.security).not.toHaveProperty('testCoverage')
+    expect(plain.kept[0]).not.toHaveProperty('testCoverage')
+    expect(inertJson(plain)).not.toContain('testCoverage')
+    const none = publicView(reportResult({
+      meta: {
+        ...base,
+        profiles: {
+          security: {
+            providers,
+            policy,
+            failOn,
+            gating,
+            invalidFindings,
+            rules,
+            invalidRules,
+            testCoverage: 'none',
+            research,
+            stages,
+            coverage,
+          },
+        },
+      },
+    }))
+    expect(none.meta.profiles.security.testCoverage).toBe('none')
+    // A word that is neither of the two, or a state that is none of the four, is no view quorum writes.
+    expect(() => publicView({
+      ...stated,
+      meta: {
+        ...stated.meta,
+        profiles: {
+          security: { ...stated.meta.profiles.security, testCoverage: 'yes' as 'read' },
+        },
+      },
+    })).toThrow('the public view is not one quorum writes, at meta.profiles.security.testCoverage')
+    expect(() => publicView({
+      ...stated,
+      kept: [
+        { ...SQL, testCoverage: 'tested' as 'covered' },
+      ],
+    })).toThrow('the public view is not one quorum writes, at kept.0.testCoverage')
+  })
+
   it('keeps a finding\'s rule and a profile\'s rule counts in the public view', () => {
     const base = reportMeta()
     const cited: Verdict = {
