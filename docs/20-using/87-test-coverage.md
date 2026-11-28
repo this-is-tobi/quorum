@@ -8,7 +8,7 @@ A test run that ran before the review wrote an lcov tracefile: for each file, wh
 - **As data, never as configuration.** The change's own tests write the file, so it is text the change can influence. It is read through the bounded reader, as a regular file and never through a link, at most 16 MiB, and no word of it reaches a model: what a profile is sent of it is code's own words and the diff's file names, never a test name, a path the diff does not name or a line of the file: [What the finder and the voters receive](#what-the-finder-and-the-voters-receive).
 - **A report adds facts, never removes a finding.** No finding is dropped on a report's word, and no verdict, confidence or exit code is decided by one: the panel weighs a state as it weighs the diff.
 - **Nothing local is written out.** No result, event, line or detail holds the tracefile's path, a file name it lists or its text, only counts, a hash and code words.
-- **A review that names no tracefile** sends what it always sent: no new block, no new line and no new gap. Its result differs only in that a profile that reads test coverage, `best-practices` among them, records `testCoverage: none` in `meta.profiles` and `testCoverage: true` in its settings record and in the entry of each lens that is sent the line, in every review.
+- **A review that names no tracefile** sends what it always sent: no new block, no new line and no new gap. Its result differs only in that a profile that reads test coverage, `best-practices` among them, records `testCoverage: none` in `meta.profiles` and `testCoverage: true` in its settings record and in the entry of each lens flagged to receive the line, in every review.
 
 ## The flag and its error
 
@@ -19,6 +19,7 @@ quorum --range "$BASE...$HEAD" --profile best-practices --lcov coverage/lcov.inf
 - **`--lcov <path>`** names one tracefile, relative to the working directory unless absolute. It takes the path alone: a coverage report feeds every profile that reads test coverage, so there is no `<profile>=`, and a value that starts with an id and `=` is a path like any other.
 - **It repeats**, and the tracefiles are merged: a test run split into jobs, each with its own tracefile, is read as one. The merge is line by line, the strongest state of a line winning ([The states](#the-states)). Each file is a report of its own, counted in the 16 reports a review reads at most with `--sarif` and `--sonarqube`, read after them, so its place in `meta.context.reports`, and its number from 1 in the lines, follow the scanner reports'.
 - **`--scan-root <dir>`** places the absolute paths of a tracefile as it places a scanner report's: [The paths](./85-scanner-reports.md#the-paths). A tracefile written by a runner that checked the repository out to its default directory needs none.
+- **A CI job writes the tracefile.** The scan job of the recipe runs the tests with an lcov reporter, with no secret, and hands the file to the review job that holds the key: [A workflow with a scan job](./85-scanner-reports.md#a-workflow-with-a-scan-job).
 - **`quorum mcp` defines none**: an agent's review reads the changes it names, and a test run is the CLI's.
 
 | Error | When | Exit |
