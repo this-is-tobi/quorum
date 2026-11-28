@@ -23,7 +23,9 @@
  * fixed pattern, and `codeFieldsOnly` keeps all three. So is a profile's `awayFromChange` (how many findings a profile that
  * reviews changed lines only dropped for standing away from the change, counted apart from `outsideDiff`), present for such a
  * profile alone. So are a finding's `foundBy` (`model`, or `scanner` for a finding a scanner's report gave) and its `fileLevel` (`true`
- * when that scanner's issue had no line of its own): code sets both, and `codeFieldsOnly` keeps them.
+ * when that scanner's issue had no line of its own): code sets both, and `codeFieldsOnly` keeps them. So is a finding's `testCoverage`
+ * (`covered`, `partial`, `zero` or `not-measured`: what a coverage report says of its line), present for a finding of a profile that
+ * read one alone.
  *
  * Text from the change reaches the agent in four places and no other. A file name, in a finding, a gap, a
  * file left out and a flag, passes `showHidden`, so a hidden character shows as `<U+XXXX>` and the agent can
@@ -34,7 +36,7 @@
  */
 
 import type { Outcome } from '../core/outcome.ts'
-import type { Flag, IncompleteEntry, LeftOutFile, PublicVerdict, PublicView, ReviewSource } from '../core/types.ts'
+import type { Flag, IncompleteEntry, LeftOutFile, ProfileMeta, PublicProfileMeta, PublicVerdict, PublicView, ReviewSource } from '../core/types.ts'
 import { z } from 'zod'
 import { profileFailOn } from '../core/outcome.ts'
 import { FAIL_ON_LEVELS } from '../core/profile.ts'
@@ -43,7 +45,7 @@ import { RULE_ID } from '../core/rules.ts'
 import { inertPlain, showHidden } from '../core/sanitize.ts'
 import { utf8Length } from '../core/tokens.ts'
 import { MAX_SCANNER } from '../core/verify.ts'
-import { isFileLevel, isSecret, rankedFindings } from '../report/lines.ts'
+import { isFileLevel, isSecret, profileMetaOf, rankedFindings, testCoverageOf } from '../report/lines.ts'
 
 /** The most bytes of UTF-8 JSON one copy of the result takes: Claude Code caps a tool's output at 25 000 tokens and warns at 10 000, and the result is sent twice, as structured content and as text. */
 export const RESULT_BUDGET = 10_000
@@ -120,6 +122,12 @@ const finding = z.strictObject({
   rule: z.string().regex(RULE_ID).optional(),
   foundBy: z.enum(['model', 'scanner']),
   fileLevel: z.literal(true).optional(),
+  testCoverage: z.enum([
+    'covered',
+    'partial',
+    'zero',
+    'not-measured',
+  ]).optional(),
   category: z.string().optional(),
   summary: z.string().optional(),
   scanner: z.string().optional(),
@@ -254,7 +262,8 @@ function profilesOf(view: PublicView): AgentResult['profiles'] {
   })
 }
 
-function findingOf(verdict: PublicVerdict, codeFieldsOnly: boolean): AgentResult['findings'][number] {
+function findingOf(verdict: PublicVerdict, profile: ProfileMeta | PublicProfileMeta | undefined, codeFieldsOnly: boolean): AgentResult['findings'][number] {
+  const testCoverage = testCoverageOf(verdict, profile)
   return {
     profile: verdict.profile,
     file: showHidden(verdict.file),
@@ -269,6 +278,9 @@ function findingOf(verdict: PublicVerdict, codeFieldsOnly: boolean): AgentResult
     ...isFileLevel(verdict)
       ? { fileLevel: true as const }
       : {},
+    ...testCoverage === undefined
+      ? {}
+      : { testCoverage },
     ...codeFieldsOnly
       ? {}
       : {
@@ -348,7 +360,7 @@ export function agentResult(view: PublicView, outcome: Outcome, options: { reado
   const { leftOut } = view.meta
   const lists = {
     profiles: sized(profilesOf(view), false),
-    findings: sized(rankedFindings(view).map(verdict => findingOf(verdict, options.codeFieldsOnly === true))),
+    findings: sized(rankedFindings(view).map(verdict => findingOf(verdict, profileMetaOf(view.meta, verdict), options.codeFieldsOnly === true))),
     gaps: sized(view.meta.incomplete.map(gapOf)),
     listed: sized(leftOut.slice(0, LISTED).map(listedOf)),
     flags: sized(view.meta.flags.map(flagOf)),

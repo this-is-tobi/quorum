@@ -12,9 +12,9 @@
 
 import type { Outcome, OutcomeStatus } from '../core/outcome.ts'
 import { codeSpan, inertJson, inertLine } from '../core/sanitize.ts'
-import type { Confidence, PublicVerdict, PublicView } from '../core/types.ts'
-import { commitOf, isFileLevel, levelWord, placedFindings, votesWords } from './lines.ts'
-import { ruleSpan, scannerSpan, summaryMarkdown, suppressedClause } from './markdown.ts'
+import type { Confidence, ProfileMeta, PublicProfileMeta, PublicVerdict, PublicView } from '../core/types.ts'
+import { commitOf, isFileLevel, levelWord, placedFindings, profileMetaOf, votesWords } from './lines.ts'
+import { ruleSpan, scannerSpan, summaryMarkdown, suppressedClause, testCoverageClause } from './markdown.ts'
 import type { Reporter } from './reporter.ts'
 import { publicView } from './view.ts'
 
@@ -48,16 +48,18 @@ export interface ActionPayload {
 
 /**
  * The body of a finding's line comment: the marker, then its level, profile, category, the review rule it cites when it
- * cites one, the scanner that gave it when one did and `marked suppressed` when its report marks the issue so, and its votes, a blank line and its claim. The marker holds the fingerprint, which survives a push that moves the line, so the Action finds
+ * cites one, the scanner that gave it when one did and `marked suppressed` when its report marks the issue so, its votes and, for a
+ * finding of a profile that reads test coverage (`profile` is its meta, which says it read a report), what the tests did to its
+ * line (` · test coverage: zero hits`), a blank line and its claim. The marker holds the fingerprint, which survives a push that moves the line, so the Action finds
  * the comment it posted for a finding by that text, whatever the comment's line has become, and never posts it
  * twice. Only the first line holds raw HTML; the category, the rule's id, the scanner's name and the claim are code spans, and no
  * evidence is written, since the comment sits on the code. Every line passes `inertLine`, and there is no line
  * feed after the last.
  */
-export function commentBody(verdict: PublicVerdict): string {
+export function commentBody(verdict: PublicVerdict, profile: ProfileMeta | PublicProfileMeta | undefined): string {
   return [
     `<!-- quorum:finding:v1 ${verdict.fingerprint} -->`,
-    `**${levelWord(verdict)}** ${verdict.profile} · ${codeSpan(verdict.category)}${ruleSpan(verdict)}${scannerSpan(verdict)}${suppressedClause(verdict)} · ${votesWords(verdict)}`,
+    `**${levelWord(verdict)}** ${verdict.profile} · ${codeSpan(verdict.category)}${ruleSpan(verdict)}${scannerSpan(verdict)}${suppressedClause(verdict)} · ${votesWords(verdict)}${testCoverageClause(verdict, profile)}`,
     '',
     codeSpan(verdict.summary),
   ].map(inertLine).join('\n')
@@ -81,7 +83,7 @@ function payloadOf(view: PublicView, outcome: Outcome): ActionPayload {
       subject: isFileLevel(verdict)
         ? 'file'
         : 'line',
-      body: commentBody(verdict),
+      body: commentBody(verdict, profileMetaOf(view.meta, verdict)),
     })),
     unplaced,
   }

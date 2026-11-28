@@ -1,9 +1,9 @@
 import type { Outcome } from '../core/outcome.ts'
-import type { Confidence, Flag, IncompleteEntry, LeftOutFile, PublicView, QuorumResult, ReviewSource, Verdict } from '../core/types.ts'
+import type { Confidence, Flag, IncompleteEntry, LeftOutFile, LineTestCoverage, PublicView, QuorumResult, ReviewSource, Verdict } from '../core/types.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { utf8Length } from '../core/tokens.ts'
 import { publicView } from '../report/view.ts'
-import { blankResult, cast, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, PASS, reportMeta, reportResult, SCANNED_CONTEXT, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
+import { blankResult, cast, coverageProfile, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, PASS, reportMeta, reportResult, SCANNED_CONTEXT, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
 import { agentResult, agentResultSchema, CLAIM_CAP, ITEM_CEILING, LISTED, NOTICE, RESULT_BUDGET } from './result.ts'
 
 const skew = vi.hoisted(() => ({ on: false, hits: 0 }))
@@ -455,6 +455,93 @@ describe('agentResult', () => {
     expect(JSON.stringify(limited)).not.toContain('Trivy')
     expect(JSON.stringify(limited)).not.toContain('Semgrep')
     expect(agentResultSchema.parse(limited)).toEqual(limited)
+  })
+
+  it('gives a finding its test coverage among the code-checked fields, after fileLevel, and none for a profile that reads none', () => {
+    const states: LineTestCoverage[] = [
+      'zero',
+      'partial',
+      'covered',
+      'not-measured',
+    ]
+    const result = reportResult({
+      kept: [
+        { ...TRIVY, testCoverage: 'zero' },
+        ...states.map((testCoverage, index) => finding('security', `src/${testCoverage}.ts`, index + 1, 'high', { testCoverage })),
+        finding('security', 'src/none.ts', 9, 'high'),
+        // A state a hand-made result gives a finding of a profile that reads none, or that read no report, is never passed on.
+        finding('strict', 'src/strict.ts', 1, 'high', { testCoverage: 'zero' }),
+        finding('advice', 'src/advice.ts', 2, 'high', { testCoverage: 'covered' }),
+      ],
+      unreviewed: [],
+      meta: {
+        profiles: {
+          ...threeProfiles(),
+          security: coverageProfile('read'),
+          strict: coverageProfile(),
+          advice: coverageProfile('none'),
+        },
+        context: SCANNED_CONTEXT,
+      },
+    })
+    const full = received(result)
+    const byFile = Object.fromEntries(full.findings.map(entry => [entry.file, entry]))
+    expect(Object.fromEntries(Object.entries(byFile).map(([file, entry]) => [file, entry.testCoverage]))).toStrictEqual({
+      'package-lock.json': 'zero',
+      'src/zero.ts': 'zero',
+      'src/partial.ts': 'partial',
+      'src/covered.ts': 'covered',
+      'src/not-measured.ts': 'not-measured',
+      'src/none.ts': undefined,
+      'src/strict.ts': undefined,
+      'src/advice.ts': undefined,
+    })
+    // It is code-checked, so it comes after fileLevel and before the model's text, and a finding with none has no key.
+    expect(Object.keys(byFile['package-lock.json'])).toEqual([
+      'profile',
+      'file',
+      'line',
+      'confidence',
+      'votes',
+      'fingerprint',
+      'foundBy',
+      'fileLevel',
+      'testCoverage',
+      'category',
+      'summary',
+      'scanner',
+    ])
+    expect(Object.keys(byFile['src/zero.ts'])).toEqual([
+      'profile',
+      'file',
+      'line',
+      'confidence',
+      'votes',
+      'fingerprint',
+      'foundBy',
+      'testCoverage',
+      'category',
+      'summary',
+    ])
+    for (const file of ['src/none.ts', 'src/strict.ts', 'src/advice.ts']) expect(byFile[file]).not.toHaveProperty('testCoverage')
+    expect(agentResultSchema.parse(full)).toEqual(full)
+    // The agent that is sent no text of the change keeps it: a state is one of four words quorum wrote.
+    const limited = received(result, FINDINGS, { codeFieldsOnly: true })
+    expect(limited.findings.map(entry => entry.testCoverage)).toEqual(full.findings.map(entry => entry.testCoverage))
+    expect(Object.keys(limited.findings.find(entry => entry.file === 'package-lock.json') ?? {})).toEqual([
+      'profile',
+      'file',
+      'line',
+      'confidence',
+      'votes',
+      'fingerprint',
+      'foundBy',
+      'fileLevel',
+      'testCoverage',
+    ])
+    expect(agentResultSchema.parse(limited)).toEqual(limited)
+    // A review that read no report sends the result it always did.
+    expect(JSON.stringify(received(reportResult()))).not.toContain('testCoverage')
   })
 
   it('passes the scanner\'s name through inertPlain at 64 code points, whatever a view holds', () => {

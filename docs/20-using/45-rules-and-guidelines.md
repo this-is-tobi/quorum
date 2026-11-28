@@ -290,7 +290,7 @@ A rule is read in four places: on a finding that cites it, on the line of the pr
 | --- | --- |
 | The text report | `MEDIUM  naming  src/api/users.ts:40  test_gap  rule tests-for-new-code`: the head of the finding ends with two spaces and `rule <id>` |
 | The Markdown summary | ``- **MEDIUM** naming · `src/api/users.ts` line 40 · `test_gap` · rule `tests-for-new-code` · kept by 2 of 3 lenses``: after the category, the id in a code span |
-| A line comment | ``**MEDIUM** naming · `test_gap` · rule `tests-for-new-code` · kept by 2 of 3 lenses``: the summary's words, in the body of the comment the Action posts |
+| A line comment | ``**MEDIUM** naming · `test_gap` · rule `tests-for-new-code` · kept by 2 of 3 lenses``: the summary's words, in the body of the comment the Action posts. A finding of a profile that reads test coverage ends the same line with ` · test coverage: zero hits` (or `a missed branch`, `covered`, `not measured, so it rests on the diff alone`) when the review read a coverage report, and a finding of any other profile has none of it |
 | SARIF | `MEDIUM, kept by 2 of 3 lenses. test_gap, rule tests-for-new-code: <claim>`: `, rule <id>` after the category in the message of the result, whose `ruleId` stays `quorum/<profile>` |
 | The MCP result | `rule` in the finding, after its `fingerprint` and before its `category`: a code-checked field, so `--code-fields-only` keeps it |
 | The JSON result | `rule` in the finding, absent when it cites none |

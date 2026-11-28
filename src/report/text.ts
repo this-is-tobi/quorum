@@ -3,13 +3,14 @@
  *
  * 1. a header, what was reviewed;
  * 2. the findings, kept and unreviewed together, grouped by file and then by line, each with its claim, its
+ *    test coverage when its profile reads a coverage report (`test coverage: zero hits`), its
  *    evidence rows and how its lenses voted, its head ending with the review rule it cites and the scanner that gave it,
  *    and, under its head, the line its finder cited when the harness moved it to its quote; the finder's discarded
  *    findings are only counted;
  * 3. the scanner issues the panel dismissed, when there are some: their count and the first five, one line each, the votes of each wrapped as a
  *    finding's are;
  * 4. each profile's level, counts, rules sent and citations refused, coverage and, in a full result, research counts;
- * 5. the scanner reports the review read, one line each, as the log writes them, its tail wrapped as a document's is, the scanner's name kept whole;
+ * 5. the scanner and coverage reports the review read, one line each, as the log writes them, its tail wrapped as a document's is, the scanner's name kept whole;
  * 6. the documents the review read, one line each, as the log writes them, its tail wrapped as a flag's detail is;
  * 7. the files left out;
  * 8. the gaps;
@@ -35,8 +36,8 @@
 import { profileFailOn } from '../core/outcome.ts'
 import type { Outcome } from '../core/outcome.ts'
 import { inertLine, showHidden } from '../core/sanitize.ts'
-import type { ContextDocument, ContextReport, IncompleteEntry, LeftOutFile, PublicGap, PublicMeta, PublicVerdict, QuorumMeta, Verdict } from '../core/types.ts'
-import { byLocation, coverageWords, dismissedScanner, documentLineParts, durationText, evidenceRows, flagWhere, GAP_WORDS, leftOutEntry, levelWord, modelLines, plural, reportLineParts, researchWords, roleLine, rowParts, ruleCountWords, ruleWords, scannerWords, sourcePhrase, tokenWords, verdictWhy, votesWords } from './lines.ts'
+import type { ContextDocument, ContextReport, IncompleteEntry, LeftOutFile, ProfileMeta, PublicGap, PublicMeta, PublicProfileMeta, PublicVerdict, QuorumMeta, Verdict } from '../core/types.ts'
+import { byLocation, coverageWords, dismissedScanner, documentLineParts, durationText, evidenceRows, flagWhere, GAP_WORDS, leftOutEntry, levelWord, modelLines, plural, profileMetaOf, reportLineParts, researchWords, roleLine, rowParts, ruleCountWords, ruleWords, scannerWords, sourcePhrase, testCoverageWords, tokenWords, verdictWhy, votesWords } from './lines.ts'
 import type { Reporter, ReportInput } from './reporter.ts'
 import { discardedOf, isPublicView } from './view.ts'
 
@@ -207,8 +208,18 @@ function scannerPieces(verdict: Verdict | PublicVerdict): Piece[] {
       ]
 }
 
-/** A finding's block: its head, which ends with the rule it cites and the scanner that gave it, where it was cited when it moved, its claim, its evidence rows, its votes and a blank line. */
-function findingLines(verdict: Verdict | PublicVerdict, kept: boolean, color: boolean): string[] {
+/** What the tests did to a finding's line, as the line right under its claim: `  test coverage: zero hits`, or no line for a finding of a profile that reads no test coverage, which `testCoverageWords` writes none for. */
+function testCoverageLines(verdict: Verdict | PublicVerdict, profile: ProfileMeta | PublicProfileMeta | undefined): string[] {
+  const words = testCoverageWords(verdict, profile)
+  return words === ''
+    ? []
+    : [
+        inertLine(`  test coverage: ${words}`),
+      ]
+}
+
+/** A finding's block: its head, which ends with the rule it cites and the scanner that gave it, where it was cited when it moved, its claim, its test coverage when its profile reads it, its evidence rows, its votes and a blank line. */
+function findingLines(verdict: Verdict | PublicVerdict, kept: boolean, color: boolean, profile: ProfileMeta | PublicProfileMeta | undefined): string[] {
   return [
     line([
       levelPiece(verdict, kept),
@@ -220,6 +231,7 @@ function findingLines(verdict: Verdict | PublicVerdict, kept: boolean, color: bo
     ], color),
     ...citedLines(verdict),
     ...wrap('  ', verdict.summary).map(inertLine),
+    ...testCoverageLines(verdict, profile),
     ...evidenceLines(verdict, color),
     inertLine(`  ${votesWords(verdict)}`),
     '',
@@ -399,7 +411,7 @@ export const text: Reporter = {
     const lines = [
       headerLine(meta),
       '',
-      ...orderedFindings(result).flatMap(({ verdict, kept }) => findingLines(verdict, kept, color)),
+      ...orderedFindings(result).flatMap(({ verdict, kept }) => findingLines(verdict, kept, color, profileMetaOf(meta, verdict))),
       ...dismissedLines(result),
       ...profileLines(result),
       ...reportLines(meta.context.reports),
