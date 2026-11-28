@@ -17,6 +17,9 @@
  * states none keeps the form it had, and never the `worstCase` or the `room` it states, which are code like its
  * `complete`; `concurrency` (`auto` when unset), `maxFindings`, `partTokens`, `maxReviewTokens` and `reviewTimeoutMs` as the review applies
  * them, defaults filled in, `findingsCap` when the config sets one, so a configuration that sets none keeps the form it had, `exclude` when the config lists a pattern, and `send` when it lists a file. It
+ * holds no `maxScannerIssues`, and no profile's `testCoverage` or lens's `testCoverage`: a bench review reads no report (no suite case carries one),
+ * so none of the three changes what it sends, and a configuration that names `best-practices` keeps the fingerprint it had before the profile read test
+ * coverage. Once a case carries a report, they go in. It
  * holds no config-file path, no warning and no provider name, so the same settings under other names are one
  * configuration, and a rotated key keeps a run. A `claude-code` provider's resolved command path is one of its
  * settings, so it is in the form.
@@ -36,6 +39,7 @@ import { isProvider, statedFacts } from '../config/schema.ts'
 import { DEFAULT_MAX_REVIEW_TOKENS, DEFAULT_REVIEW_TIMEOUT_MS } from '../core/limits.ts'
 import { DEFAULT_PART_TOKENS } from '../core/parts.ts'
 import { DEFAULT_MAX_FINDINGS } from '../core/stages/research.ts'
+import type { Profile } from '../core/types.ts'
 
 const SALT = /^[0-9a-f]{64}$/
 
@@ -82,6 +86,15 @@ export function providerIdentity(provider: ResolvedProvider): string {
   return JSON.stringify(form, sortKeys)
 }
 
+/** A profile as the form holds it: less its `testCoverage` and each lens's, which no bench review reads (it passes no report), so the form of a profile that reads test coverage is the one it had before. */
+function profileForm(profile: Profile): Omit<Profile, 'testCoverage'> {
+  const { testCoverage: _read, ...rest } = profile
+  return {
+    ...rest,
+    lenses: profile.lenses.map(({ testCoverage: _asked, ...lens }) => lens),
+  }
+}
+
 /** The form of the provider a profile binds by `name`; a name the config holds no provider under is a RangeError, never a silent gap. */
 function boundForm(config: ResolvedConfig, name: string): unknown {
   if (!Object.hasOwn(config.providers, name)) throw new RangeError('a profile names a provider the config does not hold')
@@ -103,7 +116,7 @@ function sortKeys(_key: string, value: unknown): unknown {
  */
 export function canonicalSettings(config: ResolvedConfig): string {
   const profiles = config.profiles.map(({ profile, research, voters }) => ({
-    profile,
+    profile: profileForm(profile),
     research: boundForm(config, research),
     voters: Object.fromEntries(Object.entries(voters).map(([lens, name]) => [
       lens,

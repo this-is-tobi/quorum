@@ -221,6 +221,40 @@ describe('readContext', () => {
         reports,
       })
       expect(bare.reports?.[0].issues.map(issue => issue.unmapped)).toEqual([true])
+      // A tracefile is read as test coverage, for a config that runs a profile that reads it, and is a request of the same type.
+      writeFileSync(join(root, 'lcov.info'), 'SF:/scan/a.js\nDA:1,0\nend_of_record\n')
+      const lcov: ReportRequest = { format: 'lcov', path: 'lcov.info' }
+      const reading: ResolvedConfig = {
+        ...config,
+        profiles: [
+          {
+            ...config.profiles[0],
+            profile: { ...securityProfile, testCoverage: true },
+          },
+        ],
+      }
+      const covered = await readContext(reading, {
+        source: { kind: 'diff' },
+        cwd: root,
+        env: {},
+        reports: [lcov],
+        scanRoot: '/scan',
+      })
+      expect(covered.reports).toBeUndefined()
+      expect(covered.testCoverage?.map(report => report.files.map(file => file.path))).toEqual([
+        ['a.js'],
+      ])
+      await expect(readContext(config, {
+        source: { kind: 'diff' },
+        cwd: root,
+        env: {},
+        reports: [lcov],
+      })).rejects.toMatchObject({
+        name: 'ConfigError',
+        issues: [
+          { path: '--lcov', message: 'no profile that runs reads test coverage, as best-practices does' },
+        ],
+      })
       await expect(readContext(config, {
         source: { kind: 'diff' },
         cwd: root,

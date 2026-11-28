@@ -22,7 +22,7 @@ export interface ContextOptions {
   readonly platform: NodeJS.Platform
   readonly signal?: AbortSignal
   readonly git?: GitSeam
-  /** The scanner reports to read, at most 16: each names its format, its file and the profile it feeds (`ReportRequest`). */
+  /** The reports to read, at most 16 in all: each names its format, its file and, for a scanner report, the profile it feeds (`ReportRequest`); an lcov report names none. */
   readonly reports?: readonly ReportRequest[]
   /** The absolute directory the scanners ran in, with no empty, `.` or `..` segment: the root their reports' absolute paths are read from. The repository's top level when unset, and none for a diff source. */
   readonly scanRoot?: string
@@ -50,11 +50,17 @@ function commitOf(entries: ReadonlyArray<{ readonly entry: RepositoryEntry }>, s
 }
 
 /**
- * The problems of the requests themselves: more than 16 of them, which is the only problem said then, and each one that is no
- * `ReportRequest` at run time (`isReportRequest`), at `reports`, by its place from 1 and never by what it holds. A request of the wrong
- * shape is not read for its profile: the config's checks (`reportRequestIssues`) run only when every request has its shape.
+ * The problems of the requests themselves: a list that is no list, which a program that does not type its call can hand over, and is the
+ * only problem said then; more than 16 requests, which is the only problem said then; and each one that is no `ReportRequest` at run
+ * time (`isReportRequest`), at `reports`, by its place from 1 and never by what it holds. A request of the wrong shape is not read for
+ * its profile: the config's checks (`reportRequestIssues`) run only when every request has its shape.
  */
 function requestIssues(config: ResolvedConfig, requests: readonly ReportRequest[]): ConfigIssue[] {
+  if (!Array.isArray(requests)) {
+    return [
+      { path: 'reports', message: 'must be a list of reports' },
+    ]
+  }
   if (requests.length > MAX_REPORTS) {
     return [
       { path: 'reports', message: `takes at most ${MAX_REPORTS} reports in all` },
@@ -63,7 +69,7 @@ function requestIssues(config: ResolvedConfig, requests: readonly ReportRequest[
   const malformed = Array.from<unknown>(requests).flatMap((request, at) => isReportRequest(request)
     ? []
     : [
-        { path: 'reports', message: `report ${at + 1} must name a format, sarif or sonarqube, and a path that is a string` },
+        { path: 'reports', message: `report ${at + 1} must name a format, sarif, sonarqube or lcov, and a path that is a string, and an lcov report names no profile` },
       ])
   return malformed.length > 0
     ? malformed
@@ -84,7 +90,7 @@ function reportIssues(config: ResolvedConfig, options: ContextOptions, requests:
 
 /**
  * The context of a review that reads files besides its diff: the repository documents of every profile of `config`, and the scanner
- * reports `options.reports` names.
+ * reports and the lcov tracefiles `options.reports` names.
  *
  * The `{ repository }` entries of the profiles are read from the commit `options.source` names, never from the working tree or the
  * change under review (see `readRepositoryDocuments`). A range's documents come from its base, a path review's from its commit, local
@@ -92,12 +98,15 @@ function reportIssues(config: ResolvedConfig, options: ContextOptions, requests:
  * so each entry is refused, at its own path, before any git runs for it. A config with no entry reads nothing: a profile of a
  * hand-built config with no `repository` field has no entry.
  *
- * The reports are read as data, each by the reader of its format and for the profile it names (`readReports`), with the scan root's
- * place below the repository's top level: `options.scanRoot`, else the top level, which is none for a diff source (`reportPathsOf`).
- * A request of the wrong shape (a format that is none of the readers' or a path that is no string, as an untyped caller can write),
- * a report that names a profile that does not run, or none while several run, more than 16 reports and a scan root that is no
- * absolute directory are refused first, before any git. A report's file that is missing, a link, no regular file, over 16 MiB, no
- * text or in no known format is no refusal: it is a report with its problem, which the review turns into a gap of its profile.
+ * The reports are read as data, each by the reader of its format and, for a scanner report, for the profile it names (`readReports`), with
+ * the scan root's place below the repository's top level: `options.scanRoot`, else the top level, which is none for a diff source
+ * (`reportPathsOf`). The scanner reports (SARIF, SonarQube) are the context's `reports` and the lcov tracefiles its `testCoverage`, each
+ * left out when none is named, so a review that names none gets neither. A request of the wrong shape (a format that is none of the
+ * readers' or a path that is no string, as an untyped caller can write, an lcov request that names a profile, or a list of requests
+ * that is no array), a scanner report that names a profile that does not run, or none while several run, an lcov report while no
+ * profile that runs reads test coverage, more than 16 reports and a scan root that is no absolute directory are refused first, before
+ * any git. A report's file that is missing, a link, no regular file, over 16 MiB, no text or in no known format is no refusal: it is a
+ * report with its problem, which the review turns into a gap of its profile.
  *
  * The repository is opened once, as the source's flag opens it, when a document is read or a report is named under a git source (a
  * report needs the top level, for the root and for the root's place below it), and every document is read in one listing and one read
@@ -105,8 +114,8 @@ function reportIssues(config: ResolvedConfig, options: ContextOptions, requests:
  * take as their `context`, and is checked there against the same commit.
  *
  * @throws ConfigError with an issue at each entry that is refused, at `--sarif` or `--sonarqube` for a report that names no profile
- * that runs, at `reports` for a request of the wrong shape or more than 16, at `scanRoot`, or at the source's flag when the
- * repository cannot be opened
+ * that runs, at `--lcov` for a coverage report while no profile reads test coverage, at `reports` for a list or a request of the wrong
+ * shape or more than 16, at `scanRoot`, or at the source's flag when the repository cannot be opened
  * @throws GitError when git cannot list the tree or read the blobs
  */
 export async function readContext(config: ResolvedConfig, options: ContextOptions): Promise<ReviewContext> {
@@ -127,7 +136,7 @@ export async function readContext(config: ResolvedConfig, options: ContextOption
   const documents = commit === undefined
     ? undefined
     : await readRepositoryDocuments(entries, await repository(), commit)
-  const reports = requests.length === 0
+  const read = requests.length === 0
     ? undefined
     : await readReports(requests, {
         cwd: options.cwd,
@@ -140,8 +149,11 @@ export async function readContext(config: ResolvedConfig, options: ContextOption
     ...documents === undefined
       ? {}
       : { documents },
-    ...reports === undefined
+    ...read === undefined || read.reports.length === 0
       ? {}
-      : { reports },
+      : { reports: read.reports },
+    ...read === undefined || read.testCoverage.length === 0
+      ? {}
+      : { testCoverage: read.testCoverage },
   }
 }

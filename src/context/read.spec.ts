@@ -336,6 +336,11 @@ describe('readContext reports', () => {
     objectFormat: SHA1,
   }
   const SECURITY = configOf({ security: {} })
+  /** Two profiles, `reading` of which reads test coverage. */
+  const READS = configOf({
+    security: {},
+    reading: { ...NAMING, testCoverage: true },
+  })
   const written = (uri: string): unknown => ({
     ruleId: 'R',
     message: { text: 'm' },
@@ -352,6 +357,7 @@ describe('readContext reports', () => {
   /** A directory of its own for the report files, which every test names by their absolute paths. */
   let dir = ''
   let scan: ReportRequest
+  let coverage: ReportRequest
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'quorum-context-'))
     writeFileSync(join(dir, 'scan.sarif'), JSON.stringify({
@@ -372,6 +378,11 @@ describe('readContext reports', () => {
       format: 'sarif',
       path: join(dir, 'scan.sarif'),
       profile: 'security',
+    }
+    writeFileSync(join(dir, 'coverage.info'), 'SF:/repo/src/a.js\nDA:1,1\nend_of_record\nSF:src/b.js\nDA:2,0\nend_of_record\n')
+    coverage = {
+      format: 'lcov',
+      path: join(dir, 'coverage.info'),
     }
   })
   afterAll(() => {
@@ -459,6 +470,94 @@ describe('readContext reports', () => {
     })
     expect(rooted.reports?.[0].issues.map(issue => issue.path)).toEqual(['src/a.js', 'src/b.js'])
     // A diff has no repository to open.
+    expect(calls).toEqual([])
+  })
+
+  it('reads an lcov report as test coverage beside the scanner reports, opening the repository once, and leaves the scanner reports out when none is named', async () => {
+    const { options, calls } = git()
+
+    const both = await readContext(READS, {
+      ...options,
+      source: RANGE,
+      reports: [scan, coverage],
+    })
+    expect(openings(calls)).toEqual(['--version', 'rev-parse --show-toplevel'])
+    expect(Object.keys(both)).toEqual(['reports', 'testCoverage'])
+    expect(both.reports?.map(report => report.format)).toEqual(['sarif'])
+    // The tracefile's absolute path under the top level loses it, and a relative one is the repository's own.
+    expect(both.testCoverage).toHaveLength(1)
+    expect(both.testCoverage?.[0]).toMatchObject({ problems: [], unreadable: 0, unmapped: 0 })
+    expect(both.testCoverage?.[0].files.map(file => file.path)).toEqual(['src/a.js', 'src/b.js'])
+
+    const alone = await readContext(READS, {
+      ...options,
+      source: RANGE,
+      reports: [coverage],
+    })
+    expect(Object.keys(alone)).toEqual(['testCoverage'])
+    const scanOnly = await readContext(READS, {
+      ...options,
+      source: RANGE,
+      reports: [scan],
+    })
+    expect(Object.keys(scanOnly)).toEqual(['reports'])
+  })
+
+  it('places a tracefile by the scan root below the top level, as a scanner report is', async () => {
+    const { options } = git()
+
+    const context = await readContext(READS, {
+      ...options,
+      source: RANGE,
+      reports: [coverage],
+      scanRoot: '/repo/packages/app/',
+    })
+    expect(context.testCoverage?.[0].files.map(file => file.path)).toEqual(['packages/app/src/b.js'])
+    expect(context.testCoverage?.[0].unmapped).toBe(1)
+  })
+
+  it('refuses an lcov report while no profile that runs reads test coverage, and one named for a profile, before any git', async () => {
+    const { options, calls } = git()
+
+    expect(await issuesOf(readContext(SECURITY, {
+      ...options,
+      source: RANGE,
+      reports: [coverage],
+    }))).toEqual([
+      { path: '--lcov', message: 'no profile that runs reads test coverage, as best-practices does' },
+    ])
+    expect(await issuesOf(readContext(READS, {
+      ...options,
+      source: RANGE,
+      reports: [
+        { ...coverage, profile: 'reading' } as ReportRequest,
+      ],
+    }))).toEqual([
+      { path: 'reports', message: 'report 1 must name a format, sarif, sonarqube or lcov, and a path that is a string, and an lcov report names no profile' },
+    ])
+    expect(calls).toEqual([])
+  })
+
+  it.each([
+    ['a string', 'a.sarif'],
+    [
+      'an object with a length',
+      { length: 3 },
+    ],
+    [
+      'a set',
+      new Set([
+        { format: 'sarif', path: 'a.sarif' },
+      ]),
+    ],
+    ['a number', 4],
+    ['true', true],
+  ])('refuses a list of reports that is %s as a ConfigError at reports, and never a TypeError, before any git', async (_words, reports) => {
+    const { options, calls } = git()
+
+    expect(await issuesOf(readContext(SECURITY, { ...options, source: RANGE, reports: reports as unknown as ReportRequest[] }))).toEqual([
+      { path: 'reports', message: 'must be a list of reports' },
+    ])
     expect(calls).toEqual([])
   })
 
@@ -591,7 +690,7 @@ describe('readContext reports', () => {
       source: RANGE,
       reports: [request as ReportRequest],
     }))).toEqual([
-      { path: 'reports', message: 'report 1 must name a format, sarif or sonarqube, and a path that is a string' },
+      { path: 'reports', message: 'report 1 must name a format, sarif, sonarqube or lcov, and a path that is a string, and an lcov report names no profile' },
     ])
     expect(calls).toEqual([])
   })
@@ -611,8 +710,8 @@ describe('readContext reports', () => {
 
     const issues = await issuesOf(readContext(SECURITY, { ...options, source: RANGE, reports }))
     expect(issues).toEqual([
-      { path: 'reports', message: 'report 2 must name a format, sarif or sonarqube, and a path that is a string' },
-      { path: 'reports', message: 'report 4 must name a format, sarif or sonarqube, and a path that is a string' },
+      { path: 'reports', message: 'report 2 must name a format, sarif, sonarqube or lcov, and a path that is a string, and an lcov report names no profile' },
+      { path: 'reports', message: 'report 4 must name a format, sarif, sonarqube or lcov, and a path that is a string, and an lcov report names no profile' },
     ])
     expect(JSON.stringify(issues)).not.toContain('octocat')
     expect(calls).toEqual([])
@@ -631,7 +730,7 @@ describe('readContext reports', () => {
     // eslint-disable-next-line no-sparse-arrays
     const holed = [scan, , scan] as unknown as ReportRequest[]
     expect(await issuesOf(readContext(SECURITY, { ...options, source: RANGE, reports: holed }))).toEqual([
-      { path: 'reports', message: 'report 2 must name a format, sarif or sonarqube, and a path that is a string' },
+      { path: 'reports', message: 'report 2 must name a format, sarif, sonarqube or lcov, and a path that is a string, and an lcov report names no profile' },
     ])
     expect(await issuesOf(readContext(SECURITY, {
       ...options,

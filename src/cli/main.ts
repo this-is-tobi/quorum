@@ -73,6 +73,7 @@ const USAGE = [
   '      --send <path>        Send a file held as a secret to the models all the same; repeat it to send several',
   '      --sarif <path>       Read a SARIF log a scan wrote, written [<profile>=]<path>; its issues on the change are judged like findings; repeat it to read several',
   '      --sonarqube <path>   Read a saved SonarQube api/issues/search response, written [<profile>=]<path>; repeat it to read several',
+  '      --lcov <path>        Read an lcov tracefile a test run wrote, for the profiles that read test coverage; repeat it to read several, and they are merged',
   '      --scan-root <dir>    The absolute directory the scanners ran in, stripped from the absolute paths their reports name; the repository\'s top level by default',
   '      --allow-incomplete   Exit 0 instead of 4 when every gap is a vote that failed in passing: a dropped connection, a timeout, or an HTTP 408, 409, 429 or 5xx',
   '      --fail-on <level>    Exit 1 for a kept finding at or above high, medium or low, or never with none; <profile>=<level> sets one profile',
@@ -103,6 +104,7 @@ const OPTIONS = {
   send: { type: 'string', multiple: true },
   sarif: { type: 'string', multiple: true },
   sonarqube: { type: 'string', multiple: true },
+  lcov: { type: 'string', multiple: true },
   'scan-root': { type: 'string', multiple: true },
   'allow-incomplete': { type: 'boolean' },
   'fail-on': { type: 'string', multiple: true },
@@ -158,7 +160,7 @@ type Flags = ReturnType<typeof parseFlags<typeof OPTIONS>>
  * their size is the change's.
  *
  * Its flags are `--config`, `--profile`, `--range`, `--local`, `--staged`, `--trust-repo-config`, `--path`,
- * `--at`, `--no-default-skips`, `--large`, `--send`, `--sarif`, `--sonarqube`, `--scan-root`, `--allow-incomplete`, `--fail-on`, `--format`, `--output`,
+ * `--at`, `--no-default-skips`, `--large`, `--send`, `--sarif`, `--sonarqube`, `--lcov`, `--scan-root`, `--allow-incomplete`, `--fail-on`, `--format`, `--output`,
  * `--color`, `--progress`, `--view`, `--state`, `--no-state`, `--print-config`, `--help` and `--version`; a usage error prints the usage after its message. Its
  * settings are the config file `--config` or `QUORUM_CONFIG`
  * names (`--config` resolved against `io.cwd`, `QUORUM_CONFIG` an absolute path), and the `QUORUM_*`
@@ -170,13 +172,16 @@ type Flags = ReturnType<typeof parseFlags<typeof OPTIONS>>
  * (see `printConfig`), warnings included, and returns 0; a diff argument or a git source with it is a usage error, and
  * a configuration the run refuses, one of its providers that cannot be built included, exits 2 as in a run.
  *
- * `--sarif [<profile>=]<path>` and `--sonarqube [<profile>=]<path>` name a SARIF log and a saved SonarQube response a scan job wrote, repeatable, at
- * most 16 in all, and `--scan-root <dir>` the absolute directory the scanners ran in, once, and only beside a report (see `reportRequests`). Quorum reads
- * them as data and never runs a scanner: `readContext` reads each file through the bounded reader for the profile it names, with the repository's top
- * level as the scan root unless `--scan-root` says another, and the review judges the issues they list on the change as candidates. A malformed value
- * is a usage error before any config, as every flag's is, and a report for a profile that does not run, or for none while several run, is a
- * configuration error right after the config loads, before any git (`reportRequestIssues`). A report's file that is missing, a link, over 16 MiB or
- * in no known format is never an exit 2: it is a gap of its profile. `--print-config` takes none of the three, and `quorum mcp` defines none.
+ * `--sarif [<profile>=]<path>` and `--sonarqube [<profile>=]<path>` name a SARIF log and a saved SonarQube response a scan job wrote, and `--lcov <path>`
+ * an lcov tracefile a test run wrote, each repeatable, at most 16 in all, and `--scan-root <dir>` the absolute directory the scanners ran in, once, and
+ * only beside a report (see `reportRequests`). Quorum reads them as data and never runs a scanner or a test: `readContext` reads each file through the
+ * bounded reader, a scanner report for the profile it names, with the repository's top level as the scan root unless `--scan-root` says another, and the
+ * review judges the issues a scanner report lists on the change as candidates, and sends the test coverage a tracefile gives, merged with any other, to each
+ * profile that reads it (`best-practices` does), whose `absent` lens alone is sent the cited file's line. A malformed value
+ * is a usage error before any config, as every flag's is, and a report for a profile that does not run, or for none while several run, or an lcov report while
+ * no profile that runs reads test coverage, is a configuration error right after the config loads, before any git (`reportRequestIssues`). A report's file
+ * that is missing, a link, over 16 MiB or in no known format is never an exit 2: it is a gap of its profile. `--print-config` takes none of the four, and
+ * `quorum mcp` defines none.
  *
  * A file held back as a secret is sent all the same when `--send <path>` names it, repeatable, or the config's
  * `send` lists it: the path is the one the diff writes and the `left out:` line prints, matched exactly. The
@@ -598,10 +603,11 @@ interface ReportFlags {
 }
 
 /** The formats whose files a flag names, in the order the reports are read: the `--<format>` flags. */
-const REPORT_FORMATS = ['sarif', 'sonarqube'] as const
+const REPORT_FORMATS = ['sarif', 'sonarqube', 'lcov'] as const
 
-/** A value of `--sarif` or `--sonarqube`: `<profile>=<path>` when it starts with a profile id and `=`, else the path alone. */
+/** A value of `--sarif` or `--sonarqube`: `<profile>=<path>` when it starts with a profile id and `=`, else the path alone. A value of `--lcov` is a path alone, since a coverage report feeds no profile by name. */
 function reportRequest(format: ReportRequest['format'], value: string): ReportRequest {
+  if (format === 'lcov') return { format, path: value }
   const split = value.indexOf('=')
   const profile = split === -1
     ? undefined
@@ -616,19 +622,20 @@ function reportRequest(format: ReportRequest['format'], value: string): ReportRe
 }
 
 /**
- * The reports `--sarif` and `--sonarqube` name, and the scan root `--scan-root` names, checked with the other flags: before the
- * source, any git and any config, each naming the flag and never its value. A value that starts with a profile id and `=` names the
- * profile (`security=trivy.sarif`), so a file whose name looks like one is written `./a=b.sarif`. The errors are an empty path, more
- * than 16 reports in all (at the flag of the seventeenth, counting the `--sarif` reports first), a `--scan-root` given twice or that is
- * no absolute directory (`isScanRoot`), a `--scan-root` with no report, and any of the three flags beside `--print-config`, which
- * reads no report. That a profile a report names runs is the configuration's check (`reportRequestIssues`).
+ * The reports `--sarif`, `--sonarqube` and `--lcov` name, and the scan root `--scan-root` names, checked with the other flags: before the
+ * source, any git and any config, each naming the flag and never its value. A `--sarif` or `--sonarqube` value that starts with a profile
+ * id and `=` names the profile (`security=trivy.sarif`), so a file whose name looks like one is written `./a=b.sarif`; a `--lcov` value is a
+ * path alone. The errors are an empty path, more than 16 reports in all (at the flag of the seventeenth, counting the `--sarif` reports
+ * first, then `--sonarqube`, then `--lcov`), a `--scan-root` given twice or that is no absolute directory (`isScanRoot`), a `--scan-root`
+ * with no report, and any of the four flags beside `--print-config`, which reads no report. That a profile a report names runs, and that a
+ * profile that runs reads the test coverage an lcov report gives, are the configuration's checks (`reportRequestIssues`).
  */
 function reportRequests(values: Flags['values']): ReportFlags {
   const refuse = (path: string, message: string): ConfigError => new ConfigError([
     { path, message },
   ])
   const roots = values['scan-root']
-  if (values['print-config'] && (roots !== undefined || REPORT_FORMATS.some(format => values[format] !== undefined))) throw refuse('--print-config', 'reads no report, so it takes no --sarif, --sonarqube or --scan-root')
+  if (values['print-config'] && (roots !== undefined || REPORT_FORMATS.some(format => values[format] !== undefined))) throw refuse('--print-config', 'reads no report, so it takes no --sarif, --sonarqube, --lcov or --scan-root')
   const requests: ReportRequest[] = []
   for (const format of REPORT_FORMATS) {
     for (const value of values[format] ?? []) {
@@ -641,7 +648,7 @@ function reportRequests(values: Flags['values']): ReportFlags {
   if (roots === undefined) return { requests }
   if (roots.length > 1) throw refuse('--scan-root', 'takes one directory')
   if (!isScanRoot(roots[0])) throw refuse('--scan-root', 'must be an absolute directory')
-  if (requests.length === 0) throw refuse('--scan-root', 'needs --sarif or --sonarqube')
+  if (requests.length === 0) throw refuse('--scan-root', 'needs --sarif, --sonarqube or --lcov')
   return { requests, scanRoot: roots[0] }
 }
 

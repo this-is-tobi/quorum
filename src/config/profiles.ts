@@ -95,6 +95,8 @@ interface LensEntry {
   readonly id: string
   readonly question: string
   readonly provider: string | undefined
+  /** Whether the lens is sent the cited file's test coverage: kept only when `true`. */
+  readonly testCoverage?: boolean
 }
 
 /** A field a record holds itself: a prototype, a polluted one included, fills none. */
@@ -200,17 +202,29 @@ function policyOf(base: Profile | undefined, entry: ProfileEntry['policy']): Pol
   })
 }
 
-/** The lenses of the entry, else of the base: the fields the check reads, each read once, whatever the lens holds besides. */
-function lensesOf(entry: ProfileEntry['lenses'], base: Profile | undefined): LensEntry[] | undefined {
+/**
+ * The lenses of the entry, else of the base: the fields the check reads, each read once, whatever the lens holds besides. A lens the entry
+ * writes holds its own `testCoverage` as written. A lens of the base holds the base's only while the profile reads test coverage
+ * (`reads`), so an entry that turns the reading off leaves none that asks for it, and earns no warning for a flag nobody wrote.
+ */
+function lensesOf(entry: ProfileEntry['lenses'], base: Profile | undefined, reads: boolean): LensEntry[] | undefined {
   // `profileIssues` refuses a lens whose id or question is not a string, so the casts hide nothing.
   if (entry !== undefined) {
     return entry.map(lens => ({
       id: own(lens, 'id') as string,
       question: own(lens, 'question') as string,
       provider: own(lens, 'provider'),
+      testCoverage: own(lens, 'testCoverage'),
     }))
   }
-  return base?.lenses.map(({ id, question }) => ({ id, question, provider: undefined }))
+  return base?.lenses.map(({ id, question, testCoverage }) => ({
+    id,
+    question,
+    provider: undefined,
+    testCoverage: reads
+      ? testCoverage
+      : undefined,
+  }))
 }
 
 /** The profile with the level the command line sets for it, as a new frozen profile and binding; the profile itself when the override sets none. */
@@ -516,7 +530,8 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
   const entryPrompts = own(entry, 'prompts')
   const research = own(entryPrompts, 'research') ?? base?.prompts.research
   const vote = own(entryPrompts, 'vote') ?? base?.prompts.vote
-  const lenses = lensesOf(own(entry, 'lenses'), base)
+  const testCoverage = own(entry, 'testCoverage') ?? base?.testCoverage
+  const lenses = lensesOf(own(entry, 'lenses'), base, testCoverage === true)
 
   if (research === undefined || vote === undefined || lenses === undefined) {
     const needed: Array<[unknown, ...string[]]> = [
@@ -570,7 +585,13 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
   const profile: Profile = Object.freeze({
     id,
     prompts: Object.freeze({ research, vote }),
-    lenses: Object.freeze(lenses.map(lens => Object.freeze({ id: lens.id, question: lens.question }))),
+    lenses: Object.freeze(lenses.map(lens => Object.freeze({
+      id: lens.id,
+      question: lens.question,
+      ...lens.testCoverage === true
+        ? { testCoverage: true }
+        : {},
+    }))),
     policy: policyOf(base, own(entry, 'policy')),
     failOn: failOn ?? fromGating(gating) ?? base?.failOn ?? 'high',
     ...doNotReport === undefined
@@ -592,6 +613,9 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
       : { maxFindings },
     ...changedLinesOnly === true
       ? { changedLinesOnly }
+      : {},
+    ...testCoverage === true
+      ? { testCoverage }
       : {},
   })
   // `profileIssues` starts its paths at the id given as the fallback root, which is the profile's own id here.
@@ -670,6 +694,8 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
  * cap over, as `rulesOf` words it; a `{ repository }` rules file joins `repository`, kind `rules`. Its `requireRule` is the
  * entry's, else the base's, and is set only when `true`. Its `maxFindings` is the entry's, else the base's, and its `changedLinesOnly`
  * the entry's, else the base's, set only when `true`, so an entry's `false` turns a base's off and a profile that sets neither holds neither key.
+ * Its `testCoverage` is the entry's, else the base's, set only when `true` too, and so is each lens's: as the entry writes it for the lenses
+ * it writes, else the base's lens's, which an entry that turns the profile's off leaves behind with it.
  * A resolved profile's `base` is the built-in profile it starts from (its `extends`, else its own id when built in, none for a profile of its own).
  * `inputs.builtIn` is the map of the profiles a config can run or extend, the registry's `BUILT_IN` by default
  * (`security`, `code-review`, `best-practices` and `performance`). `research` is bound to

@@ -134,6 +134,7 @@ const USAGE = [
   '      --send <path>        Send a file held as a secret to the models all the same; repeat it to send several',
   '      --sarif <path>       Read a SARIF log a scan wrote, written [<profile>=]<path>; its issues on the change are judged like findings; repeat it to read several',
   '      --sonarqube <path>   Read a saved SonarQube api/issues/search response, written [<profile>=]<path>; repeat it to read several',
+  '      --lcov <path>        Read an lcov tracefile a test run wrote, for the profiles that read test coverage; repeat it to read several, and they are merged',
   '      --scan-root <dir>    The absolute directory the scanners ran in, stripped from the absolute paths their reports name; the repository\'s top level by default',
   '      --allow-incomplete   Exit 0 instead of 4 when every gap is a vote that failed in passing: a dropped connection, a timeout, or an HTTP 408, 409, 429 or 5xx',
   '      --fail-on <level>    Exit 1 for a kept finding at or above high, medium or low, or never with none; <profile>=<level> sets one profile',
@@ -1379,7 +1380,7 @@ describe('a profile that extends a built-in profile', () => {
     })
     expect(await runCli(printed.io)).toBe(EXIT.ok)
     expect(printed.stdout()).toContain('\n  team:\n    failOn: none\n')
-    expect(printed.stdout()).toContain('\n    requireRule: true\n    maxFindings: 20\n    changedLinesOnly: true\n    unmeasured: true\n')
+    expect(printed.stdout()).toContain('\n    requireRule: true\n    maxFindings: 20\n    changedLinesOnly: true\n    testCoverage:\n      lenses:\n        - absent\n    unmeasured: true\n')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -4661,7 +4662,7 @@ describe('the sources', () => {
       '       quorum mcp [options]',
     ])
     const options = lines.slice(lines.indexOf('Options:') + 1).filter(line => line !== '')
-    expect(options).toHaveLength(26)
+    expect(options).toHaveLength(27)
     for (const line of options) {
       expect(line.slice(0, 27).trim(), line).toMatch(/^(?:-\w, )?--[a-z-]+(?: <\w+>)?$/)
       expect(line.slice(25, 27), line).toBe('  ')
@@ -5039,7 +5040,7 @@ describe('scanner reports', () => {
     ],
     [
       ['--scan-root', '/a'],
-      '--scan-root: needs --sarif or --sonarqube',
+      '--scan-root: needs --sarif, --sonarqube or --lcov',
     ],
     [
       Array.from({ length: 17 }, () => ['--sarif', 'a.sarif']).flat(),
@@ -5054,16 +5055,32 @@ describe('scanner reports', () => {
       '--sonarqube: takes at most 16 reports in all',
     ],
     [
+      ['--lcov', ''],
+      '--lcov: must name a file',
+    ],
+    [
+      [
+        ...Array.from({ length: 16 }, () => ['--sarif', 'a.sarif']).flat(),
+        '--lcov',
+        'lcov.info',
+      ],
+      '--lcov: takes at most 16 reports in all',
+    ],
+    [
+      ['--print-config', '--lcov', 'a.info'],
+      '--print-config: reads no report, so it takes no --sarif, --sonarqube, --lcov or --scan-root',
+    ],
+    [
       ['--print-config', '--sarif', 'a.sarif'],
-      '--print-config: reads no report, so it takes no --sarif, --sonarqube or --scan-root',
+      '--print-config: reads no report, so it takes no --sarif, --sonarqube, --lcov or --scan-root',
     ],
     [
       ['--print-config', '--sonarqube', 'a.json'],
-      '--print-config: reads no report, so it takes no --sarif, --sonarqube or --scan-root',
+      '--print-config: reads no report, so it takes no --sarif, --sonarqube, --lcov or --scan-root',
     ],
     [
       ['--print-config', '--scan-root', '/a'],
-      '--print-config: reads no report, so it takes no --sarif, --sonarqube or --scan-root',
+      '--print-config: reads no report, so it takes no --sarif, --sonarqube, --lcov or --scan-root',
     ],
   ])('refuses %j before any git', async (argv, message) => {
     const fetchMock = stubChat()
@@ -5193,5 +5210,284 @@ describe('scanner reports', () => {
     expect(stderr()).toBe('Error: --sarif: must name a profile when several run\n--sonarqube: must name a profile when several run\n')
     expect(fake.calls).toEqual([])
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  /** The finding best-practices' finder lists on `DIFF`: the added `exec(cmd)` at line 1, under the rule `io-errors`. */
+  const PRACTICE = {
+    file: 'a.js',
+    line: 1,
+    category: 'error-handling',
+    quote: 'exec(cmd)',
+    summary: 'the call is not checked',
+    rule: 'io-errors',
+  }
+
+  /** The text of a request's user message. */
+  const claimOf = (body: unknown): string => (body as { messages: Array<{ role: string, content: string }> }).messages.filter(message => message.role === 'user').map(message => message.content).join('\n')
+  /** The text of the `tests` block of a request, or undefined when it holds none. */
+  const testsOf = (body: unknown): string | undefined => /<untrusted-tests-[0-9a-f]{8}>\n([\s\S]*?)\n<\/untrusted-tests-/.exec(claimOf(body))?.[1]
+
+  it('reviews a range with --profile best-practices --lcov: the coverage line above the block, each finding\'s state, the absent vote\'s line', async () => {
+    const text = 'TN:\nSF:a.js\nDA:1,0\nend_of_record\n'
+    const lcov = write('coverage-range.info', text)
+    const fetchMock = stubChat(JSON.stringify({
+      findings: [PRACTICE],
+    }), vote(true), vote(true), vote(true))
+    const { io, stdout, stderr } = harness({
+      argv: [
+        '--range',
+        'base...head',
+        '--profile',
+        'best-practices',
+        '--lcov',
+        lcov,
+        '--progress',
+        'plain',
+        '--format',
+        'json',
+      ],
+      env: MODEL,
+      git: git().seam,
+      platform: 'linux',
+    })
+
+    // best-practices is advisory: its kept finding fails nothing.
+    expect(await runCli(io)).toBe(EXIT.ok)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    // The coverage report's line, in the place the log gives it, above the block that follows it.
+    const lines = stderr().split('\n')
+    const line = lines.findIndex(entry => entry.startsWith('context: report 1 lcov: '))
+    expect(lines[line]).toBe('context: report 1 lcov: 1 of 1 changed file(s) measured; 1 changed line(s) with zero hits, 0 with a missed branch, 0 not measured, 0 covered')
+    const result = JSON.parse(stdout())
+    expect(result.meta.context.reports).toEqual([
+      {
+        format: 'lcov',
+        sha256: createHash('sha256').update(text).digest('hex'),
+        status: 'read',
+        problems: [],
+        lines: {
+          changedFiles: 1,
+          measuredFiles: 1,
+          covered: 0,
+          partial: 0,
+          zero: 1,
+          notMeasured: 0,
+          unmapped: 0,
+          unreadable: 0,
+        },
+      },
+    ])
+    // The finding says what the tests did to its line, and the profile says it read a report.
+    expect(result.kept).toHaveLength(1)
+    expect(result.kept[0]).toMatchObject({
+      profile: 'best-practices',
+      file: 'a.js',
+      line: 1,
+      testCoverage: 'zero',
+    })
+    expect(result.meta.profiles['best-practices'].testCoverage).toBe('read')
+    expect(result.meta.settings.profiles['best-practices'].testCoverage).toBe(true)
+    expect(result.meta.settings.profiles['best-practices'].lenses.absent.testCoverage).toBe(true)
+    expect(result.meta.settings.profiles['best-practices'].lenses.asked).not.toHaveProperty('testCoverage')
+    // The finder is sent the block of the change's files, and only the absent lens's vote the cited file's line of it.
+    expect(testsOf(sent(fetchMock, 0).body)).toBe('a.js: zero hits 1')
+    const votes = [1, 2, 3].map(call => sent(fetchMock, call).body as { messages: unknown[] } & { system?: string })
+    const absent = votes.filter(body => JSON.stringify(body).includes('Refutation angle: absent.'))
+    expect(absent).toHaveLength(1)
+    expect(testsOf(absent[0])).toBe('a.js: zero hits 1')
+    for (const body of votes.filter(vote => !absent.includes(vote))) expect(testsOf(body)).toBeUndefined()
+    // The tracefile's path is a local name, which no line and no record holds.
+    expect(stderr()).not.toContain(lcov)
+    expect(stdout()).not.toContain(lcov)
+  })
+
+  it('reads two --lcov tracefiles as two reports in the order given, and merges them line by line, the strongest state of a line winning', async () => {
+    const first = write('coverage-first.info', 'SF:a.js\nDA:1,0\nend_of_record\n')
+    const second = write('coverage-second.info', 'SF:a.js\nDA:1,3\nend_of_record\n')
+    const fetchMock = stubChat(JSON.stringify({
+      findings: [PRACTICE],
+    }), vote(true), vote(true), vote(true))
+    const { io, stdout, stderr } = harness({
+      argv: [
+        '--range',
+        'base...head',
+        '--profile',
+        'best-practices',
+        '--lcov',
+        first,
+        '--lcov',
+        second,
+        '--progress',
+        'plain',
+        '--format',
+        'json',
+      ],
+      env: MODEL,
+      git: git().seam,
+      platform: 'linux',
+    })
+
+    expect(await runCli(io)).toBe(EXIT.ok)
+    expect(stderr().split('\n').filter(entry => entry.startsWith('context: report '))).toEqual([
+      'context: report 1 lcov: 1 of 1 changed file(s) measured; 1 changed line(s) with zero hits, 0 with a missed branch, 0 not measured, 0 covered',
+      'context: report 2 lcov: 1 of 1 changed file(s) measured; 0 changed line(s) with zero hits, 0 with a missed branch, 0 not measured, 1 covered',
+    ])
+    expect(JSON.parse(stdout()).kept[0].testCoverage).toBe('covered')
+    expect(testsOf(sent(fetchMock, 0).body)).toBe('a.js: covered 1')
+  })
+
+  it('reads a --lcov value as a path alone, even one that starts with an id and =, which names no profile of a coverage report', async () => {
+    write('best-practices=coverage.info', 'SF:a.js\nDA:1,0\nend_of_record\n')
+    stubChat(JSON.stringify({
+      findings: [PRACTICE],
+    }), vote(true), vote(true), vote(true))
+    const { io, stderr } = harness({
+      argv: [
+        '--range',
+        'base...head',
+        '--profile',
+        'best-practices',
+        '--lcov',
+        'best-practices=coverage.info',
+        '--progress',
+        'plain',
+      ],
+      cwd: dir,
+      env: MODEL,
+      git: git().seam,
+      platform: 'linux',
+    })
+
+    expect(await runCli(io)).toBe(EXIT.ok)
+    expect(reportLines(stderr())).toEqual(['context: report 1 lcov: 1 of 1 changed file(s) measured; 1 changed line(s) with zero hits, 0 with a missed branch, 0 not measured, 0 covered'])
+  })
+
+  it('reads a --lcov file that is missing as a report with its problem, never an exit 2, and still sends no block', async () => {
+    const fetchMock = stubChat(JSON.stringify({
+      findings: [PRACTICE],
+    }), vote(true), vote(true), vote(true))
+    const { io, stdout, stderr } = harness({
+      argv: [
+        '--range',
+        'base...head',
+        '--profile',
+        'best-practices',
+        '--lcov',
+        join(dir, 'never-written.info'),
+        '--progress',
+        'plain',
+        '--format',
+        'json',
+      ],
+      env: MODEL,
+      git: git().seam,
+      platform: 'linux',
+    })
+
+    // An advisory profile's gap is reported and exits nothing.
+    expect(await runCli(io)).toBe(EXIT.ok)
+    expect(reportLines(stderr())).toEqual(['context: report 1 lcov: could not be read'])
+    const result = JSON.parse(stdout())
+    expect(result.meta.incomplete).toEqual([
+      { profile: 'best-practices', reason: 'report-unreadable', detail: 'report 1 (lcov) could not be read: the file does not exist' },
+    ])
+    expect(result.meta.profiles['best-practices'].testCoverage).toBe('none')
+    // No state was read, so the finding says none and rests on the diff alone, and the finder is sent no block.
+    expect(result.kept).toHaveLength(1)
+    expect(result.kept[0]).not.toHaveProperty('testCoverage')
+    expect(testsOf(sent(fetchMock, 0).body)).toBeUndefined()
+    expect(stderr()).not.toContain('never-written')
+  })
+
+  it('reviews a range with --profile best-practices and no --lcov as it always did: no request holds a tests block, no line says coverage', async () => {
+    const fetchMock = stubChat(JSON.stringify({
+      findings: [PRACTICE],
+    }), vote(true), vote(true), vote(true))
+    const { io, stdout, stderr } = harness({
+      argv: [
+        '--range',
+        'base...head',
+        '--profile',
+        'best-practices',
+        '--progress',
+        'plain',
+        '--format',
+        'json',
+      ],
+      env: MODEL,
+      git: git().seam,
+      platform: 'linux',
+    })
+
+    expect(await runCli(io)).toBe(EXIT.ok)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    // The finder's request and each vote's, the absent lens's included, carry no block of tests and no word of the block's notice.
+    const requests = [0, 1, 2, 3].map(call => sent(fetchMock, call).body)
+    expect(requests.filter(body => JSON.stringify(body).includes('Refutation angle: absent.'))).toHaveLength(1)
+    for (const body of requests) {
+      expect(testsOf(body)).toBeUndefined()
+      expect(JSON.stringify(body)).not.toContain('untrusted-tests-')
+      expect(JSON.stringify(body)).not.toContain('which changed lines the project')
+    }
+    // No line of the log says coverage, and the result holds no coverage report and no state: the profile only says it read none.
+    expect(stderr()).not.toMatch(/lcov|test coverage|coverage report/)
+    const result = JSON.parse(stdout())
+    expect(result.meta.context.reports).toEqual([])
+    expect(result.kept).toHaveLength(1)
+    expect(result.kept[0]).not.toHaveProperty('testCoverage')
+    expect(result.meta.profiles['best-practices'].testCoverage).toBe('none')
+  })
+
+  it('refuses --lcov with security alone, before any git', async () => {
+    const fetchMock = stubChat()
+    const fake = git()
+    const { io, stdout, stderr } = harness({
+      argv: [
+        '--range',
+        'base...head',
+        '--lcov',
+        'coverage/lcov.info',
+      ],
+      env: MODEL,
+      git: fake.seam,
+      platform: 'linux',
+    })
+
+    // A configuration error, not a usage one: no usage follows it, and the fix is the profile.
+    expect(await runCli(io)).toBe(EXIT.usage)
+    expect(stdout()).toBe('')
+    expect(stderr()).toBe('Error: --lcov: no profile that runs reads test coverage, as best-practices does\n')
+    expect(fake.calls).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('reads --lcov beside --scan-root, which places the tracefile\'s absolute paths as it places a scanner report\'s', async () => {
+    const lcov = write('coverage-rooted.info', 'SF:/src/a.js\nDA:1,0\nend_of_record\n')
+    const run = async (argv: string[]): Promise<string> => {
+      stubChat(JSON.stringify({
+        findings: [PRACTICE],
+      }), vote(true), vote(true), vote(true))
+      const { io, stderr } = harness({
+        argv: [
+          '--range',
+          'base...head',
+          '--profile',
+          'best-practices',
+          '--lcov',
+          lcov,
+          '--progress',
+          'plain',
+          ...argv,
+        ],
+        env: MODEL,
+        git: git().seam,
+        platform: 'linux',
+      })
+      expect(await runCli(io)).toBe(EXIT.ok)
+      return reportLines(stderr())[0]
+    }
+
+    expect(await run(['--scan-root', '/src'])).toBe('context: report 1 lcov: 1 of 1 changed file(s) measured; 1 changed line(s) with zero hits, 0 with a missed branch, 0 not measured, 0 covered')
+    expect(await run([])).toBe('context: report 1 lcov: 0 of 1 changed file(s) measured; 0 changed line(s) with zero hits, 0 with a missed branch, 1 not measured, 0 covered; read in part')
   })
 })

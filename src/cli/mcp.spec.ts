@@ -128,6 +128,7 @@ describe('quorum mcp', () => {
   it.each([
     ['--sarif', 'a.sarif'],
     ['--sonarqube', 'a.json'],
+    ['--lcov', 'coverage/lcov.info'],
     ['--scan-root', '/scan'],
   ])('refuses %s at launch as an unknown option', async (flag, value) => {
     const fetchMock = stubModels({})

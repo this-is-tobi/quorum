@@ -214,7 +214,8 @@ export async function readSource(spec: SourceSpec, context: Omit<SourceContext, 
 }
 
 /**
- * Read what a review takes from files besides its diff, as the CLI does: the documents of the repository and the scanner reports.
+ * Read what a review takes from files besides its diff, as the CLI does: the documents of the repository, the scanner reports and the
+ * lcov coverage reports.
  *
  * The documents are the `{ repository }` entries of the profiles of `config` (`ResolvedProfile.repository`), each read from the commit
  * `options.source` names, never from the working tree or the change under review. `options.source` is `SourceRead.source`, the
@@ -222,9 +223,12 @@ export async function readSource(spec: SourceSpec, context: Omit<SourceContext, 
  * reads none, and the `context` of `review` and `estimate` refuses an input without them when a profile lists such a document, and
  * a document read at another commit than the source's. Every entry's problem is reported at once, before any call.
  *
- * `options.reports` names the SARIF logs and saved SonarQube responses to read (`ReportRequest`: the `format`, the file's `path`,
- * relative to `options.cwd` unless absolute, and the `profile` it feeds, which may be left out when one profile runs), at most 16.
- * They are read as data and never run: each through the bounded reader, as a regular file and never through a link, at most 16 MiB.
+ * `options.reports` names the SARIF logs, saved SonarQube responses and lcov tracefiles to read (`ReportRequest`: the `format`, the file's
+ * `path`, relative to `options.cwd` unless absolute, and for a scanner report the `profile` it feeds, which may be left out when one
+ * profile runs; an lcov report names none), at most 16 in all. The scanner reports are the `reports` of the result and the tracefiles
+ * its `testCoverage`, each left out when none is named; a tracefile is refused while no profile that runs reads test coverage
+ * (`Profile.testCoverage`). They are read as data and never run: each through the bounded reader, as a regular file and never through a
+ * link, at most 16 MiB.
  * `options.scanRoot` is the absolute directory the scanners ran in, stripped from the absolute paths their reports name: the
  * repository's top level when unset, and none for a diff source, whose reports place an absolute path only under a scan root. A
  * report's file that is missing, a link, over 16 MiB or in no known format is no error: it is a report with its problem, which the
@@ -236,7 +240,8 @@ export async function readSource(spec: SourceSpec, context: Omit<SourceContext, 
  * @throws ConfigError, at each entry's `profiles.<id>.<field>.<n>.repository`, when the source names no commit to read from (a diff,
  * or local changes before a first commit) or a file is absent (unless optional), a link, a submodule, no UTF-8 text, over 64 KiB or
  * over its cap once cleaned; at `--sarif` or `--sonarqube`, when a report names a profile that does not run or none while several
- * run; at `reports`, when more than 16 are named; and at `scanRoot`, when it is no absolute directory
+ * run; at `--lcov`, when no profile that runs reads test coverage; at `reports`, when the list is no array, more than 16 are named, or
+ * a request has the wrong shape; and at `scanRoot`, when it is no absolute directory
  * @throws GitError when a git command fails
  *
  * @example

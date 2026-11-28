@@ -91,7 +91,7 @@ function rulesView({ profile, repository }: ResolvedProfile): unknown[] | undefi
     : listed
 }
 
-/** A profile that runs: the level its kept findings fail the review at (`none` for an advisory profile), its providers, the votes its policy needs, each prompt as its hash, each document as its hash or, for a `{ repository }` entry, its path, and its rules by their ids, with `builtInRules: false` and `requireRule: true` when it sets them, then the `maxFindings` it holds, `changedLinesOnly: true` when it holds it, and `unmeasured: true` when the built-in profile it starts from is one no labelled set measures. */
+/** A profile that runs: the level its kept findings fail the review at (`none` for an advisory profile), its providers, the votes its policy needs, each prompt as its hash, each document as its hash or, for a `{ repository }` entry, its path, and its rules by their ids, with `builtInRules: false` and `requireRule: true` when it sets them, then the `maxFindings` it holds, `changedLinesOnly: true` when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage, the lenses that are sent it, and `unmeasured: true` when the built-in profile it starts from is one no labelled set measures. */
 function profileView(resolved: ResolvedProfile): Record<string, unknown> {
   const { profile, research, voters } = resolved
   return {
@@ -113,6 +113,11 @@ function profileView(resolved: ResolvedProfile): Record<string, unknown> {
     maxFindings: profile.maxFindings,
     changedLinesOnly: profile.changedLinesOnly === true
       ? true
+      : undefined,
+    testCoverage: profile.testCoverage === true
+      ? {
+          lenses: profile.lenses.filter(lens => lens.testCoverage === true).map(lens => lens.id),
+        }
       : undefined,
     unmeasured: resolved.base !== undefined && UNMEASURED.has(resolved.base)
       ? true
@@ -182,7 +187,8 @@ function budgetWarnings(config: ResolvedConfig, budgets: Readonly<Record<string,
  * profile's own text as `{ builtIn: <hash> }`), never a text; a `{ repository }` entry prints as its path, with `optional: true` when it is.
  * A profile's rules print as their ids, a rules file as the hash of its text and the ids it holds, never a rule's text, then
  * `builtInRules: false` and `requireRule: true` when the profile sets them, then its `maxFindings` when it holds one, `changedLinesOnly: true`
- * when it holds it and `unmeasured: true` when it is, or extends, a built-in profile no labelled set measures. A provider's `timeoutMs`, `stallTimeoutMs` and `retries` print when it sets them, a provider object's when it states
+ * when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage (the lenses a review's coverage reports are sent to the
+ * votes of) and `unmeasured: true` when it is, or extends, a built-in profile no labelled set measures. A provider's `timeoutMs`, `stallTimeoutMs` and `retries` print when it sets them, a provider object's when it states
  * them. A `claude-code` provider prints its protocol, command, model, context size, key (redacted), auth mode and args, and no origin:
  * the command and the args are the user's own config. The view is an allowlist, so a field added to the
  * config prints nothing until it is added here on purpose.

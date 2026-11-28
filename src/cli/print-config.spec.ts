@@ -520,13 +520,55 @@ describe('printConfig', () => {
     }
     expect(block('security')).not.toMatch(/maxFindings|changedLinesOnly|unmeasured/)
     expect(block('code-review')).toMatch(/\n {4}maxFindings: 20\n {4}changedLinesOnly: true\n {4}unmeasured: true$/)
-    // The entry's own maxFindings over the base's; changedLinesOnly false is no key; unmeasured follows the base.
-    expect(block('team')).toMatch(/\n {4}maxFindings: 40\n {4}unmeasured: true$/)
+    // The entry's own maxFindings over the base's; changedLinesOnly false is no key; the test coverage and unmeasured follow the base.
+    expect(block('team')).toMatch(/\n {4}maxFindings: 40\n {4}testCoverage:\n {6}lenses:\n {8}- absent\n {4}unmeasured: true$/)
     expect(block('team')).not.toMatch(/changedLinesOnly|requireRule/)
     // A profile that extends security and sets both prints them, and never unmeasured.
     expect(block('strict')).toMatch(/\n {4}maxFindings: 5\n {4}changedLinesOnly: true$/)
     expect(block('strict')).not.toContain('unmeasured')
     expect(block('own')).not.toMatch(/maxFindings|changedLinesOnly|unmeasured/)
+  })
+
+  it('prints the lenses that receive a profile\'s test coverage', () => {
+    const OWN = { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' }
+    const text = printConfig(resolvedConfig({
+      providers: { a: SPEC },
+      profiles: {
+        security: {},
+        'best-practices': {},
+        quiet: { extends: 'best-practices', testCoverage: false },
+        asking: {
+          prompts: OWN,
+          testCoverage: true,
+          lenses: [
+            { id: 'first', question: 'Is it first?', testCoverage: true },
+            { id: 'second', question: 'Is it second?' },
+            { id: 'third', question: 'Is it third?', testCoverage: true },
+          ],
+        },
+        lone: {
+          prompts: OWN,
+          testCoverage: true,
+          lenses: [
+            { id: 'first', question: 'Is it first?' },
+          ],
+        },
+      },
+    } as ConfigInput), undefined)
+    const block = (id: string): string => {
+      const lines = text.split('\n')
+      const from = lines.indexOf(`  ${id}:`)
+      const length = lines.slice(from + 1).findIndex(line => /^ {0,2}\S/.test(line))
+      return lines.slice(from, from + 1 + length).join('\n')
+    }
+    // The profile that reads it lists the lenses that receive it, after changedLinesOnly and before unmeasured, and the others print nothing.
+    expect(block('best-practices')).toMatch(/\n {4}changedLinesOnly: true\n {4}testCoverage:\n {6}lenses:\n {8}- absent\n {4}unmeasured: true$/)
+    expect(block('asking')).toMatch(/\n {4}testCoverage:\n {6}lenses:\n {8}- first\n {8}- third$/)
+    expect(block('lone')).toMatch(/\n {4}testCoverage:\n {6}lenses: \[\]$/)
+    expect(block('security')).not.toContain('testCoverage')
+    expect(block('quiet')).not.toContain('testCoverage')
+    // The view is an allowlist: a config that reads no test coverage prints as it did.
+    expect(printed(SPEC)).not.toContain('testCoverage')
   })
 
   it('prints unmeasured under a profile whose base is one no labelled set measures, whatever its id', () => {

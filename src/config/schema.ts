@@ -188,10 +188,12 @@ function profileSchema<R extends z.ZodType, D extends z.ZodType, F extends z.Zod
     requireRule: z.boolean().optional().describe('true makes every finding cite a rule the review sent, and drops one that cites none or whose citation fails its check; false, the default, keeps a finding whose citation fails and drops the citation'),
     maxFindings: z.int().min(1).optional().describe('The findings each research request of this profile asks for, over the top-level maxFindings; the panel\'s cap is findingsCap'),
     changedLinesOnly: z.boolean().optional().describe('true keeps a finding only within two rows of a row the change adds or removes'),
+    testCoverage: z.boolean().optional().describe('true reads the test coverage a review\'s --lcov reports give, in research and in the votes of the lenses that ask for it'),
     lenses: z.array(z.strictObject({
       id: name.describe('Names the lens'),
       question: z.string().describe('What the voter judging from this lens is asked'),
       provider: name.optional().describe('The provider of this lens, over the roles'),
+      testCoverage: z.boolean().optional().describe('true gives this lens\'s votes the cited file\'s test coverage, when its profile reads it'),
     })).min(1).optional().describe('The angles of the panel: at least one'),
     policy: z.strictObject({
       high: rule.optional().describe('The kept votes a high finding needs'),

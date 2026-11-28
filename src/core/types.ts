@@ -880,13 +880,20 @@ export interface RuntimeRecord {
  */
 export type ProviderSettings = Record<string, unknown>
 
-/** What one profile ran with: its research provider's config key, each lens's provider and the SHA-256 of its question, the SHA-256 of each prompt, the findings a research request asks for at most, and the reply budgets in tokens (`research` is absent where nothing is stated to size it by, and a vote's is `null` then). */
+/**
+ * What one profile ran with: its research provider's config key, each lens's provider and the SHA-256 of its question (and `testCoverage: true` for a
+ * lens that is sent the cited file's test coverage, which only a profile that reads test coverage sends), the SHA-256 of each prompt, the findings
+ * a research request asks for at most, and the reply budgets in tokens (`research` is absent where nothing is stated to size it by, and a vote's is
+ * `null` then). `testCoverage` is there only for a profile that reads test coverage (`Profile.testCoverage`), so the record of a profile that reads
+ * none is as it was.
+ */
 export interface ProfileSettings {
   research: string
-  lenses: Record<string, { provider: string, question: string }>
+  lenses: Record<string, { provider: string, question: string, testCoverage?: true }>
   prompts: { research: string, vote: string }
   findings: number
   replyTokens: { research?: number, votes: Record<string, number | null> }
+  testCoverage?: true
 }
 
 /**

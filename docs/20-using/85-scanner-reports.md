@@ -16,7 +16,8 @@ A scan job that ran before the review, Trivy, Semgrep, CodeQL, ESLint or SonarQu
 | --- | --- | --- |
 | `--sarif [<profile>=]<path>` | A SARIF 2.1.0 log | The named profile's panel |
 | `--sonarqube [<profile>=]<path>` | A saved response of SonarQube's `api/issues/search` | The named profile's panel |
-| `--scan-root <dir>` | | The absolute directory the scanners ran in, stripped from the absolute paths their reports name: [The paths](#the-paths) |
+| `--lcov <path>` | An lcov tracefile a test run wrote | Every profile that reads test coverage, not a profile of its own naming: [Test coverage](./87-test-coverage.md) |
+| `--scan-root <dir>` | | The absolute directory the scanners ran in, stripped from the absolute paths their reports name, a tracefile's too: [The paths](#the-paths) |
 
 ```bash
 quorum --range "$BASE...$HEAD" \
@@ -27,7 +28,7 @@ quorum --range "$BASE...$HEAD" \
 
 - **Each report names its profile.** `security=trivy.sarif` feeds the `security` profile and no other, and any profile that runs can be named, the built-in ones and one of your own alike. With one profile running, `<profile>=` may be left out. With several it must name a running one, so a report is never read for a profile by guess. To feed two profiles one file, name it twice.
 - **A value that starts with a profile id and `=` names the profile.** The id is lower case letters, digits, `_` and `-`, starting with a letter. A file whose name looks like one is written with a path: `./a=b.sarif`. Any other value is a path, relative to the working directory unless it is absolute.
-- **The flags repeat**, once for each report, at most 16 reports in all, `--sarif` and `--sonarqube` together. The reports are read in the order of the flags, the `--sarif` ones first, and each report's place in `meta.context.reports`, and its number from 1 in the lines, follow that order.
+- **The flags repeat**, once for each report, at most 16 reports in all, `--sarif`, `--sonarqube` and `--lcov` together. The reports are read in the order of the flags, the `--sarif` ones first, then the `--sonarqube` ones and then the `--lcov` ones, and each report's place in `meta.context.reports`, and its number from 1 in the lines, follow that order, the scanner reports first. A tracefile is no scanner report, and the page on [test coverage](./87-test-coverage.md) says what it is for.
 - **`--scan-root` takes one directory**, and only beside a report.
 
 ### What an error looks like
@@ -38,12 +39,12 @@ quorum --range "$BASE...$HEAD" \
 | `Error: --sarif: takes at most 16 reports in all` | A seventeenth report, named at the flag of the seventeenth | `2`, with the usage |
 | `Error: --scan-root: must be an absolute directory` | A directory that does not start with `/`, or that holds an empty, `.` or `..` segment, a trailing `/` aside | `2`, with the usage |
 | `Error: --scan-root: takes one directory` | A second `--scan-root` | `2`, with the usage |
-| `Error: --scan-root: needs --sarif or --sonarqube` | A scan root and no report | `2`, with the usage |
-| `Error: --print-config: reads no report, so it takes no --sarif, --sonarqube or --scan-root` | Any of the three with `--print-config`, which reads no diff | `2`, with the usage |
+| `Error: --scan-root: needs --sarif, --sonarqube or --lcov` | A scan root and no report | `2`, with the usage |
+| `Error: --print-config: reads no report, so it takes no --sarif, --sonarqube, --lcov or --scan-root` | Any of the four with `--print-config`, which reads no diff | `2`, with the usage |
 | `Error: --sarif: names the profile "securty", which does not run` | A report for a profile that is not among the ones that run: a typo never drops a report silently | `2`, no usage, after the config loads and before any git |
 | `Error: --sarif: must name a profile when several run` | A report with no profile while several run | `2`, no usage, after the config loads and before any git |
 
-No message repeats a path or a value given, but a profile's id, which is named when it is safe to print. `quorum mcp` defines none of the three flags, so each is `Unknown option` there, exit `2`: an agent's review reads the changes it names, and a scan is the CLI's. A report's file is never an exit `2`: a file that is missing, a link, over 16 MiB or in no known format is a gap of the profile it feeds ([The limits and the gaps](#the-limits-and-the-gaps)), so a scan job that crashed costs its report and never the model's review.
+No message repeats a path or a value given, but a profile's id, which is named when it is safe to print. `quorum mcp` defines none of the four flags, so each is `Unknown option` there, exit `2`: an agent's review reads the changes it names, and a scan is the CLI's. A report's file is never an exit `2`: a file that is missing, a link, over 16 MiB or in no known format is a gap of the profile it feeds ([The limits and the gaps](#the-limits-and-the-gaps)), so a scan job that crashed costs its report and never the model's review.
 
 `maxScannerIssues` is the one setting: how many issues on the change each profile's panel judges in one review, 50 by default: [The outcomes and the cap](#the-outcomes-and-the-cap).
 
@@ -151,4 +152,4 @@ Every limit is said as `N of M used` and never read as complete. A report that i
 
 ## Next
 
-[Threat model](../30-security/10-threat-model.md) — the attacker, the assets, the residual risk stated plainly, the controls in place today, and what the panel's independence is worth.
+[Test coverage](./87-test-coverage.md) — what an lcov tracefile tells the review of the lines a change adds, which profile and which lens receive it, and what it can never say.
