@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { hiddenLabels } from '../core/sanitize.ts'
 import type { CoverageEntry, ReviewSource } from '../core/types.ts'
-import { record, RESULT, resultWith, RUN_SUITE, verdict } from '../testing/bench.ts'
-import { parseRecord, parseRunFile, recordLine, reviewKey } from './records.ts'
+import { judgment, record, RESULT, resultWith, RUN_SUITE, verdict } from '../testing/bench.ts'
+import { judgmentKey, parseJudgment, parseRecord, parseRunFile, recordLine, reviewKey } from './records.ts'
 import type { ResultRecord, RunFile } from './records.ts'
 
 const RECORD = record()
@@ -692,6 +692,37 @@ describe('parseRunFile', () => {
     expect(parseRunFile(JSON.stringify(RUN))).toEqual(RUN)
   })
 
+  it('reads a panel run\'s run.json with its kind after its format, and a patch run\'s with none, as before', () => {
+    const { format, ...rest } = RUN
+    const panel = { format, kind: 'panel', ...rest }
+    expect(Object.keys(parseRunFile(JSON.stringify(panel))!)).toEqual([
+      'format',
+      'kind',
+      'quorum',
+      'suite',
+      'salt',
+      'configurations',
+    ])
+    expect(parseRunFile(JSON.stringify(panel))).toEqual({ ...RUN, kind: 'panel' })
+    expect(Object.keys(parseRunFile(JSON.stringify(RUN))!)).toEqual([
+      'format',
+      'quorum',
+      'suite',
+      'salt',
+      'configurations',
+    ])
+    expect(Object.hasOwn(parseRunFile(JSON.stringify(RUN))!, 'kind')).toBe(false)
+  })
+
+  it.each<[string, unknown]>([
+    ['patch', 'patch'],
+    ['a number', 1],
+    ['null', null],
+    ['an empty text', ''],
+  ])('refuses a run file whose kind is %s, since a patch run\'s holds none', (_name, kind) => {
+    expect(parseRunFile(JSON.stringify({ ...RUN, kind }))).toBeUndefined()
+  })
+
   it.each<[string, object]>([
     [
       'the format before this one',
@@ -830,6 +861,121 @@ describe('parseRunFile', () => {
 describe('reviewKey', () => {
   it('is the fingerprint, the case and the trial as a JSON array', () => {
     expect(reviewKey('f', 'exec', 2)).toBe('["f","exec",2]')
+  })
+})
+
+describe('judgmentKey', () => {
+  it('keys a judgment by its fingerprint, case, trial and arm', () => {
+    expect(judgmentKey('f'.repeat(64), 'c', 2, 'off-again')).toBe(JSON.stringify([
+      'f'.repeat(64),
+      'c',
+      2,
+      'off-again',
+    ]))
+  })
+
+  it('is no review\'s key, and tells the two arms of one judgment apart', () => {
+    expect(judgmentKey('f', 'c', 1, 'off')).not.toBe(reviewKey('f', 'c', 1))
+    expect(judgmentKey('f', 'c', 1, 'off')).not.toBe(judgmentKey('f', 'c', 1, 'off-again'))
+  })
+})
+
+describe('a judgment\'s record', () => {
+  const JUDGMENT = judgment()
+  const line = (value: object): string => JSON.stringify(value)
+
+  it('reads a judgment\'s record, its arm after its trial', () => {
+    expect(Object.keys(parseJudgment(recordLine(judgment()).trimEnd())!)).toEqual([
+      'fingerprint',
+      'case',
+      'trial',
+      'arm',
+      'latencyMs',
+      'calls',
+      'failedCalls',
+      'usage',
+      'costComplete',
+      'result',
+    ])
+  })
+
+  it('writes a judgment as one line of inert JSON, as it writes a review, and reads back what it wrote', () => {
+    const written = recordLine(JUDGMENT)
+    expect(written.endsWith('\n')).toBe(true)
+    expect(written.indexOf('\n')).toBe(written.length - 1)
+    expect(hiddenLabels(written.slice(0, -1))).toEqual([])
+    expect(written).not.toContain('##[')
+    expect(parseJudgment(written.slice(0, -1))).toEqual(JUDGMENT)
+    expect(parseJudgment(recordLine(judgment({ arm: 'off-again', trial: 3 })).slice(0, -1))).toMatchObject({ arm: 'off-again', trial: 3 })
+  })
+
+  it('reads a judgment with no usage, as it reads a review\'s', () => {
+    const bare = judgment({ usage: undefined })
+    expect(parseJudgment(recordLine(bare).slice(0, -1))).toEqual(bare)
+  })
+
+  it('refuses a review\'s record as a judgment, a judgment as a review\'s record, and an arm it does not know', () => {
+    expect(parseJudgment(recordLine(record()).trimEnd())).toBeUndefined()
+    expect(parseRecord(recordLine(JUDGMENT).trimEnd())).toBeUndefined()
+    expect(parseJudgment(line({ ...JUDGMENT, arm: 'on' }))).toBeUndefined()
+  })
+
+  it.each<[string, object]>([
+    [
+      'an arm that is no word of the two',
+      { ...JUDGMENT, arm: 'off again' },
+    ],
+    [
+      'an arm that is no string',
+      { ...JUDGMENT, arm: 1 },
+    ],
+    [
+      'an unknown field',
+      { ...JUDGMENT, extra: 1 },
+    ],
+    [
+      'trial 0',
+      { ...JUDGMENT, trial: 0 },
+    ],
+    [
+      'more failed calls than calls',
+      { ...JUDGMENT, failedCalls: 5 },
+    ],
+    [
+      'a case id outside the pattern',
+      { ...JUDGMENT, case: '../x' },
+    ],
+    [
+      'a short fingerprint',
+      { ...JUDGMENT, fingerprint: 'f' },
+    ],
+    [
+      'no result',
+      Object.fromEntries(Object.entries(JUDGMENT).filter(([key]) => key !== 'result')),
+    ],
+    [
+      'a result whose meta holds an unknown field',
+      {
+        ...JUDGMENT,
+        result: {
+          ...JUDGMENT.result,
+          meta: { ...JUDGMENT.result.meta, extra: 1 },
+        },
+      },
+    ],
+  ])('refuses %s', (_name, value) => {
+    expect(parseJudgment(line(value))).toBeUndefined()
+  })
+
+  it.each<[string]>([
+    ['{'],
+    ['[]'],
+  ])('refuses the text %s', (text) => {
+    expect(parseJudgment(text)).toBeUndefined()
+  })
+
+  it('keeps a judge\'s own meta, the findings it was given, which a review\'s result never holds', () => {
+    expect(parseJudgment(recordLine(JUDGMENT).trimEnd())?.result.meta.judged).toEqual({ findings: 1 })
   })
 })
 

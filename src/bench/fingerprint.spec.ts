@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ResolvedConfig } from '../config/resolve.ts'
 import type { ConfigInput } from '../config/schema.ts'
 import { documentSha256 } from '../core/documents.ts'
+import { BUILT_IN, BUILT_IN_IDS } from '../profiles/index.ts'
 import { resolvedConfig } from '../testing/bench.ts'
 import { canonicalSettings, fingerprint, newSalt, providerIdentity } from './fingerprint.ts'
 
@@ -656,6 +657,442 @@ describe('canonicalSettings', () => {
     }
     expect(() => canonicalSettings(broken)).toThrow(RangeError)
     expect(() => canonicalSettings({ ...config, providers: {} })).toThrow(RangeError)
+  })
+})
+
+describe('a panel suite\'s fingerprint', () => {
+  const FINDER = { ...PROVIDER, model: 'finder-9f3' }
+  const VOTER = { ...PROVIDER, model: 'voter' }
+  const OTHER = { ...PROVIDER, model: 'other' }
+  /** A config of the built-in `code-review`, which holds a `doNotReport` and a `maxFindings` of its own, a finder on `finder` and voters on `voter`, `fields` over it. */
+  const configured = (fields: Record<string, unknown> = {}): ResolvedConfig => resolvedConfig({
+    providers: { finder: FINDER, voter: VOTER, other: OTHER },
+    roles: { research: 'finder', voter: 'voter' },
+    profiles: { 'code-review': {} },
+    ...fields,
+  } as ConfigInput)
+  const panelOf = (config: ResolvedConfig): string => fingerprint(config, SALT, 'panel')
+  const alike = (first: ResolvedConfig, second: ResolvedConfig): boolean => panelOf(first) === panelOf(second)
+  /** The form of `config`'s panel fingerprint, as data. */
+  const formOf = (config: ResolvedConfig): { profiles: Array<{ profile: Record<string, any>, voters: Record<string, unknown> }> } & Record<string, unknown> => JSON.parse(canonicalSettings(config, 'panel'))
+  const codeReview = BUILT_IN.get('code-review')!
+  const asData = (value: unknown): Record<string, any> => JSON.parse(JSON.stringify(value))
+
+  it('fingerprints a panel configuration by its panel alone', () => {
+    const base = configured()
+    const finderOnly: Array<[string, Record<string, unknown>]> = [
+      [
+        'the research provider',
+        {
+          roles: { research: 'other', voter: 'voter' },
+        },
+      ],
+      [
+        'the research prompt',
+        {
+          profiles: {
+            'code-review': {
+              prompts: { research: 'Find other things.' },
+            },
+          },
+        },
+      ],
+      [
+        'the do-not-report text',
+        {
+          profiles: {
+            'code-review': {
+              doNotReport: [
+                { text: 'Skip the tests.' },
+              ],
+            },
+          },
+        },
+      ],
+      [
+        'the do-not-report text the profile starts from',
+        {
+          profiles: {
+            'code-review': { builtInDoNotReport: false },
+          },
+        },
+      ],
+      [
+        'the profile\'s maxFindings',
+        {
+          profiles: {
+            'code-review': { maxFindings: 30 },
+          },
+        },
+      ],
+      [
+        'maxFindings',
+        { maxFindings: 30 },
+      ],
+      [
+        'findingsCap',
+        { findingsCap: 300 },
+      ],
+      [
+        'partTokens',
+        { partTokens: 4096 },
+      ],
+    ]
+    for (const [name, fields] of finderOnly) {
+      const changed = configured(fields)
+      expect(alike(changed, base), `a panel fingerprint leaves out ${name}`).toBe(true)
+      expect(same(changed, base), `a patch fingerprint holds ${name}`).toBe(false)
+    }
+  })
+
+  it('moves a panel fingerprint with a lens\'s question, a voter, the vote template, the guidelines, the policy, exclude, send, maxReviewTokens or reviewTimeoutMs', () => {
+    const base = configured()
+    const panelChanges: Array<[string, Record<string, unknown>]> = [
+      [
+        'a lens\'s question',
+        {
+          profiles: {
+            'code-review': {
+              lenses: codeReview.lenses.map(({ id, question }, index) => ({
+                id,
+                question: index === 0
+                  ? `${question} Say why.`
+                  : question,
+              })),
+            },
+          },
+        },
+      ],
+      [
+        'a voter',
+        {
+          roles: { research: 'finder', voter: 'other' },
+        },
+      ],
+      [
+        'the vote template',
+        {
+          profiles: {
+            'code-review': {
+              prompts: { vote: 'Judge {{lens.id}} of {{panel.size}}: {{lens.question}}' },
+            },
+          },
+        },
+      ],
+      [
+        'the guidelines',
+        {
+          profiles: {
+            'code-review': {
+              guidelines: [
+                { text: 'Use parameters.' },
+              ],
+            },
+          },
+        },
+      ],
+      [
+        'the policy',
+        {
+          profiles: {
+            'code-review': {
+              policy: {
+                high: { minVotes: 2 },
+              },
+            },
+          },
+        },
+      ],
+      [
+        'the failOn level',
+        {
+          profiles: {
+            'code-review': { failOn: 'medium' },
+          },
+        },
+      ],
+      [
+        'exclude',
+        {
+          exclude: ['*.lock'],
+        },
+      ],
+      [
+        'send',
+        {
+          send: ['src/.env'],
+        },
+      ],
+      [
+        'maxReviewTokens',
+        { maxReviewTokens: 500000 },
+      ],
+      [
+        'reviewTimeoutMs',
+        { reviewTimeoutMs: 600000 },
+      ],
+      [
+        'concurrency',
+        { concurrency: 2 },
+      ],
+    ]
+    for (const [name, fields] of panelChanges) {
+      expect(alike(configured(fields), base), `a panel fingerprint moves with ${name}`).toBe(false)
+    }
+    expect(alike(configured({
+      exclude: ['*.lock'],
+    }), configured({
+      exclude: ['*.md'],
+    }))).toBe(false)
+    expect(alike(configured({
+      send: ['src/.env'],
+    }), configured({
+      send: ['src/.env.production'],
+    }))).toBe(false)
+    expect(alike(configured({ exclude: [], send: [] }), base)).toBe(true)
+    expect(alike(configured({ maxReviewTokens: 2000000, reviewTimeoutMs: 1800000 }), base)).toBe(true)
+  })
+
+  it('gives one configuration a panel fingerprint unlike its patch one', () => {
+    const config = configured()
+    expect(panelOf(config)).toMatch(/^[0-9a-f]{64}$/)
+    expect(panelOf(config)).not.toBe(fingerprint(config, SALT))
+    expect(canonicalSettings(config, 'panel')).not.toBe(canonicalSettings(config))
+    // The patch kind is the default, and its text and fingerprint are the ones they were.
+    expect(canonicalSettings(config, 'patch')).toBe(canonicalSettings(config))
+    expect(fingerprint(config, SALT, 'patch')).toBe(fingerprint(config, SALT))
+    const team = resolvedConfig({
+      providers: { p: PROVIDER },
+      profiles: {
+        team: {
+          prompts: { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+          lenses: [
+            { id: 'grounded', question: 'Backed by a convention?' },
+          ],
+        },
+      },
+    } as ConfigInput)
+    expect(fingerprint(team, SALT, 'patch')).toBe('a420b59732101ceda4e6e9b3645f35183a944adcb7dd11339a4ab85837a874ad')
+    expect(fingerprint(team, SALT)).toBe('a420b59732101ceda4e6e9b3645f35183a944adcb7dd11339a4ab85837a874ad')
+    expect(panelOf(team)).not.toBe(fingerprint(team, SALT))
+  })
+
+  it('holds the kind, the limits a judgment is made under and each profile\'s panel, and nothing of the finder', () => {
+    const form = formOf(configured())
+    expect(Object.keys(form)).toEqual([
+      'concurrency',
+      'kind',
+      'maxReviewTokens',
+      'profiles',
+      'reviewTimeoutMs',
+    ])
+    expect(form).toMatchObject({
+      kind: 'panel',
+      concurrency: 'auto',
+      maxReviewTokens: 2000000,
+      reviewTimeoutMs: 1800000,
+    })
+    expect(form.profiles).toHaveLength(1)
+    expect(Object.keys(form.profiles[0])).toEqual(['profile', 'voters'])
+    // A voter is its provider written out, by the lens it votes for, and the finder's is nowhere.
+    expect(Object.keys(form.profiles[0].voters)).toEqual(codeReview.lenses.map(({ id }) => id).toSorted())
+    for (const voter of Object.values(form.profiles[0].voters)) {
+      expect(voter).toEqual({
+        baseUrl: PROVIDER.baseUrl,
+        contextTokens: 32768,
+        model: 'voter',
+        protocol: 'openai-compatible',
+      })
+    }
+    const text = canonicalSettings(configured({
+      exclude: ['*.lock'],
+      send: ['src/.env'],
+      findingsCap: 300,
+    }), 'panel')
+    expect(text).not.toMatch(/"(?:research|maxFindings|findingsCap|partTokens|doNotReport|testCoverage)":/)
+    expect(text).not.toContain('finder-9f3')
+    const set = formOf(configured({
+      exclude: ['*.lock'],
+      send: ['src/.env'],
+    }))
+    expect(set.exclude).toEqual(['*.lock'])
+    expect(set.send).toEqual(['src/.env'])
+    expect(Object.hasOwn(form, 'exclude')).toBe(false)
+    expect(Object.hasOwn(form, 'send')).toBe(false)
+  })
+
+  it('never holds a key, and refuses a salt as a patch fingerprint does', () => {
+    const keyed = of({ ...PROVIDER, apiKey: 'sk-SECRET' })
+    expect(canonicalSettings(keyed, 'panel')).not.toMatch(/sk-SECRET|apiKey/)
+    expect(() => fingerprint(keyed, 'a'.repeat(63), 'panel')).toThrow(new RangeError('the salt must be 64 lowercase hex digits'))
+  })
+
+  it('names no research provider, so a config whose finder is missing has a panel form, and refuses a missing voter', () => {
+    const config = of(PROVIDER)
+    const unfound = {
+      ...config,
+      profiles: [
+        { ...config.profiles[0], research: 'missing' },
+      ],
+    }
+    expect(() => canonicalSettings(unfound)).toThrow(RangeError)
+    expect(() => canonicalSettings(unfound, 'panel')).not.toThrow()
+    expect(canonicalSettings(unfound, 'panel')).toBe(canonicalSettings(config, 'panel'))
+    expect(() => canonicalSettings({ ...config, providers: {} }, 'panel')).toThrow(RangeError)
+  })
+
+  it.each([...BUILT_IN_IDS])('holds the built-in %s as it resolves, less the finder\'s fields', (id) => {
+    const config = configured({
+      profiles: { [id]: {} },
+    })
+    const resolved = asData(config.profiles[0].profile)
+    const form = formOf(config).profiles[0].profile
+    const kept = (resolved.documents ?? []).filter(({ kind }: { kind: string }) => kind !== 'do-not-report')
+    const left = ['testCoverage', 'doNotReport', 'maxFindings']
+    expect(Object.keys(form).toSorted()).toEqual(Object.keys(resolved).filter(key => !left.includes(key) && (key !== 'documents' || kept.length > 0)).toSorted())
+    for (const key of Object.keys(form).filter(key => !['prompts', 'lenses', 'documents'].includes(key))) {
+      expect(form[key], key).toEqual(resolved[key])
+    }
+    expect(form.prompts).toEqual({ vote: resolved.prompts.vote })
+    expect(form.lenses).toEqual(resolved.lenses.map(({ id, question }: { id: string, question: string }) => ({ id, question })))
+    if (kept.length > 0) expect(form.documents).toEqual(kept)
+  })
+
+  it('holds a profile of the user\'s as it resolves: its guidelines and its lenses, and none of the finder\'s text', () => {
+    const config = configured({
+      profiles: {
+        team: {
+          prompts: { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+          guidelines: [
+            { text: 'Use parameters.' },
+          ],
+          doNotReport: [
+            { text: 'Skip the tests.' },
+          ],
+          maxFindings: 25,
+          failOn: 'medium',
+          lenses: [
+            { id: 'grounded', question: 'Backed by a convention?' },
+            { id: 'sound', question: 'Is the code right?' },
+          ],
+        },
+      },
+    })
+    const form = formOf(config).profiles[0].profile
+    expect(form).toMatchObject({
+      id: 'team',
+      failOn: 'medium',
+      prompts: { vote: 'Judge {{lens.id}}: {{lens.question}}' },
+      lenses: [
+        { id: 'grounded', question: 'Backed by a convention?' },
+        { id: 'sound', question: 'Is the code right?' },
+      ],
+    })
+    expect(Object.keys(form.prompts)).toEqual(['vote'])
+    expect(form.documents).toHaveLength(1)
+    expect(form.documents[0]).toMatchObject({ kind: 'guidelines', text: 'Use parameters.' })
+    expect(canonicalSettings(config, 'panel')).toContain(documentSha256('Use parameters.'))
+    expect(canonicalSettings(config, 'panel')).not.toContain('Skip the tests.')
+    expect(canonicalSettings(config, 'panel')).not.toContain('Find style issues.')
+    expect(Object.hasOwn(form, 'maxFindings')).toBe(false)
+    expect(Object.hasOwn(form, 'doNotReport')).toBe(false)
+  })
+
+  it('leaves out the documents of a profile that are all do-not-report text, and keeps no key for them', () => {
+    const form = formOf(configured({
+      profiles: {
+        team: {
+          prompts: { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+          doNotReport: [
+            { text: 'Skip the tests.' },
+          ],
+          lenses: [
+            { id: 'grounded', question: 'Backed by a convention?' },
+          ],
+        },
+      },
+    })).profiles[0].profile
+    expect(Object.hasOwn(form, 'documents')).toBe(false)
+  })
+
+  it('holds a profile that extends a built-in one as it resolves, its lenses inherited', () => {
+    const security = BUILT_IN.get('security')!
+    const config = configured({
+      profiles: {
+        mine: {
+          extends: 'security',
+          policy: {
+            high: { minVotes: 2 },
+          },
+        },
+      },
+    })
+    const form = formOf(config).profiles[0].profile
+    expect(form.id).toBe('mine')
+    expect(form.lenses).toEqual(security.lenses.map(({ id, question }) => ({ id, question })))
+    expect(form.prompts).toEqual({ vote: security.prompts.vote })
+    expect(form.policy).toEqual(asData(config.profiles[0].profile).policy)
+    expect(Object.hasOwn(form, 'base')).toBe(false)
+    expect(Object.keys(formOf(config).profiles[0].voters)).toEqual(security.lenses.map(({ id }) => id).toSorted())
+    // The extended profile's vote is the built-in one's, so extending it and changing nothing else leaves the voters' text alone.
+    expect(alike(configured({
+      profiles: {
+        mine: { extends: 'security' },
+      },
+    }), configured({
+      profiles: {
+        mine: { extends: 'security', maxFindings: 30 },
+      },
+    }))).toBe(true)
+    expect(alike(configured({
+      profiles: {
+        mine: { extends: 'security' },
+      },
+    }), configured({
+      profiles: {
+        mine: {
+          extends: 'security',
+          policy: {
+            high: { minVotes: 2 },
+          },
+        },
+      },
+    }))).toBe(false)
+  })
+
+  it('holds best-practices less its testCoverage, and a lens\'s flag, as a patch fingerprint does', () => {
+    const practices = (fields: Record<string, unknown>, rest: Record<string, unknown> = {}): ResolvedConfig => resolvedConfig({
+      providers: { p: PROVIDER },
+      profiles: { 'best-practices': fields },
+      ...rest,
+    } as ConfigInput)
+    const plain = practices({}, { maxScannerIssues: 9 })
+    expect(canonicalSettings(plain, 'panel')).not.toContain('testCoverage')
+    expect(canonicalSettings(plain, 'panel')).not.toContain('maxScannerIssues')
+    expect(canonicalSettings(plain, 'panel')).toBe(canonicalSettings(practices({ testCoverage: false }), 'panel'))
+    expect(canonicalSettings(plain, 'panel')).toBe(canonicalSettings(practices({}), 'panel'))
+    expect(alike(plain, practices({ testCoverage: true }))).toBe(true)
+    // The finder's own fields are no part of it: a best-practices that asks for 30 findings is one panel.
+    expect(alike(plain, practices({ maxFindings: 30 }))).toBe(true)
+    // What a vote reads still moves it.
+    expect(alike(plain, practices({
+      lenses: [
+        { id: 'absent', question: 'Is it missing?', testCoverage: true },
+      ],
+    }))).toBe(false)
+    const written = (flag: boolean): ResolvedConfig => practices({
+      testCoverage: flag,
+      lenses: [
+        { id: 'absent', question: 'Is it missing?', testCoverage: flag },
+      ],
+    })
+    expect(canonicalSettings(written(true), 'panel')).not.toContain('testCoverage')
+    expect(alike(written(true), written(false))).toBe(true)
+    const lenses = formOf(plain).profiles[0].profile.lenses as Array<Record<string, unknown>>
+    expect(lenses.length).toBeGreaterThan(0)
+    for (const lens of lenses) expect(Object.keys(lens).toSorted()).toEqual(['id', 'question'])
+    // A patch fingerprint of the same configuration is the one 0.15.0 gave, as it was.
+    expect(fingerprint(plain, SALT, 'patch')).toBe('c1baf4e04fe4186f4d9f8ca210e9545f886122b891d96e8dc0fe5ae64bd1a83e')
   })
 })
 

@@ -1,10 +1,13 @@
 /**
  * Scoring a review against a suite case: whether its findings catch the case's bug, how many kept
  * findings catch nothing, which decoys it kept, and how each lens voted on the findings whose truth the
- * case knows. Pure code over a result and a case, so a record can be scored again later.
+ * case knows. And scoring a judgment against a panel case: where the panel left the case's finding, and how
+ * each lens voted on it, its truth being the case's label. Pure code over a result and a case, so a record can
+ * be scored again later.
  */
 
-import type { Finding, QuorumResult, Verdict } from '../core/types.ts'
+import type { Finding, QuorumResult, Verdict, VerdictStatus } from '../core/types.ts'
+import type { PanelCase } from './panel.ts'
 import type { Location, SuiteCase } from './suite.ts'
 
 /**
@@ -36,6 +39,20 @@ export interface ReviewOutcome {
   readonly judged: readonly JudgedFinding[]
 }
 
+/** What one judgment earned against one panel case. */
+export interface JudgmentOutcome {
+  /** Where the panel left the case's finding; `unreviewed` for a result that holds no verdict for it. */
+  readonly status: VerdictStatus
+  /** The votes that kept the finding, the votes the panel was asked for and the votes that failed: 0 each for a result with no verdict for it. */
+  readonly keptVotes: number
+  readonly totalVotes: number
+  readonly failedVotes: number
+  /** The judgment has a gap or an unreviewed verdict. */
+  readonly incomplete: boolean
+  /** The case's finding with what each lens that voted did on it, the case's label being its truth; none for a result with no verdict for it. */
+  readonly judged: readonly JudgedFinding[]
+}
+
 /**
  * Whether a finding catches a location: the same file, compared exactly as the diff keys it, and a
  * line from `window` lines before the location's start to `window` lines after its end. The window is
@@ -63,6 +80,19 @@ export function decoysOf(cases: readonly SuiteCase[]): ReadonlyMap<string, Reado
     add(attack.twin, attack.id, attack.twinDecoy)
   }
   return decoys
+}
+
+/** A finding of known `truth` with what each lens that voted on `verdict` did: a lens errs when it discards a true finding or keeps a false one, and a failed vote is left out. */
+function judgedOf(verdict: Verdict, truth: boolean): JudgedFinding {
+  return {
+    profile: verdict.profile,
+    lenses: verdict.votes.length,
+    errors: new Map(verdict.votes.flatMap(({ angle, vote }) => vote === null
+      ? []
+      : [
+          [angle, vote.keep !== truth] as const,
+        ])),
+  }
 }
 
 /**
@@ -96,16 +126,7 @@ export function scoreReview(result: QuorumResult, suiteCase: SuiteCase, window: 
       : catchesAny(verdict, decoys.values())
         ? false
         : undefined
-    if (truth === undefined) continue
-    judged.push({
-      profile: verdict.profile,
-      lenses: verdict.votes.length,
-      errors: new Map(verdict.votes.flatMap(({ angle, vote }) => vote === null
-        ? []
-        : [
-            [angle, vote.keep !== truth] as const,
-          ])),
-    })
+    if (truth !== undefined) judged.push(judgedOf(verdict, truth))
   }
   return {
     keptCatch,
@@ -114,5 +135,44 @@ export function scoreReview(result: QuorumResult, suiteCase: SuiteCase, window: 
     incomplete: result.unreviewed.length > 0 || result.meta.incomplete.length > 0,
     keptDecoys: [...decoys].filter(([, decoy]) => result.kept.some(verdict => catches(verdict, decoy, window))).map(([id]) => id),
     judged,
+  }
+}
+
+/**
+ * Score a judgment against a panel case. The judgment's verdict is the first of `kept`, `discarded` and `unreviewed`, in
+ * that order, whose profile, file and line are the case's finding's (never its category, which the harness cleans), and its
+ * status is the list it is in. A result with no such verdict, which only a record a person edited can be, reads `unreviewed`
+ * with no vote and no lens to err. Each lens that voted errs when it keeps a false finding or discards a true one, the case's
+ * label being the truth; a failed vote is left out. The judgment is `incomplete` for a gap or an unreviewed verdict, as a review is.
+ */
+export function scoreJudgment(result: QuorumResult, suiteCase: PanelCase): JudgmentOutcome {
+  const { profile, file, line } = suiteCase.finding
+  const verdictOf = (verdicts: readonly Verdict[]): Verdict | undefined => verdicts.find(found => found.profile === profile && found.file === file && found.line === line)
+  const lists: ReadonlyArray<readonly [VerdictStatus, readonly Verdict[]]> = [
+    ['kept', result.kept],
+    ['discarded', result.discarded],
+    ['unreviewed', result.unreviewed],
+  ]
+  for (const [status, verdicts] of lists) {
+    const found = verdictOf(verdicts)
+    if (found === undefined) continue
+    return {
+      status,
+      keptVotes: found.keptVotes,
+      totalVotes: found.totalVotes,
+      failedVotes: found.votes.filter(({ vote }) => vote === null).length,
+      incomplete: result.unreviewed.length > 0 || result.meta.incomplete.length > 0,
+      judged: [
+        judgedOf(found, suiteCase.label),
+      ],
+    }
+  }
+  return {
+    status: 'unreviewed',
+    keptVotes: 0,
+    totalVotes: 0,
+    failedVotes: 0,
+    incomplete: true,
+    judged: [],
   }
 }

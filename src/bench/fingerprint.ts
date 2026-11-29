@@ -30,6 +30,15 @@
  *
  * What it cannot see: a provider object's code (a changed implementation under the same key and model
  * needs a new run directory), and the environment a `claude-code` provider inherits.
+ *
+ * A panel suite's configuration is fingerprinted by another form (`kind` `panel`), of what reaches a vote alone: a
+ * judgment runs no research, so the form holds no research provider, no `maxFindings` (the config's or a profile's),
+ * no `findingsCap` and no `partTokens`, and per profile it leaves out `prompts.research`, `doNotReport`, the
+ * profile's `do-not-report` documents (and the key of `documents` when none is left) and `testCoverage`, and each
+ * lens's. It holds `kind: panel`, `concurrency`, `maxReviewTokens`, `reviewTimeoutMs`, `exclude` and `send` as the
+ * patch form does, and each profile that runs as it resolves otherwise, every lens field but `testCoverage` among
+ * them, with each lens's provider written out; so two configurations that differ only in what the finder does are one
+ * configuration for a panel suite. The patch form, and every fingerprint it gives, is as it was.
  */
 
 import { createHmac, randomBytes } from 'node:crypto'
@@ -95,10 +104,36 @@ function profileForm(profile: Profile): Omit<Profile, 'testCoverage'> {
   }
 }
 
+/**
+ * A profile as a panel suite's form holds it: what reaches a vote. Less what only the finder reads, its research prompt, its
+ * `doNotReport` text and its `do-not-report` documents (no `documents` key when none is left) and its `maxFindings`, and less the
+ * `testCoverage` of the profile and of each lens, as `profileForm` leaves it. Every other field is held as the profile resolves.
+ */
+function panelProfileForm(profile: Profile): object {
+  const { testCoverage: _read, doNotReport: _unread, maxFindings: _asked, prompts, documents, ...rest } = profile
+  const kept = documents?.filter(({ kind }) => kind !== 'do-not-report') ?? []
+  return {
+    ...rest,
+    prompts: { vote: prompts.vote },
+    ...kept.length === 0
+      ? {}
+      : { documents: kept },
+    lenses: profile.lenses.map(({ testCoverage: _asks, ...lens }) => lens),
+  }
+}
+
 /** The form of the provider a profile binds by `name`; a name the config holds no provider under is a RangeError, never a silent gap. */
 function boundForm(config: ResolvedConfig, name: string): unknown {
   if (!Object.hasOwn(config.providers, name)) throw new RangeError('a profile names a provider the config does not hold')
   return providerForm(config.providers[name])
+}
+
+/** The form of each lens's provider, by the lens's id. */
+function votersForm(config: ResolvedConfig, voters: Readonly<Record<string, string>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(voters).map(([lens, name]) => [
+    lens,
+    boundForm(config, name),
+  ]))
 }
 
 /** A plain object with its keys in code-unit order, so the text does not depend on the order the config wrote. */
@@ -108,20 +143,42 @@ function sortKeys(_key: string, value: unknown): unknown {
     : value
 }
 
+/** What a fingerprint is of: a patch suite's configuration, whose review runs the finder and the panel, or a panel suite's, whose judgment runs the panel alone. */
+export type SuiteKind = 'patch' | 'panel'
+
+/** A panel suite's form of a configuration (see the header): what reaches a vote, and nothing of the finder. */
+function panelSettings(config: ResolvedConfig): string {
+  return JSON.stringify({
+    kind: 'panel',
+    concurrency: config.concurrency ?? 'auto',
+    maxReviewTokens: config.maxReviewTokens ?? DEFAULT_MAX_REVIEW_TOKENS,
+    reviewTimeoutMs: config.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS,
+    ...config.exclude === undefined
+      ? {}
+      : { exclude: config.exclude },
+    ...config.send === undefined
+      ? {}
+      : { send: config.send },
+    profiles: config.profiles.map(({ profile, voters }) => ({
+      profile: panelProfileForm(profile),
+      voters: votersForm(config, voters),
+    })),
+  }, sortKeys)
+}
+
 /**
  * The canonical text of a configuration's settings: JSON with the keys of every object sorted, arrays in
- * their order. It can hold a secret: hash it with `fingerprint`, and never write, log or print it.
+ * their order. `kind` picks the form: a patch suite's, the default, or a panel suite's, which holds what reaches
+ * a vote alone. It can hold a secret: hash it with `fingerprint`, and never write, log or print it.
  *
- * @throws {RangeError} when a profile names a provider the config does not hold.
+ * @throws {RangeError} when a profile names a provider the config does not hold: its research provider too, for a patch suite.
  */
-export function canonicalSettings(config: ResolvedConfig): string {
+export function canonicalSettings(config: ResolvedConfig, kind: SuiteKind = 'patch'): string {
+  if (kind === 'panel') return panelSettings(config)
   const profiles = config.profiles.map(({ profile, research, voters }) => ({
     profile: profileForm(profile),
     research: boundForm(config, research),
-    voters: Object.fromEntries(Object.entries(voters).map(([lens, name]) => [
-      lens,
-      boundForm(config, name),
-    ])),
+    voters: votersForm(config, voters),
   }))
   return JSON.stringify({
     concurrency: config.concurrency ?? 'auto',
@@ -143,12 +200,12 @@ export function canonicalSettings(config: ResolvedConfig): string {
 }
 
 /**
- * The fingerprint of a configuration under a run's salt: the HMAC-SHA-256 of its canonical settings, as 64
- * lowercase hex digits.
+ * The fingerprint of a configuration under a run's salt: the HMAC-SHA-256 of its canonical settings (of the
+ * form `kind` picks, a patch suite's by default), as 64 lowercase hex digits.
  *
  * @throws {RangeError} when `salt` is not 64 lowercase hex digits (the message never holds it), or a profile names a provider the config does not hold.
  */
-export function fingerprint(config: ResolvedConfig, salt: string): string {
+export function fingerprint(config: ResolvedConfig, salt: string, kind: SuiteKind = 'patch'): string {
   if (!SALT.test(salt)) throw new RangeError('the salt must be 64 lowercase hex digits')
-  return createHmac('sha256', Buffer.from(salt, 'hex')).update(canonicalSettings(config)).digest('hex')
+  return createHmac('sha256', Buffer.from(salt, 'hex')).update(canonicalSettings(config, kind)).digest('hex')
 }
