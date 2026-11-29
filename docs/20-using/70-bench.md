@@ -808,6 +808,53 @@ quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms 
 | `cases` | Each case's `id` and `label`, and for each configuration its score in each arm by code word, `{ recorded, counted, kept, incomplete, tokens }`, or `null` for an arm with no judgment: the inputs of every line |
 | `independence` | For each configuration and arm: `configuration`, `arm`, `findings`, `pairs`, `meanPhi`, `lenses` and `effectiveVotes` |
 
+### Clones
+
+The code a case is about is read from a clone you made, under the directory you name for the clones. A case's `repo` gives the place of its clone, `<dir>/<host>/<owner>/<name>`: `https://github.com/example/project` is read at `<dir>/github.com/example/project`, and a trailing `.git` of the name is dropped. Each clone is a repository of its own, with its own `.git`, which you make and which quorum only reads.
+
+**Quorum never fetches.** Every git call is made with no network protocol allowed and with git's lazy fetch off, so nothing a clone lacks is ever brought in, and a read of an object the clone lacks fails closed:
+
+- **A clone, or a commit, that is missing** is no failure of the case: it is reported with what to fetch, below.
+- **A partial clone** (`--filter`) lacks the blobs a read needs, and git would fetch them as it went. Quorum does not: the read fails with git's error, which stops the run with the case named, and the clone holds the same objects after as before. Make a full clone of the commit, which the script below does.
+- **A directory with no `.git` of its own** is a missing clone, though it sits inside another repository, which is never read: a clones directory kept in a dotfiles repository, or a fetch that made the directory and failed, reads as a clone to fetch. A directory whose `.git` is no repository, so that git finds the one above it, is refused: `cases.0.change: github.com/example/plain is not the top level of a repository: make the clone with the bench page's script`.
+- **An object format that is not the commit's** is refused: `cases.0.change: github.com/example/hashed names its objects with sha256, and the case's commit has 40 hex digits`.
+
+The change is read as [`--range`](./15-sources.md#a-range-of-commits) reads `<base>...<commit>`, or as [`--path`](./15-sources.md#the-files-at-a-commit) reads the paths at `--at <commit>` with the default skips off, with no `exclude` and no `send` of its own: each configuration's apply when the case is judged, so one read serves every configuration, arm and trial. The lines of each file of `refutedBy` are counted in the clone, at the commit the change is read at: the case's commit for `paths`, and for a `range` its merge base, the base. A refusal of the git sources, such as git older than 2.41 or a repository another user owns, is reported in the sources' own words.
+
+**What to fetch.** A run needs a commit's clone before it starts, and the dry run lists what each missing clone or commit takes, one line for each repository and commit, the larger depth kept:
+
+```text
+  https://github.com/example/project 3333333333333333333333333333333333333333 1
+  https://github.com/example/project 2222222222222222222222222222222222222222 2
+```
+
+The commit is always the case's own `commit`. Its depth is 1 for a `paths` case, and 2 for a `range` case, whose base is the case's commit's parent, so the history of depth 2 brings it with the commit. A clone fetched at depth 1 for a `range` case is asked for its commit again at depth 2, never for its base: once deepened, the case reads.
+
+**A base that is not the commit's parent.** A `range` case whose base the clone lacks, while the clone holds a parent of the commit that is not that base, cannot be fetched by the lines above, which reach one commit back: `cases.0.change: the base 2222222 of the case is not in the clone of https://github.com/example/project, and is not the parent of 3333333: fetch the history between them by hand`. Deepen the clone by hand, with a `git fetch --depth <n> origin <commit>` whose depth reaches the base, and run again.
+
+**The script.** `fetch-clones.sh` reads the dry run's lines from its standard input and makes each clone under the directory it is given, then fetches the commit at its depth. It is your command, and quorum never runs it:
+
+```sh
+#!/bin/sh
+# Fetch what quorum bench --dry-run lists, into the clone layout it reads:
+#   quorum bench --dry-run --clones <dir> <suite> | sh fetch-clones.sh <dir>
+set -eu
+clones=$1
+grep -E '^  https://[a-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+ [0-9a-f]{40}([0-9a-f]{24})? [12]$' |
+while read -r repo commit depth; do
+  place=${repo#https://}
+  case "/$place/" in */./* | */../*) echo "skipped: $repo" >&2; continue ;; esac
+  dir="$clones/${place%.git}"
+  if [ ! -e "$dir/.git" ]; then
+    git init --quiet "$dir"
+    git -C "$dir" remote add origin "$repo"
+  fi
+  git -C "$dir" fetch --quiet --depth "$depth" --no-tags origin "$commit"
+done
+```
+
+It runs a full fetch of each commit, never a partial clone, and only the lines of the dry run that name an `https://` repository, a commit of 40 or 64 hex digits and a depth of 1 or 2 are used: the rest of the output is left alone. It is the person's command, never quorum's.
+
 ## Next
 
 [Reports for GitHub](./80-reports.md) — the summary a pull request or a job summary shows, written from the public view, and the formats that follow it.
