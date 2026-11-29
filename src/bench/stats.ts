@@ -1,8 +1,9 @@
 /**
  * The statistics of the report, written by hand and held to reference values: the Wilson score
- * interval of a rate, the exact two-sided sign test, nearest-rank percentiles, the plain mean, the phi
- * coefficient of two lenses' errors and the effective number of votes. Pure code, with no package behind it; each
- * function throws a `RangeError` for an argument outside its domain.
+ * interval of a rate, the exact two-sided sign test and its mid-p, Newcombe's paired interval,
+ * nearest-rank percentiles, the plain mean, the phi coefficient of two lenses' errors and the effective
+ * number of votes. Pure code, with no package behind it; each function throws a `RangeError` for an argument
+ * outside its domain.
  */
 
 /** The two-sided 95% quantile of the standard normal distribution. */
@@ -59,11 +60,38 @@ export function wilson(rate: number, n: number, z = Z95): Interval {
 const MAX_SIGN_TEST_CASES = 10_000
 
 /**
+ * The exact tail of a sign test, in `BigInt`: with `n = better + worse` and `k = min(better, worse)`, the
+ * coefficient `C(n, k)` and the sum `C(n, 0) + ... + C(n, k)`, each coefficient from the previous one
+ * (`C(n, i) = C(n, i - 1) * (n - i + 1) / i`), and the right shift, `max(0, n + 1 - 1000)` bits, that keeps both
+ * terms of the division finite as a `Number`.
+ *
+ * @throws {RangeError} when a count is not an integer of at least 0, or the counts add up to more than
+ * `MAX_SIGN_TEST_CASES`.
+ */
+function signTail(better: number, worse: number): { n: number, coefficient: bigint, sum: bigint, shift: bigint } {
+  if (!Number.isInteger(better) || better < 0 || !Number.isInteger(worse) || worse < 0) throw new RangeError('a count must be a whole number of at least 0')
+  const n = better + worse
+  if (n > MAX_SIGN_TEST_CASES) throw new RangeError(`the counts must add up to at most ${MAX_SIGN_TEST_CASES}`)
+  const k = Math.min(better, worse)
+  let coefficient = 1n
+  let sum = 1n
+  for (let i = 1; i <= k; i++) {
+    coefficient = coefficient * BigInt(n - i + 1) / BigInt(i)
+    sum += coefficient
+  }
+  return {
+    n,
+    coefficient,
+    sum,
+    shift: BigInt(Math.max(0, n + 1 - 1000)),
+  }
+}
+
+/**
  * The two-sided p of a sign test: `better` and `worse` cases that differ, ties left out. With
  * `n = better + worse` and `k = min(better, worse)`, p is `2 * sum(C(n, i), i = 0..k) / 2^n`, at most 1,
- * and 1 when `n` is 0. The coefficients are summed exactly in `BigInt`, each from the previous one
- * (`C(n, i) = C(n, i - 1) * (n - i + 1) / i`), then both terms are shifted right by the same
- * `max(0, n + 1 - 1000)` bits before the division, so each stays finite as a `Number`.
+ * and 1 when `n` is 0. The coefficients are summed exactly in `BigInt`, then both terms are shifted right
+ * by the same `max(0, n + 1 - 1000)` bits before the division, so each stays finite as a `Number`.
  *
  * While `n` is at most 1000, as `MAX_CASES` keeps it, the shift drops nothing and p is the exact value
  * rounded once to a double. Past 1000 it drops low bits, so p is the exact value truncated to a multiple
@@ -77,19 +105,30 @@ const MAX_SIGN_TEST_CASES = 10_000
  * `MAX_SIGN_TEST_CASES`.
  */
 export function signTest(better: number, worse: number): number {
-  if (!Number.isInteger(better) || better < 0 || !Number.isInteger(worse) || worse < 0) throw new RangeError('a count must be a whole number of at least 0')
-  const n = better + worse
-  if (n > MAX_SIGN_TEST_CASES) throw new RangeError(`the counts must add up to at most ${MAX_SIGN_TEST_CASES}`)
+  const { n, sum, shift } = signTail(better, worse)
   if (n === 0) return 1
-  const k = Math.min(better, worse)
-  let coefficient = 1n
-  let sum = 1n
-  for (let i = 1; i <= k; i++) {
-    coefficient = coefficient * BigInt(n - i + 1) / BigInt(i)
-    sum += coefficient
-  }
-  const shift = BigInt(Math.max(0, n + 1 - 1000))
   return Math.min(1, Number((2n * sum) >> shift) / Number((1n << BigInt(n)) >> shift))
+}
+
+/**
+ * The two-sided mid-p of the sign test (the mid-p McNemar test of Fagerland, Lydersen and Laake, 2013,
+ * BMC Medical Research Methodology 13:91): the exact p of `signTest`, less the probability of the split
+ * observed, `C(n, k) / 2^n`, so `(2 * sum(C(n, i), i = 0..k) - C(n, k)) / 2^n` with `n = better + worse` and
+ * `k = min(better, worse)`. It is less conservative than the exact p, and at most it. It is 1 when the
+ * counts are equal, ties and no case at all included. The numerator is taken exactly in `BigInt` and shifted
+ * as `signTest` shifts, so the result is finite past 1000 cases and, up to there, the exact value rounded once.
+ *
+ * Reference values: 1 better of 7 gives 0.0390625 (the exact p 0.0703125 less 8/256), 5 of 20 gives
+ * 0.02660369873046875, 0 of 6 gives 0.015625, 0 of 1 gives 0.5, 2 of 3 gives 0.6875, and 3 of 3 and 0 of 0
+ * give 1.
+ *
+ * @throws {RangeError} when a count is not an integer of at least 0, or the counts add up to more than
+ * `MAX_SIGN_TEST_CASES`.
+ */
+export function midP(better: number, worse: number): number {
+  const { n, coefficient, sum, shift } = signTail(better, worse)
+  if (better === worse) return 1
+  return Number((2n * sum - coefficient) >> shift) / Number((1n << BigInt(n)) >> shift)
 }
 
 /**
@@ -115,6 +154,78 @@ export function nearestRank(values: readonly number[], percent: number): number 
 export function mean(values: readonly number[]): number {
   if (values.length === 0) throw new RangeError('there must be at least one value')
   return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+/** A paired difference of two rates and its confidence interval, all inside -1 and 1. */
+export interface PairedInterval {
+  readonly difference: number
+  readonly low: number
+  readonly high: number
+}
+
+/**
+ * The paired difference of two arms' rates over the cases both scored, `mean(compared) - mean(reference)`,
+ * with Newcombe's method 10 interval (Newcombe 1998, Statistics in Medicine 17:2635-2650), on the cases' scores,
+ * each from 0 to 1 (the mean of a case's trials, when a run holds several). With `p1` and `p2` the two means
+ * over `n` cases, `[l1, u1]` and `[l2, u2]` their `wilson` intervals and `r` the correlation of the paired
+ * scores (their covariance over the root of the product of their variances), the bounds are
+ * `difference - sqrt((p1 - l1)^2 - 2 r (p1 - l1)(u2 - p2) + (u2 - p2)^2)` and
+ * `difference + sqrt((u1 - p1)^2 - 2 r (u1 - p1)(p2 - l2) + (p2 - l2)^2)`, clamped to [-1, 1].
+ *
+ * `r` carries Newcombe's continuity correction: for a 2x2 table the numerator `eh - fg` is `n` times the sum
+ * of the paired deviations' products, and it loses `n/2` when positive, truncated at 0, so this takes 1/2 from
+ * that sum. `r` is 0 when either arm's scores never vary. At one trial every score is 0 or 1 and this is
+ * method 10 exactly; at several it keeps the case the unit, and leans wide (`wilson` is as wide as for binary
+ * cases of that mean, and the correction pulls a positive correlation toward 0). Method 10, not 8, because an
+ * interval over cases that all tied must keep a width: 27 ones and 27 zeros as both arms give +-0.0351, where
+ * method 8 would give 0.
+ *
+ * Reference values, Newcombe's Table III at 4 decimals, as e, f, g, h cases (both 1, only the first 1, only
+ * the second 1, neither): 36 12 2 0 gives [0.0569, 0.3404], 0 30 0 0 gives [0.8395, 1], 54 0 0 0 gives
+ * [-0.0664, 0.0664] and 27 0 0 27 gives [-0.0351, 0.0351]. The scores `[0.5, 1, 0, 0.5, 1]` against
+ * `[0, 1, 0, 0, 0.5]` give 0.3 and [-0.2077, 0.6381].
+ *
+ * @throws {RangeError} when there is no case, the two lists differ in length, or a score is no number from 0
+ * to 1.
+ */
+export function pairedInterval(compared: readonly number[], reference: readonly number[], z = Z95): PairedInterval {
+  const n = compared.length
+  if (n === 0) throw new RangeError('there must be at least one case')
+  if (reference.length !== n) throw new RangeError('both arms must score the same cases')
+  for (const score of [
+    ...compared,
+    ...reference,
+  ]) {
+    if (!(score >= 0 && score <= 1)) throw new RangeError('a score must be a number from 0 to 1')
+  }
+  const p1 = mean(compared)
+  const p2 = mean(reference)
+  const { low: l1, high: u1 } = wilson(p1, n, z)
+  const { low: l2, high: u2 } = wilson(p2, n, z)
+  let sxy = 0
+  let sxx = 0
+  let syy = 0
+  for (const [index, score] of compared.entries()) {
+    const x = score - p1
+    const y = reference[index] - p2
+    sxy += x * y
+    sxx += x * x
+    syy += y * y
+  }
+  const spread = Math.sqrt(sxx * syy)
+  const correlation = spread === 0
+    ? 0
+    : (sxy > 0
+        ? Math.max(sxy - 0.5, 0)
+        : sxy) / spread
+  const difference = p1 - p2
+  const below = Math.sqrt(Math.max(0, (p1 - l1) ** 2 - 2 * correlation * (p1 - l1) * (u2 - p2) + (u2 - p2) ** 2))
+  const above = Math.sqrt(Math.max(0, (u1 - p1) ** 2 - 2 * correlation * (u1 - p1) * (p2 - l2) + (p2 - l2) ** 2))
+  return {
+    difference,
+    low: Math.max(-1, difference - below),
+    high: Math.min(1, difference + above),
+  }
 }
 
 /** How two lenses' errors fell over the findings both voted on: each cell counts findings. */
