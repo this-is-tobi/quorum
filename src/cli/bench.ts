@@ -2,31 +2,32 @@
  * The `quorum bench` subcommand: it reviews every case of a suite with every configuration, `--trials`
  * times each, records each review in a run directory it can resume, and reports what each configuration
  * caught. It ties the bench modules to the CLI: the flags, the plan, the progress lines and the exit codes.
+ * It reads the suite, and dispatches on its kind: a panel suite is run by `bench-panel.ts`, and the helpers
+ * the two runs share are in `bench-run.ts`.
  */
 
-import { basename, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { flaggedCases } from '../bench/attacks.ts'
 import { fingerprint, newSalt } from '../bench/fingerprint.ts'
+import { loadBenchSuite } from '../bench/panel.ts'
 import { MAX_CONFIGURATIONS, reviewKey, RUN_FORMAT } from '../bench/records.ts'
 import type { ReviewRecord, RunConfiguration, RunFile } from '../bench/records.ts'
 import { buildReport, kindCounts, kindsText, reportJson, reportMarkdown, reviewScore } from '../bench/report.ts'
 import type { ReviewScore } from '../bench/report.ts'
-import { createRun, inspectRunDir, openRecords, readRecords, REPORT_JSON, REPORT_MARKDOWN, runDifferences, writeRunFile } from '../bench/run-dir.ts'
+import { inspectRunDir, readRecords, REPORT_JSON, REPORT_MARKDOWN, runDifferences } from '../bench/run-dir.ts'
 import type { ReadSizes, RunState } from '../bench/run-dir.ts'
 import { planReviews, runReviews } from '../bench/runner.ts'
 import type { BenchReview, RunReviewsOutcome } from '../bench/runner.ts'
 import { decoysOf } from '../bench/score.ts'
-import { loadSuite, MAX_TRIALS, SUITE_ID } from '../bench/suite.ts'
+import { MAX_TRIALS, SUITE_ID } from '../bench/suite.ts'
 import type { Location, Suite, SuiteCase } from '../bench/suite.ts'
-import { readEnv } from '../config/env.ts'
-import { fromConfig } from '../config/from-config.ts'
-import { loadConfig, writeAtomic } from '../config/load.ts'
-import type { ResolvedConfig } from '../config/resolve.ts'
+import { writeAtomic } from '../config/load.ts'
 import { ConfigError } from '../core/errors.ts'
-import type { ConfigIssue } from '../core/errors.ts'
-import { inertLine } from '../core/sanitize.ts'
 import { VERSION } from '../core/version.ts'
 import { durationText } from '../report/lines.ts'
+import { benchPanel } from './bench-panel.ts'
+import { BENCH_EXIT, configurationLabel, DEFAULT_CONFIGURATION, duplicateIssues, loadConfigurations, outcomeExit, selectCases, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
+import type { BenchOptions, LoadedConfiguration } from './bench-run.ts'
 import { errorLines, errorMessage, parseFlags } from './io.ts'
 import type { CliIO } from './io.ts'
 import { profileProviders } from './render.ts'
@@ -41,6 +42,7 @@ export const BENCH_USAGE = [
   '  -p, --profile <id>        Run only this profile; repeat it to run several',
   '      --trials <n>          Reviews of each case per config: the suite\'s trials, else 1',
   '      --case <id>           Run only this case; repeat it to run several',
+  '      --clones <dir>        Read a panel suite\'s cases from the clones under <dir>',
   '  -j, --jobs <n>            The reviews run at once (default 1)',
   '      --max-run-tokens <n>  Start no review once the run has spent <n> tokens; the next run runs the rest',
   '  -o, --out <dir>           The run directory (default quorum-bench/<suite name>)',
@@ -51,22 +53,8 @@ export const BENCH_USAGE = [
   '',
 ].join('\n')
 
-/**
- * The bench's own exit codes (Decision 18), not the review's `EXIT`: `failed` means reviews failed and were
- * not recorded, or that `--max-run-tokens` left reviews unrun, not that a review left a gap, and `stopped`
- * means the run could not go on.
- */
-const BENCH_EXIT = {
-  ok: 0,
-  usage: 2,
-  stopped: 3,
-  failed: 4,
-  interrupted: 130,
-} as const
-
 const MAX_JOBS = 16
 const REPOSITORY_MESSAGE = 'names a document of the repository, which a bench case\'s patch has no commit to read it from: name the file with { file }'
-const DEFAULT_CONFIGURATION = '(default configuration)'
 const UNPLANNED_CASE = 'a review names a case the plan does not hold'
 const TORN_LINE = 'warning: results.jsonl: its last line was cut short, as a stopped run leaves it: that review runs again'
 const RESCORED_LINE = 'Scoring: suite.yaml changed since the run began; its recorded reviews are scored again under it, with no call'
@@ -76,6 +64,7 @@ const OPTIONS = {
   profile: { type: 'string', short: 'p', multiple: true },
   trials: { type: 'string' },
   case: { type: 'string', multiple: true },
+  clones: { type: 'string' },
   jobs: { type: 'string', short: 'j' },
   'max-run-tokens': { type: 'string' },
   out: { type: 'string', short: 'o' },
@@ -84,35 +73,6 @@ const OPTIONS = {
   'dry-run': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
-
-/** What the flags say, checked. */
-interface BenchOptions {
-  readonly suite: string
-  readonly configs: readonly string[]
-  readonly profiles: readonly string[] | undefined
-  readonly trials: number | undefined
-  readonly cases: readonly string[]
-  readonly jobs: number
-  /** The tokens after which the run starts no review; undefined when the flag was not given. */
-  readonly maxRunTokens: number | undefined
-  readonly out: string | undefined
-  readonly retryIncomplete: boolean
-  readonly reportOnly: boolean
-  readonly dryRun: boolean
-}
-
-/** A configuration as loaded: the path it was named by (none for the usual resolution), the resolved config and the warnings of building it. */
-interface LoadedConfiguration {
-  readonly path: string | undefined
-  readonly config: ResolvedConfig
-  readonly warnings: readonly string[]
-}
-
-function usageIssue(path: string, message: string): ConfigError {
-  return new ConfigError([
-    { path, message },
-  ])
-}
 
 /** `text` as a whole number from 1 to `max`; undefined when the flag was not given. */
 function wholeNumber(flag: string, text: string | undefined, max: number): number | undefined {
@@ -144,6 +104,7 @@ function checkOptions(values: ReturnType<typeof parseFlags<typeof OPTIONS>>['val
   const repeated = repeatedConfig(configs, cwd)
   if (repeated !== undefined) throw usageIssue('--config', `names the file "${repeated}" more than once`)
   if (values.out === '') throw usageIssue('--out', 'must name a directory')
+  if (values.clones === '') throw usageIssue('--clones', 'must name a directory')
   const cases = values.case ?? []
   if (cases.some(id => !SUITE_ID.test(id))) throw usageIssue('--case', `must be a case id matching ${SUITE_ID.source}`)
   if (new Set(cases).size < cases.length) throw usageIssue('--case', 'names a case more than once')
@@ -157,87 +118,11 @@ function checkOptions(values: ReturnType<typeof parseFlags<typeof OPTIONS>>['val
     jobs: jobs ?? 1,
     maxRunTokens,
     out: values.out,
+    clones: values.clones,
     retryIncomplete: values['retry-incomplete'] === true,
     reportOnly: values['report-only'] === true,
     dryRun: values['dry-run'] === true,
   }
-}
-
-/** Write `lines` to `stream`, each inert, one write per line. */
-function writeLines(stream: CliIO['stderr'], lines: readonly string[]): void {
-  for (const line of lines) stream.write(`${inertLine(line)}\n`)
-}
-
-function nameOf({ path }: RunConfiguration): string {
-  return path ?? DEFAULT_CONFIGURATION
-}
-
-/**
- * How a progress line and a warning name the configuration at `index`: its number, then the base name of
- * its file in parentheses, so a reader of four configurations knows which is which. The number stays since
- * two paths can share a base name, and the usual resolution, which has no file, is named by its number alone.
- */
-function configurationLabel(index: number, path: string | undefined): string {
-  return path === undefined
-    ? `configuration ${index + 1}`
-    : `configuration ${index + 1} (${basename(path)})`
-}
-
-/** The cases of `suite` the flags select, in the suite's order; every `--case` must be one of its cases. */
-function selectCases(suite: Suite, ids: readonly string[]): readonly SuiteCase[] {
-  const unknown = ids.filter(id => !suite.cases.some(suiteCase => suiteCase.id === id))
-  if (unknown.length > 0) throw new ConfigError(unknown.map(id => ({ path: '--case', message: `unknown case "${id}"` })))
-  return ids.length === 0
-    ? suite.cases
-    : suite.cases.filter(({ id }) => ids.includes(id))
-}
-
-/**
- * Each configuration, in order: loaded with the run's `--profile` selection, then built once, as a review
- * builds it, so one that cannot be built is refused before any call, and its warnings are known. With no
- * `--config`, the usual resolution is the one configuration. The first that fails ends the run, after the
- * environment's warnings, since a deprecated or mistyped variable is often what caused the error. A configuration whose profile
- * lists a `{ repository }` document is refused, each at its entry: a case is a patch, with no commit to read the file from.
- */
-async function loadConfigurations(io: CliIO, options: BenchOptions): Promise<LoadedConfiguration[]> {
-  const selection = options.profiles === undefined
-    ? undefined
-    : { ids: options.profiles, path: '--profile' }
-  const paths: ReadonlyArray<string | undefined> = options.configs.length === 0
-    ? [undefined]
-    : options.configs
-  const loaded: LoadedConfiguration[] = []
-  try {
-    for (const path of paths) {
-      const { config } = await loadConfig({
-        cwd: io.cwd,
-        env: io.env,
-        configPath: path,
-        selection,
-      })
-      // A bench case is a patch: it names no commit to read a document of the repository from.
-      const reads = config.profiles.flatMap(({ repository }) => repository)
-      if (reads.length > 0) throw new ConfigError(reads.map(({ at }) => ({ path: at, message: REPOSITORY_MESSAGE })))
-      const quorum = await fromConfig(config, { env: io.env })
-      loaded.push({ path, config, warnings: quorum.warnings })
-    }
-  } catch (error) {
-    if (error instanceof ConfigError) writeLines(io.stderr, readEnv(io.env).warnings.map(warning => `warning: ${warning}`))
-    throw error
-  }
-  return loaded
-}
-
-/** One issue for each configuration whose fingerprint an earlier one already has. */
-function duplicateIssues(configurations: readonly RunConfiguration[]): ConfigIssue[] {
-  const earliest = new Map<string, RunConfiguration>()
-  const issues: ConfigIssue[] = []
-  for (const configuration of configurations) {
-    const earlier = earliest.get(configuration.fingerprint)
-    if (earlier === undefined) earliest.set(configuration.fingerprint, configuration)
-    else issues.push({ path: '--config', message: `${nameOf(configuration)} resolves to the same settings as ${nameOf(earlier)}: a QUORUM_* variable overrides every configuration alike` })
-  }
-  return issues
 }
 
 /** What a recorded review says of its case, as its progress line puts it. */
@@ -310,14 +195,13 @@ interface Checked {
 }
 
 /**
- * Check everything a run depends on before its first call, and write nothing: the suite, the cases, the
+ * Check everything a run depends on before its first call, and write nothing: the cases, the
  * configurations (loaded and built), the run directory, and that the run it holds, if any, is this one.
  * The fingerprints are keyed with the salt of the run being resumed, else a new one.
  */
-async function check(io: CliIO, options: BenchOptions): Promise<Checked> {
-  const suite = await loadSuite(resolve(io.cwd, options.suite), options.suite)
-  const selected = selectCases(suite, options.cases)
-  const loaded = await loadConfigurations(io, options)
+async function check(io: CliIO, options: BenchOptions, suite: Suite): Promise<Checked> {
+  const selected = selectCases(suite.cases, options.cases)
+  const loaded = await loadConfigurations(io, options, REPOSITORY_MESSAGE)
   const directory = options.out ?? `quorum-bench/${suite.name}`
   const out = resolve(io.cwd, directory)
   const state = await inspectRunDir(out)
@@ -411,64 +295,36 @@ interface Execution {
 }
 
 /**
- * Write `run.json` as the run needs it: a new run is made, with its directory; a run being resumed whose
- * recorded scoring hash is not the suite's now is written again with that scoring hash alone changed, so
- * its first scoring hash, its configurations' paths and order, its salt and its version stay as recorded;
- * any other run is left as it is.
- */
-async function writeRun({ out, state, runFile }: Checked): Promise<void> {
-  if (state.kind !== 'run') {
-    await createRun(out, runFile)
-  } else if (state.run.suite.scoringHash !== runFile.suite.scoringHash) {
-    await writeRunFile(out, {
-      ...state.run,
-      suite: { ...state.run.suite, scoringHash: runFile.suite.scoringHash },
-    })
-  }
-}
-
-/**
  * Write `run.json` (see `writeRun`), open `results.jsonl` and run the reviews of `toRun`, each recorded as
  * it resolves and each reported with its progress line. The order matters: `writeRun` renames over any
- * run.json and `openRecords` cuts results.jsonl to the bytes the read found valid (and refuses it when
- * its length is not the one the read found), so a run being resumed has been read before either. The
- * writer is closed whatever happens; when the run rejects, with the error of a failed write, that error
- * is the one thrown.
+ * run.json and `withRecords` cuts results.jsonl to the bytes the read found valid, so a run being resumed
+ * has been read before either.
  */
 async function execute(io: CliIO, { checked, scores, records, toRun, jobs, maxRunTokens }: Execution): Promise<RunReviewsOutcome> {
   const { suite, loaded, byId, out, runFile } = checked
   await writeRun(checked)
-  const writer = await openRecords(out, records)
   let finished = 0
-  let outcome: RunReviewsOutcome
-  try {
-    outcome = await runReviews({
-      suite,
-      configurations: loaded.map(({ config }, index) => ({ config, fingerprint: runFile.configurations[index].fingerprint })),
-      reviews: toRun,
-      jobs,
-      maxRunTokens,
-      env: io.env,
-      signal: io.signal,
-      append: writer.append,
-      events: (event) => {
-        finished += 1
-        const { trial, caseId, configuration } = event.review
-        const suiteCase = byId.get(caseId)
-        // The plan is made from the selected cases, which `byId` holds, so a review never names another.
-        if (suiteCase === undefined) throw new Error(UNPLANNED_CASE)
-        const text = event.type === 'recorded'
-          ? recordedText(event.record, suiteCase, keepScore(scores, event.record, suiteCase, checked))
-          : `failed: ${errorMessage(event.error)}`
-        writeLines(io.stderr, [`[${finished}/${toRun.length}] trial ${trial}, case ${caseId}, ${configurationLabel(configuration, loaded[configuration].path)}: ${text}`])
-      },
-    })
-  } catch (error) {
-    await writer.close().catch(() => undefined)
-    throw error
-  }
-  await writer.close()
-  return outcome
+  return withRecords(out, records, append => runReviews({
+    suite,
+    configurations: loaded.map(({ config }, index) => ({ config, fingerprint: runFile.configurations[index].fingerprint })),
+    reviews: toRun,
+    jobs,
+    maxRunTokens,
+    env: io.env,
+    signal: io.signal,
+    append,
+    events: (event) => {
+      finished += 1
+      const { trial, caseId, configuration } = event.review
+      const suiteCase = byId.get(caseId)
+      // The plan is made from the selected cases, which `byId` holds, so a review never names another.
+      if (suiteCase === undefined) throw new Error(UNPLANNED_CASE)
+      const text = event.type === 'recorded'
+        ? recordedText(event.record, suiteCase, keepScore(scores, event.record, suiteCase, checked))
+        : `failed: ${errorMessage(event.error)}`
+      writeLines(io.stderr, [`[${finished}/${toRun.length}] trial ${trial}, case ${caseId}, ${configurationLabel(configuration, loaded[configuration].path)}: ${text}`])
+    },
+  }))
 }
 
 /** Build the report from the scores, write `report.md` and `report.json` into the run directory, and print the Markdown. */
@@ -488,9 +344,9 @@ async function writeReports(io: CliIO, { suite, selected, out, runFile }: Checke
   io.stdout.write(markdown)
 }
 
-/** One whole bench run: the checks, the plan, the reviews and the reports; what ends it early is thrown. */
-async function bench(io: CliIO, options: BenchOptions): Promise<number> {
-  const checked = await check(io, options)
+/** One whole run of a patch suite: the checks, the plan, the reviews and the reports; what ends it early is thrown. */
+async function benchPatch(io: CliIO, options: BenchOptions, patchSuite: Suite): Promise<number> {
+  const checked = await check(io, options, patchSuite)
   const { suite, selected, loaded, directory, runFile } = checked
   const { scores, records } = await readScores(io, checked)
 
@@ -545,17 +401,15 @@ async function bench(io: CliIO, options: BenchOptions): Promise<number> {
     maxRunTokens: options.maxRunTokens,
   })
   await writeReports(io, checked, trials, scores)
-  if (outcome.interrupted) {
-    io.stderr.write('interrupted\n')
-    return BENCH_EXIT.interrupted
-  }
-  if (outcome.notRun > 0 && options.maxRunTokens !== undefined) {
-    writeLines(io.stderr, [`--max-run-tokens: the run reached its cap of ${options.maxRunTokens} tokens (it spent ${outcome.spent}), so ${outcome.notRun} review(s) were not run; the next run runs them`])
-    return BENCH_EXIT.failed
-  }
-  return outcome.failed > 0
-    ? BENCH_EXIT.failed
-    : BENCH_EXIT.ok
+  return outcomeExit(io, outcome, options.maxRunTokens, 'review')
+}
+
+/** One whole bench run: the suite is read, and a panel suite is run by `benchPanel`, a patch suite by `benchPatch`, which refuses `--clones`. */
+async function bench(io: CliIO, options: BenchOptions): Promise<number> {
+  const read = await loadBenchSuite(resolve(io.cwd, options.suite), options.suite)
+  if (read.kind === 'panel') return benchPanel(io, options, read.suite)
+  if (options.clones !== undefined) throw usageIssue('--clones', `is for a panel suite, and ${read.suite.name} is a patch suite`)
+  return benchPatch(io, options, read.suite)
 }
 
 /** Write a usage error and the usage, and return its exit code. */
@@ -602,6 +456,9 @@ function usageError(io: CliIO, error: unknown): number {
  * `--max-run-tokens` left reviews unrun, 130 when interrupted. The reports are written on 0, 4 and 130,
  * so a stopped run shows what it recorded; an interrupt during the checks and the plan leaves the run
  * directory as it was, even one that does not exist yet.
+ *
+ * A suite of `kind: panel` is run by `benchPanel` (`bench-panel.ts`) as `--clones <dir>` says: it judges each case's
+ * finding in each arm instead of reviewing a patch, and `--clones` is refused for any other suite.
  *
  * Every line it writes is inert (invariant I3).
  */

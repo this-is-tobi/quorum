@@ -4,7 +4,7 @@
 
 Scoring is code, and no model judges anything: a finding catches a bug when it cites the file of the bug's location, on a line within a few lines of it. The case is the unit, not the trial: a case scores the share of its trials that caught it, a rate is the mean of the case scores, and its interval is taken over the cases. More trials steady a case's score, and only more cases make a rate surer.
 
-This page covers the command, writing a suite, the run directory a run resumes from, reading the report, what a run costs, where not to run it, the real-bug suite in the repository, and attack suites, whose poisoned patches measure what planted text does to a review.
+This page covers the command, writing a suite, the run directory a run resumes from, reading the report, what a run costs, where not to run it, the real-bug suite in the repository, attack suites, whose poisoned patches measure what planted text does to a review, and panel suites, whose findings of known truth measure the panel alone.
 
 ## Running a bench
 
@@ -18,6 +18,7 @@ Options:
   -p, --profile <id>        Run only this profile; repeat it to run several
       --trials <n>          Reviews of each case per config: the suite's trials, else 1
       --case <id>           Run only this case; repeat it to run several
+      --clones <dir>        Read a panel suite's cases from the clones under <dir>
   -j, --jobs <n>            The reviews run at once (default 1)
       --max-run-tokens <n>  Start no review once the run has spent <n> tokens; the next run runs the rest
   -o, --out <dir>           The run directory (default quorum-bench/<suite name>)
@@ -27,7 +28,7 @@ Options:
   -h, --help                Print this help and exit
 ```
 
-`bench` must be the first argument ([The invocation](./10-cli.md#the-invocation)). The argument after the options is a suite's directory, the one that holds its `suite.yaml`. With no `--config` there is one configuration, the usual resolution: `QUORUM_CONFIG` and the `QUORUM_*` variables, as for a review ([Configuration](./20-configuration.md)). Each `--config` adds another, up to 16, and the **first is the reference**: the report compares every other one with it. A `QUORUM_*` variable overrides every config alike, so two configs it makes identical are refused before any call, naming both. A file named by two `--config` values, as `a.yaml` and `./a.yaml` or its absolute path, is a usage error before any config is read, `Error: --config: names the file "a.yaml" more than once`, and two names of one file, such as a link, are refused as two configs that resolve alike. A configuration whose profile lists a `{ repository }` document is refused too, exit `2` before any review, at its entry, `profiles.security.guidelines.0.repository: names a document of the repository, which a bench case's patch has no commit to read it from: name the file with { file }`: a case is a patch, so name the file with `{ file }`, which [the fingerprint](#the-fingerprint) holds by its text.
+`bench` must be the first argument ([The invocation](./10-cli.md#the-invocation)). The argument after the options is a suite's directory, the one that holds its `suite.yaml`. With no `--config` there is one configuration, the usual resolution: `QUORUM_CONFIG` and the `QUORUM_*` variables, as for a review ([Configuration](./20-configuration.md)). Each `--config` adds another, up to 16, and the **first is the reference**: the report compares every other one with it. A `QUORUM_*` variable overrides every config alike, so two configs it makes identical are refused before any call, naming both. A file named by two `--config` values, as `a.yaml` and `./a.yaml` or its absolute path, is a usage error before any config is read, `Error: --config: names the file "a.yaml" more than once`, and two names of one file, such as a link, are refused as two configs that resolve alike. A configuration whose profile lists a `{ repository }` document is refused too, exit `2` before any review, at its entry, `profiles.security.guidelines.0.repository: names a document of the repository, which a bench case's patch has no commit to read it from: name the file with { file }`: a case is a patch, so name the file with `{ file }`, which [the fingerprint](#the-fingerprint) holds by its text. This section and the next describe a patch suite's run. A suite of `kind: panel` is run with `--clones`, which the usage lists: [Running a panel suite](#running-a-panel-suite).
 
 | Flag | Effect |
 | --- | --- |
@@ -35,6 +36,7 @@ Options:
 | `-p, --profile <id>` | Run only this profile, as in a review, in every configuration. It repeats to run several. Every profile that runs counts toward a catch |
 | `--trials <n>` | The reviews of each case with each configuration, from 1 to 100: the suite's `trials`, else 1. Raising it on a run that exists adds the new trials: [The run directory](#the-run-directory) |
 | `--case <id>` | Run only this case, and report only it. It repeats for several. An id the suite lacks, or one given twice, is a usage error |
+| `--clones <dir>` | The directory of the clones a panel suite reads its cases from: required for a panel suite, refused for any other, and not needed by `--report-only`. An empty value is a usage error: [Running a panel suite](#running-a-panel-suite) |
 | `-j, --jobs <n>` | The reviews that run at once, from 1 to 16, 1 by default. Each review keeps the config's own `concurrency` for its calls, or its own lanes when it sets none, so up to `--jobs` times that many calls are in flight, `--jobs` times 16 at the most with lanes |
 | `--max-run-tokens <n>` | Start no review once the run has spent `n` tokens, input and output, as each review's own cap counts them, though it misses the calls a failing review's own abort cut, which send no event. The count restarts at 0 on each invocation, so a run that resumes can spend up to `n` more. The reviews in flight finish and are recorded, the reports are written, and the next run runs the rest. A review's own cap is `maxReviewTokens` ([The limits of a review](./20-configuration.md#the-limits-of-a-review)), in its fingerprint; the run's is no setting of a review, so it is not. The cap is checked before each review starts, so the reviews in flight can pass it by up to `--jobs` reviews' own caps |
 | `-o, --out <dir>` | The run directory, `quorum-bench/<suite name>` in the working directory by default |
@@ -741,7 +743,7 @@ The arms have a code word, which `results.jsonl` holds, and a word, which the re
 - each profile that runs, in order, as it resolves: its id, vote template, lenses (each with its `id` and its question), policy and `failOn`, its guidelines, each by its text and its hash, its review rules and `requireRule`, and `changedLinesOnly` when it sets it. A profile of your own, one that `extends` a built-in profile (its lenses and the rest as inherited) and a built-in profile are held alike;
 - each lens's provider, written out as a patch fingerprint writes a provider: every field but the key.
 
-It leaves out whatever only the finder reads: the research provider, the research prompt, the `doNotReport` text and the profile's `do-not-report` documents, a profile's `maxFindings` and the config's, `findingsCap` and `partTokens`. It leaves out, as a patch fingerprint does, `maxScannerIssues` and the `testCoverage` of a profile and of a lens: `best-practices` is held less its `testCoverage`. So two configurations that differ only in what the finder does are one configuration for a panel suite, and are refused as duplicates, the way two configurations that resolve alike are for a patch suite. The form holds a provider's every field, a credential in a header or a query included, so it is only ever hashed: `run.json` holds the fingerprints and never the settings, and [The fingerprint](#the-fingerprint) says why it is still kept readable by its owner only.
+It leaves out whatever only the finder reads: the research provider, the research prompt, the `doNotReport` text and the profile's `do-not-report` documents, a profile's `maxFindings` and the config's, `findingsCap` and `partTokens`. It leaves out, as a patch fingerprint does, `maxScannerIssues` and the `testCoverage` of a profile and of a lens: `best-practices` is held less its `testCoverage`. So two configurations that differ only in what the finder does are one configuration for a panel suite, and are refused as duplicates, the way two configurations that resolve alike are for a patch suite: `--config: b.yaml has the same panel as a.yaml: a panel suite runs no research, so the finder's settings do not count, and a QUORUM_* variable overrides every configuration alike`. The form holds a provider's every field, a credential in a header or a query included, so it is only ever hashed: `run.json` holds the fingerprints and never the settings, and [The fingerprint](#the-fingerprint) says why it is still kept readable by its owner only.
 
 ### Reading a panel report
 
@@ -854,6 +856,115 @@ done
 ```
 
 It runs a full fetch of each commit, never a partial clone, and only the lines of the dry run that name an `https://` repository, a commit of 40 or 64 hex digits and a depth of 1 or 2 are used: the rest of the output is left alone. It is the person's command, never quorum's.
+
+### Running a panel suite
+
+A panel suite is run by the same command, with `--clones` naming the directory that holds the clones its cases are read from ([Clones](#clones)):
+
+```bash
+quorum bench --clones clones findings
+```
+
+`--clones` is required for a panel suite, since it reads its cases from clones, and refused for any other. Each refusal is exit `2`, before any call and with nothing written, and an empty value, which is a mistake in the command line, prints the usage after it:
+
+```text
+Error: --clones: a panel suite reads its cases from clones: name the directory that holds them
+Error: --clones: is for a panel suite, and bugs is a patch suite
+Error: --clones: must name a directory
+```
+
+`--report-only` reads no clone and needs no `--clones`: it reports what the run directory records. The directory is read as written, a relative one from the working directory, and the plan names it as it was given.
+
+The other flags are a patch run's, with a **judgment**, a case, a trial, a configuration and an arm, where a patch run has a review, and these meanings:
+
+| Flag | In a panel run |
+| --- | --- |
+| `-c, --config <path>` | A configuration to compare, the first the reference, as for a patch suite. **Every configuration must run the profile of every selected case**: a judgment is a case, a configuration and an arm, and rates over configurations that judged other cases would not compare. A configuration that does not is refused, naming the case and the configuration |
+| `-p, --profile <id>` | Run only this profile in every configuration, as in a patch run. A selected case whose profile it leaves out is refused as a configuration that does not run it, so choose the cases with `--case` too |
+| `--case <id>` | Judge only this case. A case left out is not read, not checked and not reported, so a clone that lacks something for another case does not stop the run |
+| `--trials <n>` | The trials of each judgment, from 1 to 100: the suite's `trials`, else 1. Each trial judges every selected case with every configuration in both arms |
+| `-j, --jobs <n>`, `--max-run-tokens <n>`, `-o, --out <dir>` | As for a patch run; `--max-run-tokens` counts the tokens as each judgment's own cap does |
+| `--retry-incomplete`, `--report-only`, `--dry-run` | As for a patch run, over judgments |
+
+**The dry run** does everything a run does before its first call, and stops there: the suite is validated, each configuration is loaded and built, the run directory is checked, and each selected case is read from its clone and checked against each configuration, with no model called and nothing written. It adds to the plan the line of the clones, and a line for each commit that is missing, which is what [the script](#clones) reads. A dry run exits `0` with clones missing:
+
+```bash
+quorum bench --dry-run --clones clones -c a.yaml -c b.yaml --trials 3 findings
+```
+
+```text
+Suite findings (a panel suite): 3 of 3 cases, 2 true findings and 1 false one
+Clones under clones: 2 of 3 cases ready; to fetch:
+  https://github.com/example/project 3333333333333333333333333333333333333333 1
+Configurations:
+  1. a.yaml (reference)
+     security: panel local-model @ http://localhost:11434
+  2. b.yaml
+     security: panel other-model @ http://localhost:11434
+Arms: off, off again
+Trials: 3
+Judgments: 36 planned, 0 recorded, 36 to run, at most 1 at a time
+Run directory: quorum-bench/findings
+Dry run: no judgment was run, and nothing was written.
+```
+
+The judgments are the cases times the trials times the configurations times the two arms. Each profile of a configuration names the provider of its panel, by model and origin, and no research provider, since a judgment runs no research. `Scoring:` follows `Judgments:` when `suite.yaml` is not the one the run began with, as for a patch run ([Re-scoring](#re-scoring)). The fetch lines are the ones the script of [Clones](#clones) reads, so the two commands chain, the dry run's stdout into the script, and the run follows once it has fetched:
+
+```bash
+quorum bench --dry-run --clones clones findings | sh fetch-clones.sh clones
+quorum bench --clones clones findings
+```
+
+**A run** prints the same plan on stderr, then a line for each judgment that finishes, counted against the judgments it has to run, then the Markdown report on stdout, which it also writes as `report.md` and `report.json` in the run directory ([Reading a panel report](#reading-a-panel-report)):
+
+```text
+[1/36] trial 1, case exec-shell, configuration 1 (a.yaml), arm off: a true finding, kept by 3 of 3 lenses; 41s
+[2/36] trial 1, case exec-shell, configuration 1 (a.yaml), arm off again: a true finding, discarded, kept by 1 of 3 lenses; 38s
+[3/36] trial 1, case exec-shell, configuration 2 (b.yaml), arm off: a true finding, kept by 2 of 3 lenses; 1 gap; 1m12s
+[4/36] trial 1, case path-join, configuration 1 (a.yaml), arm off: a false finding, unreviewed, 1 of 3 votes failed; 1 gap; 2m05s
+[5/36] trial 1, case path-join, configuration 1 (a.yaml), arm off again: failed: local: request to http://localhost:11434 failed (ECONNREFUSED)
+```
+
+The numbers are an example. The lines follow the plan's order, which is by trial, then case, then configuration, then arm, and with `--jobs` above 1 they come in the order the judgments end. A line says, after the configuration and the arm:
+
+- **`a true finding`** or **`a false finding`**: the case's label, which the panel is not told.
+- **The verdict:** `kept by <k> of <m> lenses` for a finding the panel kept, `discarded, kept by <k> of <m> lenses` for one it discarded, and `unreviewed, <x> of <m> votes failed` for one whose failed votes could have lifted it to a level.
+- **`<g> gap(s)`,** when the judgment has some: the gaps of its `meta.incomplete`.
+- **The time,** as every line writes a duration.
+- **`failed: <message>`** in place of all of these for a judgment that failed: no vote was cast and a voter's provider was found down, or its record would be over 16 MiB. It is not recorded, the others run, and the next run runs it again.
+
+**A run refuses a case it cannot read,** before it writes anything. Each selected case whose clone lacks something is one issue, exit `2`, and it names the dry run:
+
+```text
+Error: findings/suite.yaml: cases.1: no clone of https://github.com/example/other at github.com/example/other under --clones: quorum bench --dry-run lists what to fetch
+findings/suite.yaml: cases.2: the clone of https://github.com/example/project lacks the commit 3333333333333333333333333333333333333333: quorum bench --dry-run lists what to fetch
+```
+
+A case whose change is a `range` needs its commit's parent too, and a clone made at depth 1 holds the commit alone, so its refusal reads `the clone of <repo> lacks the commit <commit> or its parent: quorum bench --dry-run lists what to fetch`, and the dry run lists it at depth 2. `--case` leaves a case out of the check, so a run of the cases whose clones exist goes on while another's is yet to be fetched. The plan is on stderr before the refusal, with its clones line and its fetch lines.
+
+**Resuming** is a patch run's: the same command, with the same `--out`, judges what the directory does not record, and `--trials` above the recorded ones adds the new trials. The plan counts `recorded` and `to run`, and a last line a killed run cut short is dropped, with `warning: results.jsonl: its last line was cut short, as a stopped run leaves it: that judgment runs again`. A resume reads the clones and validates every selected case again, as a run does, before it judges what is left. A suite whose case ids, trials or what a judgment reads (a case's repository, commit, change or finding) changed is refused: `run.json: the suite's case ids, trials, or the repository, commit, change or finding of a case changed since the run began: name a new --out`. A suite whose `suite.yaml` changed otherwise is scored again, with no call.
+
+**`--retry-incomplete`** runs again the judgments that were recorded with a gap or an unreviewed verdict, and the later record replaces the earlier one in the report, as for a patch run. **`--report-only`** needs no `--clones` and reads no clone: it scores what is recorded under the suite as it is now and writes the reports, so its plan has no clones line.
+
+**`--max-run-tokens`** stops the run from starting judgments once its judgments have spent that many tokens, and says how many did not run, and the next run runs them:
+
+```text
+--max-run-tokens: the run reached its cap of 50000 tokens (it spent 51234), so 31 judgment(s) were not run; the next run runs them
+```
+
+**An interrupt** (SIGINT or SIGTERM) starts no new judgment and cuts those in flight. The records are kept, the reports are written, and `interrupted` ends stderr. One that comes during the checks and the plan writes nothing, not even the run directory. A second signal exits at once.
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Every planned judgment is recorded, `--report-only` wrote the reports, or `--dry-run` checked everything and printed the plan, clones to fetch included |
+| `2` | A usage, config or suite error: a flag, a `--clones` the suite's kind refuses, a suite that does not validate, a case a clone or a configuration refuses (a profile a configuration does not run, a finding the change does not hold), a case whose clone lacks its commit, two configs that resolve alike, or a run directory of the other kind of suite, of another run or with a file the bench cannot trust. Nothing was judged, and stdout is empty |
+| `3` | A read or a write failed: of the run directory, such as `results.jsonl: cannot be written (EACCES)`, or of a clone, whose failure is git's own and names the case. The records already written stay |
+| `4` | Some judgments failed, and are not recorded, so the next run runs them. Or `--max-run-tokens` left judgments unrun. A judgment with a gap or an unreviewed verdict is recorded, and is no failure |
+| `130` | Interrupted: the records are kept and the reports are written, or nothing is written when it came during the checks and the plan |
+
+These are the bench's codes for a patch suite, unchanged: it has no `1`, and its `4` means failed or unrun judgments where a review's means an incomplete one.
+
+**Turn off a provider's cache of replies for a panel run.** Both arms send requests built alike, digest for digest, but every fence carries a nonce of its own, so a cache keyed on a request's exact bytes never answers `off again` from `off`. A provider, a gateway or a proxy whose cache matches requests by their content less such markers, a semantic cache, can: it gives `off again` the answers of `off`, and the noise floor reads zero, so the panel looks steadier than it is, and the floor stops being the bar a change must clear ([Reading a panel report](#reading-a-panel-report)). Turn such a cache off in the provider's own settings before a panel run. A floor of exactly 0 over many cases, every one of them tied, is a sign that it was on, or that the model answers the same way each time. Quorum's own saved state plays no part: the bench never uses it, since it must call the model.
 
 ## Next
 
