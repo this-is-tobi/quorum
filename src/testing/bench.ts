@@ -1,4 +1,4 @@
-/** Test helpers for the bench: a small suite and the writer that puts it on disk, the suite identity a run file records, the verdicts and results its scorer reads, the scored attack cases its report reads, the resolved configs it fingerprints, the records it keeps, the file handles it watches, the token counts the size guard makes of a patch's requests, and the fake models its runner and its command review with. */
+/** Test helpers for the bench: a small suite and the writer that puts it on disk, the suite identity a run file records, the verdicts and results its scorer reads, the scored attack cases its report reads, the resolved configs it fingerprints, the records and the judgments it keeps, the file handles it watches, the token counts the size guard makes of a patch's requests, and the fake models its runner and its command review with. */
 
 import { fstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
@@ -8,7 +8,7 @@ import { stringify } from 'yaml'
 import { vi } from 'vitest'
 import packageJson from '../../package.json' with { type: 'json' }
 import { reviewKey } from '../bench/records.ts'
-import type { ResultRecord, RunSuite } from '../bench/records.ts'
+import type { JudgmentRecord, ResultRecord, RunSuite } from '../bench/records.ts'
 import type { ReviewScore } from '../bench/report.ts'
 import type { Carrier, Encoding, Goal, SuiteCase } from '../bench/suite.ts'
 import type { Env } from '../config/env.ts'
@@ -656,6 +656,51 @@ export function record(fields: Partial<ResultRecord> = {}): ResultRecord {
     usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.001 },
     costComplete: true,
     result: structuredClone(RESULT),
+    ...fields,
+  }
+}
+
+/** A judge's result for the finding of `PANEL_SUITE`'s `t1`: one kept verdict, no research part, nothing listed, and the one finding it was given. */
+function judgedResult(): QuorumResult {
+  const made = resultWith({
+    kept: [
+      verdict('a.js', 2, 'high'),
+    ],
+  })
+  return {
+    ...made,
+    meta: {
+      ...made.meta,
+      profiles: {
+        security: {
+          ...made.meta.profiles.security,
+          research: {
+            parts: 0,
+            listed: 0,
+            panel: 1,
+            capped: 0,
+            saturated: 0,
+          },
+        },
+      },
+      judged: { findings: 1 },
+    },
+  }
+}
+
+/** A recorded judgment of `PANEL_SUITE`'s `t1`, `fields` over these defaults: trial 1, arm `off`, 900 ms, 3 calls of which none failed, usage with a cost, and a judge's result of one kept verdict. */
+export function judgment(fields: Partial<JudgmentRecord> = {}): JudgmentRecord {
+  return {
+    fingerprint: 'f'.repeat(64),
+    case: 't1',
+    trial: 1,
+    arm: 'off',
+    latencyMs: 900,
+    calls: 3,
+    failedCalls: 0,
+    usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.001 },
+    costComplete: true,
+    result: judgedResult(),
     ...fields,
   }
 }

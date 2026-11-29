@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfigError } from '../core/errors.ts'
 import { writeAtomic } from '../config/load.ts'
 import { hiddenLabels } from '../core/sanitize.ts'
-import { handleDescriptors, isClosed, record, RESULT, RUN_SUITE } from '../testing/bench.ts'
-import { MAX_RECORD_BYTES, recordLine } from './records.ts'
-import type { ResultRecord, RunFile } from './records.ts'
+import { handleDescriptors, isClosed, judgment, record, RESULT, RUN_SUITE } from '../testing/bench.ts'
+import { MAX_RECORD_BYTES, parseJudgment, recordLine } from './records.ts'
+import type { JudgmentRecord, ResultRecord, RunFile } from './records.ts'
 import { createRun, inspectRunDir, openRecords, readRecords, runDifferences, writeRunFile } from './run-dir.ts'
 
 let root = ''
@@ -308,6 +308,97 @@ describe('runDifferences', () => {
   })
 })
 
+describe('runDifferences, between a patch suite and a panel suite', () => {
+  const PANEL_RUN: RunFile = { ...RUN, kind: 'panel' }
+  const current = { quorum: RUN.quorum, suite: RUN.suite, configurations: RUN.configurations }
+
+  it('refuses a patch run for a panel suite and a panel run for a patch suite, naming both kinds', () => {
+    expect(runDifferences(RUN, { ...current, kind: 'panel' })).toEqual([
+      { path: 'run.json', message: 'is a run of a patch suite, and demo is a panel suite: name a new --out' },
+    ])
+    expect(runDifferences(PANEL_RUN, current)).toEqual([
+      { path: 'run.json', message: 'is a run of a panel suite, and demo is a patch suite: name a new --out' },
+    ])
+  })
+
+  it('names the suite as the run is given it, and reads a run that holds no kind as a patch run', () => {
+    expect(runDifferences(PANEL_RUN, {
+      ...current,
+      suite: { ...RUN_SUITE, name: 'other' },
+    })).toEqual([
+      { path: 'run.json', message: 'is a run of a panel suite, and other is a patch suite: name a new --out' },
+    ])
+    expect(runDifferences(RUN, {
+      ...current,
+      kind: 'panel',
+      suite: { ...RUN_SUITE, name: 'other' },
+    })).toEqual([
+      { path: 'run.json', message: 'is a run of a patch suite, and other is a panel suite: name a new --out' },
+    ])
+  })
+
+  it('says the quorum version first, then the kind alone: the fingerprints of the other kind differ in every configuration, and no more is said', () => {
+    expect(runDifferences(RUN, {
+      quorum: '0.3.0',
+      kind: 'panel',
+      suite: { ...RUN_SUITE, reviewHash: `sha256:${'3'.repeat(64)}` },
+      configurations: [
+        {
+          path: 'b.yaml',
+          fingerprint: 'd'.repeat(64),
+        },
+      ],
+    })).toEqual([
+      { path: 'run.json', message: 'was written by quorum 0.2.0, and this is quorum 0.3.0: a run belongs to one build, so resume it with the quorum that began it, or name a new --out' },
+      { path: 'run.json', message: 'is a run of a patch suite, and demo is a panel suite: name a new --out' },
+    ])
+  })
+
+  it('names what a panel suite holds when its review hash moved, and keeps a patch suite\'s words', () => {
+    const moved = { ...RUN_SUITE, reviewHash: `sha256:${'3'.repeat(64)}` }
+    expect(runDifferences(PANEL_RUN, { ...current, kind: 'panel', suite: moved })).toEqual([
+      { path: 'run.json', message: 'the suite\'s case ids, trials, or the repository, commit, change or finding of a case changed since the run began: name a new --out' },
+    ])
+    expect(runDifferences(RUN, { ...current, suite: moved })).toEqual([
+      { path: 'run.json', message: 'the suite\'s case ids, trials or patches changed since the run began: name a new --out' },
+    ])
+  })
+
+  it('finds none for a panel run given the panel suite again, and still names the differences a patch run has', () => {
+    expect(runDifferences(PANEL_RUN, { ...current, kind: 'panel' })).toEqual([])
+    expect(runDifferences(PANEL_RUN, {
+      ...current,
+      kind: 'panel',
+      suite: { ...RUN_SUITE, name: 'other' },
+      configurations: [RUN.configurations[0]],
+    })).toEqual([
+      { path: 'run.json', message: 'is a run of the suite demo, not other: name a new --out' },
+      { path: 'run.json', message: 'its configuration (default configuration) is not given' },
+    ])
+  })
+})
+
+describe('a panel run\'s run.json', () => {
+  it('holds its kind after its format, and a patch run\'s holds none, byte for byte as it was', async () => {
+    const { format, ...rest } = RUN
+    const panel: RunFile = { format, kind: 'panel', ...rest }
+    await createRun(out, panel)
+    const text = readFileSync(join(out, 'run.json'), 'utf8')
+    expect(Object.keys(JSON.parse(text) as object)).toEqual([
+      'format',
+      'kind',
+      'quorum',
+      'suite',
+      'salt',
+      'configurations',
+    ])
+    expect(await inspectRunDir(out)).toEqual({ kind: 'run', run: panel })
+    await writeRunFile(out, RUN)
+    expect(readFileSync(join(out, 'run.json'), 'utf8')).toBe(`${JSON.stringify(RUN, null, 2)}\n`)
+    expect(await inspectRunDir(out)).toEqual({ kind: 'run', run: RUN })
+  })
+})
+
 describe('createRun', () => {
   it('makes the directory and its parents, and writes run.json whole, with no temporary file left', async () => {
     const nested = join(out, 'a', 'b')
@@ -493,6 +584,52 @@ describe('the records', () => {
     ])
     await writer.close()
     expect(readFileSync(results(), 'utf8')).toBe(LINE_1 + LINE_2 + LINE_1)
+  })
+})
+
+describe('a panel run\'s records', () => {
+  const FIRST = recordLine(judgment({ trial: 1, arm: 'off' }))
+  const SECOND = recordLine(judgment({ trial: 1, arm: 'off-again' }))
+
+  it('reads a panel run\'s results with parseJudgment, and refuses a review\'s line in them', async () => {
+    mkdirSync(out)
+    writeFileSync(results(), FIRST + SECOND)
+    const seen: Array<[string, number]> = []
+    const read = await readRecords<JudgmentRecord>(out, (entry, line) => {
+      seen.push([entry.arm, line])
+      return undefined
+    }, parseJudgment)
+    expect(seen).toEqual([
+      ['off', 1],
+      ['off-again', 2],
+    ])
+    expect(read).toEqual({
+      lines: 2,
+      validBytes: Buffer.byteLength(FIRST + SECOND),
+      bytes: Buffer.byteLength(FIRST + SECOND),
+      torn: false,
+    })
+    writeFileSync(results(), FIRST + LINE_1)
+    expect(await refused(() => readRecords(out, () => undefined, parseJudgment))).toEqual(['results.jsonl: line 2 is not a record of this run'])
+  })
+
+  it('refuses a judgment\'s line in a patch run\'s results, which a review\'s parser reads by default', async () => {
+    mkdirSync(out)
+    writeFileSync(results(), LINE_1 + FIRST)
+    expect(await refused(() => readRecords(out, () => undefined))).toEqual(['results.jsonl: line 2 is not a record of this run'])
+  })
+
+  it('hands a judgment to the reader that refuses it, with its line number, and drops a torn last line as for a review', async () => {
+    mkdirSync(out)
+    writeFileSync(results(), `${FIRST}${SECOND.slice(0, 50)}`)
+    expect(await refused(() => readRecords<JudgmentRecord>(out, (_entry, line) => `names a case at line ${line} the suite does not have`, parseJudgment))).toEqual(['results.jsonl: line 1 names a case at line 1 the suite does not have'])
+    const read = await readRecords<JudgmentRecord>(out, () => undefined, parseJudgment)
+    expect(read).toEqual({
+      lines: 1,
+      validBytes: Buffer.byteLength(FIRST),
+      bytes: Buffer.byteLength(FIRST + SECOND.slice(0, 50)),
+      torn: true,
+    })
   })
 })
 

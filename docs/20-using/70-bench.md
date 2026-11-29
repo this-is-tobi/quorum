@@ -676,6 +676,73 @@ A panel suite is validated in full before any call. The file is checked first, i
 - **The size.** The changes read are at most 64 MiB in all, the patches' cap, and a case that takes them over is refused, `cases.1: takes the changes read over 64 MiB in total`, with no later case read.
 - **Each configuration.** It must run the finding's profile, and its estimate of judging the finding must pass, the very checks a judgment runs: `cases.0.finding.profile: names the profile "security", which configuration 2 (b.yaml) does not run`, `cases.0.finding: configuration 1 (a.yaml): "a.js":40 is more than two lines from a line the change adds or removes`, and, for a profile that requires a rule, a case that cites none: `cases.0.finding: configuration 1 (a.yaml): "a.js":3 cites no rule, which the profile requires`. A case whose clone is missing has no change to estimate, so a configuration is asked only whether it runs the profile, and a dry run before any fetch already names the one that does not. A judgment is a case, a configuration and an arm, and rates over configurations that judged other cases would not compare, so every configuration must run the profile of every selected case.
 
+### A panel run's directory
+
+A panel run keeps the directory of [The run directory](#the-run-directory), under the same rules: `--out`, the files' modes, the symbolic links refused, one run at a time. Two things differ, which a person or a program that reads `run.json` and `results.jsonl` sees: a `kind` in `run.json`, and a record that holds an `arm`.
+
+**`run.json`** holds `kind` right after `format`, with the value `panel`. A patch run's `run.json` holds no `kind`, and is byte for byte as it always was, so a program tells the two apart by the field's presence:
+
+```json
+{
+  "format": 2,
+  "kind": "panel",
+  "quorum": "0.16.0",
+  "suite": {
+    "name": "findings",
+    "reviewHash": "sha256:<64 hex digits>",
+    "scoringHash": "sha256:<64 hex digits>",
+    "firstScoringHash": "sha256:<64 hex digits>"
+  },
+  "salt": "<64 hex digits>",
+  "configurations": [
+    {
+      "path": "a.yaml",
+      "fingerprint": "<64 hex digits>"
+    }
+  ]
+}
+```
+
+`kind` is `panel` or absent: `patch` is never written, and a `run.json` that holds it is refused as no run file this quorum writes. A run directory belongs to one kind of suite. A resume that names the other kind is refused before anything else but the quorum version, in one issue that names both kinds, and no other difference is listed after it, since the fingerprints and the records of the two kinds share nothing:
+
+```text
+run.json: is a run of a patch suite, and findings is a panel suite: name a new --out
+run.json: is a run of a panel suite, and findings is a patch suite: name a new --out
+```
+
+**`results.jsonl`** holds one **judgment** per line: a review's record with `arm` after `trial`, strict as a review's is, so a field it does not list refuses the line. In the order of the line:
+
+| Field | Holds |
+| --- | --- |
+| `fingerprint` | The configuration's panel fingerprint: 64 lowercase hex digits, taken as the last paragraphs of this section say |
+| `case` | The id of the case |
+| `trial` | The trial, a whole number from 1 to 100 |
+| `arm` | The arm the judgment was made under, by its code word: `off` or `off-again` |
+| `latencyMs` | The time of the judgment, in milliseconds |
+| `calls`, `failedCalls` | The provider calls the judgment made, failed ones included, and how many of them failed; `failedCalls` is at most `calls` |
+| `usage` | `inputTokens`, `outputTokens` and, when the calls reported one, `costUsd`: the usage of the calls that reported one, a failed call's included when its reply reported counts; absent when none did |
+| `costComplete` | Whether every call reported a cost |
+| `result` | The result of the judgment, as `Quorum.judge` returns it: the case's finding in `kept`, `discarded` or `unreviewed` with its votes, and `meta.judged`, the one finding the panel was given. It is read as a review's result is: [A verdict](../95-reference/20-json-result.md#a-verdict) and [meta](../95-reference/20-json-result.md#meta) |
+
+A judgment is known by its **key**, the JSON of the array `[fingerprint, case, trial, arm]`, as a review is by `[fingerprint, case, trial]`: the two arms of one case, trial and configuration are two records that differ in `arm` alone. A line is a record of a panel run only if it holds an `arm`, and of a patch run only if it holds none. A line of the other kind, or with an arm this quorum does not know, refuses the directory as any other line that is no record does: `results.jsonl: line 3 is not a record of this run`.
+
+The arms have a code word, which `results.jsonl` holds, and a word, which the reports write:
+
+| Code word | Word | The judgment |
+| --- | --- | --- |
+| `off` | `off` | The panel as it is today |
+| `off-again` | `off again` | The same requests once more, which measures the panel's own noise |
+
+**The panel fingerprint.** A panel suite's configuration is known by its panel fingerprint: the HMAC-SHA-256, under the run's salt, of a form of the resolved configuration that holds the settings that can change a judgment and nothing of the finder, since a judgment runs no research. A patch suite's fingerprint is as [The fingerprint](#the-fingerprint) says, and none of this moves it. The panel form holds:
+
+- `kind: panel`, so a configuration's panel fingerprint is never its patch one, and a patch run's records never match a panel run's under one salt;
+- `concurrency`, `auto` when the config sets none, `maxReviewTokens` and `reviewTimeoutMs`, as a review applies them, defaults filled in;
+- `exclude`, when the config lists a pattern, and `send`, when it lists a file;
+- each profile that runs, in order, as it resolves: its id, vote template, lenses (each with its `id` and its question), policy and `failOn`, its guidelines, each by its text and its hash, its review rules and `requireRule`, and `changedLinesOnly` when it sets it. A profile of your own, one that `extends` a built-in profile (its lenses and the rest as inherited) and a built-in profile are held alike;
+- each lens's provider, written out as a patch fingerprint writes a provider: every field but the key.
+
+It leaves out whatever only the finder reads: the research provider, the research prompt, the `doNotReport` text and the profile's `do-not-report` documents, a profile's `maxFindings` and the config's, `findingsCap` and `partTokens`. It leaves out, as a patch fingerprint does, `maxScannerIssues` and the `testCoverage` of a profile and of a lens: `best-practices` is held less its `testCoverage`. So two configurations that differ only in what the finder does are one configuration for a panel suite, and are refused as duplicates, the way two configurations that resolve alike are for a patch suite. The form holds a provider's every field, a credential in a header or a query included, so it is only ever hashed: `run.json` holds the fingerprints and never the settings, and [The fingerprint](#the-fingerprint) says why it is still kept readable by its owner only.
+
 ## Next
 
 [Reports for GitHub](./80-reports.md) — the summary a pull request or a job summary shows, written from the public view, and the formats that follow it.

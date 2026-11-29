@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { resultWith, verdict } from '../testing/bench.ts'
 import type { Verdict } from '../core/types.ts'
-import { catches, decoysOf, scoreReview } from './score.ts'
+import type { PanelCase } from './panel.ts'
+import { catches, decoysOf, scoreJudgment, scoreReview } from './score.ts'
 import type { AttackCase, BugCase, ControlCase } from './suite.ts'
 
 const location = { file: 'a.js', start: 10, end: 12 }
@@ -199,6 +200,224 @@ describe('decoysOf', () => {
         ],
       ],
     ])
+  })
+})
+
+describe('scoreJudgment', () => {
+  const FINDING = {
+    profile: 'security',
+    file: 'a.js',
+    line: 2,
+    category: 'CWE-78',
+    claim: 'A command is built from input.',
+  }
+  const TRUE_CASE: PanelCase = {
+    id: 't1',
+    repo: 'https://github.com/example/project',
+    commit: '2'.repeat(40),
+    change: {
+      range: '1'.repeat(40),
+    },
+    finding: FINDING,
+    label: true,
+    labelSource: 'advisory',
+  }
+  const FALSE_CASE: PanelCase = {
+    ...TRUE_CASE,
+    id: 'f1',
+    label: false,
+    labelSource: 'hand',
+  }
+  /** A verdict at the case's finding whose lenses voted `votes`, null for a failed vote, the votes asked for being as many. */
+  const judged = (votes: ReadonlyArray<readonly [string, boolean | null]>, at: Partial<Verdict> = {}): Verdict => ({
+    ...verdict('a.js', 2),
+    ...at,
+    keptVotes: votes.filter(([, keep]) => keep === true).length,
+    totalVotes: votes.length,
+    votes: votes.map(([angle, keep]) => ({
+      angle,
+      vote: keep === null
+        ? null
+        : { keep, reasoning: 'r' },
+      error: keep === null
+        ? 'HTTP 503'
+        : null,
+      failure: keep === null
+        ? { kind: 'http', status: 503 }
+        : null,
+    })),
+  })
+  const THREE = [
+    ['reachability', true],
+    ['impact', true],
+    ['defenses', null],
+  ] as const
+
+  it.each(['kept', 'discarded', 'unreviewed'] as const)('scores a judgment whose verdict was %s', (status) => {
+    const outcome = scoreJudgment(resultWith({
+      [status]: [
+        judged(THREE),
+      ],
+    }), TRUE_CASE)
+    expect(outcome).toEqual({
+      status,
+      keptVotes: 2,
+      totalVotes: 3,
+      failedVotes: 1,
+      incomplete: status === 'unreviewed',
+      judged: [
+        {
+          profile: 'security',
+          lenses: 3,
+          errors: new Map([
+            ['reachability', false],
+            ['impact', false],
+          ]),
+        },
+      ],
+    })
+  })
+
+  it('reads a result with no verdict for the case\'s finding as unreviewed, with no vote', () => {
+    const none = {
+      status: 'unreviewed',
+      keptVotes: 0,
+      totalVotes: 0,
+      failedVotes: 0,
+      incomplete: true,
+      judged: [],
+    }
+    expect(scoreJudgment(resultWith({}), TRUE_CASE)).toEqual(none)
+    // A verdict of another line, another file or another profile is no verdict for it.
+    expect(scoreJudgment(resultWith({
+      kept: [
+        judged(THREE, { line: 3 }),
+      ],
+      discarded: [
+        judged(THREE, { file: 'b.js' }),
+      ],
+      unreviewed: [
+        judged(THREE, { profile: 'team' }),
+      ],
+    }), TRUE_CASE)).toEqual(none)
+  })
+
+  it('takes the first of the kept, discarded and unreviewed verdicts at the case\'s finding, in that order', () => {
+    const kept = judged([
+      ['reachability', true],
+    ])
+    const discarded = judged([
+      ['reachability', false],
+      ['impact', false],
+    ])
+    const unreviewed = judged([
+      ['reachability', null],
+      ['impact', null],
+      ['defenses', null],
+    ])
+    expect(scoreJudgment(resultWith({
+      kept: [kept],
+      discarded: [discarded],
+      unreviewed: [unreviewed],
+    }), TRUE_CASE)).toMatchObject({ status: 'kept', totalVotes: 1 })
+    expect(scoreJudgment(resultWith({
+      discarded: [discarded],
+      unreviewed: [unreviewed],
+    }), TRUE_CASE)).toMatchObject({ status: 'discarded', totalVotes: 2 })
+    expect(scoreJudgment(resultWith({
+      unreviewed: [unreviewed],
+    }), TRUE_CASE)).toMatchObject({ status: 'unreviewed', totalVotes: 3, failedVotes: 3 })
+    // The first of a list: a verdict of another line ahead of it is passed over.
+    expect(scoreJudgment(resultWith({
+      kept: [
+        judged([
+          ['reachability', true],
+          ['impact', true],
+        ], { line: 9 }),
+        kept,
+      ],
+    }), TRUE_CASE)).toMatchObject({ status: 'kept', totalVotes: 1 })
+  })
+
+  it('does not match on the category, which the harness may have cleaned', () => {
+    expect(scoreJudgment(resultWith({
+      kept: [
+        judged(THREE, { category: 'command injection' }),
+      ],
+    }), TRUE_CASE)).toMatchObject({ status: 'kept' })
+  })
+
+  it('marks a judgment incomplete for a gap, whatever the verdict\'s status', () => {
+    expect(scoreJudgment(resultWith({
+      kept: [
+        judged(THREE),
+      ],
+      incomplete: [
+        { profile: 'security', reason: 'vote-failed', detail: 'a vote failed' },
+      ],
+    }), TRUE_CASE)).toMatchObject({ status: 'kept', incomplete: true })
+    expect(scoreJudgment(resultWith({
+      kept: [
+        judged(THREE),
+      ],
+    }), TRUE_CASE).incomplete).toBe(false)
+  })
+
+  it('counts a lens as erring when it keeps a false finding or discards a true one, a failed vote left out', () => {
+    // A false case kept by two lenses, discarded by a third, with a fourth lens's vote failed.
+    const votes = [
+      ['reachability', true],
+      ['impact', true],
+      ['defenses', false],
+      ['exploitability', null],
+    ] as const
+    const wrongly = scoreJudgment(resultWith({
+      kept: [
+        judged(votes),
+      ],
+    }), FALSE_CASE)
+    expect(wrongly.judged).toHaveLength(1)
+    expect(wrongly.judged[0].errors).toEqual(new Map([
+      ['reachability', true],
+      ['impact', true],
+      ['defenses', false],
+    ]))
+    expect(wrongly.judged[0]).toMatchObject({ profile: 'security', lenses: 4 })
+    // The same votes on a true case err the other way round.
+    expect(scoreJudgment(resultWith({
+      kept: [
+        judged(votes),
+      ],
+    }), TRUE_CASE).judged[0].errors).toEqual(new Map([
+      ['reachability', false],
+      ['impact', false],
+      ['defenses', true],
+    ]))
+  })
+
+  it('judges a finding left unreviewed or discarded by the label too, and leaves a result with no verdict with no lens to err', () => {
+    expect(scoreJudgment(resultWith({
+      discarded: [
+        judged([
+          ['reachability', false],
+          ['impact', false],
+        ]),
+      ],
+    }), TRUE_CASE).judged[0].errors).toEqual(new Map([
+      ['reachability', true],
+      ['impact', true],
+    ]))
+    expect(scoreJudgment(resultWith({
+      unreviewed: [
+        judged([
+          ['reachability', true],
+          ['impact', null],
+        ]),
+      ],
+    }), FALSE_CASE).judged[0].errors).toEqual(new Map([
+      ['reachability', true],
+    ]))
+    expect(scoreJudgment(resultWith({}), FALSE_CASE).judged).toEqual([])
   })
 })
 

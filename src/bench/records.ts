@@ -1,7 +1,8 @@
 /**
  * The two files of a bench run directory, as data: `run.json`, which holds what makes the run one run
- * (the quorum version, the suite's name and two hashes, the salt, and the fingerprints of its configurations),
- * and `results.jsonl`, which holds one line per review. Both are read as untrusted: another run or a
+ * (the quorum version, the suite's name and two hashes, the salt, and the fingerprints of its configurations,
+ * and, for a panel suite's run, its kind), and `results.jsonl`, which holds one line per review, or, in a panel
+ * suite's run, one line per judgment, the same line with its `arm` after its `trial`. Both are read as untrusted: another run or a
  * person may have written them, so each is parsed with `JSON.parse` and a strict schema at every level,
  * and anything the schema does not describe is refused. The result's schema is the core's (`resultSchema`),
  * shared with `readResult`; its comment says what it drops and why.
@@ -15,6 +16,8 @@ import { z } from 'zod'
 import { resultSchema, usageSchema } from '../core/result-schema.ts'
 import { inertJsonLine } from '../core/sanitize.ts'
 import type { QuorumResult, Usage } from '../core/types.ts'
+import { ARMS } from './panel.ts'
+import type { Arm } from './panel.ts'
 import { MAX_TRIALS, SUITE_ID } from './suite.ts'
 
 /** The `format` of the run file this quorum writes and reads. */
@@ -49,6 +52,8 @@ export interface RunSuite {
 /** What `run.json` holds. */
 export interface RunFile {
   readonly format: 2
+  /** `panel` for the run of a panel suite; absent for a patch suite's, whose `run.json` holds no such field. */
+  readonly kind?: 'panel'
   /** The version of the quorum that began the run. */
   readonly quorum: string
   readonly suite: RunSuite
@@ -57,7 +62,7 @@ export interface RunFile {
   readonly configurations: readonly RunConfiguration[]
 }
 
-/** What every line of `results.jsonl` holds of a review, as the bench saw it, whatever came back. */
+/** What every line of `results.jsonl` holds of a review or a judgment, as the bench saw it, whatever came back. */
 interface RecordFacts {
   readonly fingerprint: string
   /** The id of the suite's case. */
@@ -79,14 +84,25 @@ export type ResultRecord = RecordFacts & { readonly result: QuorumResult }
 /** What one line of `results.jsonl` holds: every review is recorded with its result. */
 export type ReviewRecord = ResultRecord
 
+/**
+ * What one line of a panel suite's `results.jsonl` holds: a review's record with the `arm` the judgment was made under
+ * after its `trial`, and the result of `Quorum.judge`, which holds its verdicts as a review's does.
+ */
+export type JudgmentRecord = RecordFacts & { readonly arm: Arm, readonly result: QuorumResult }
+
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
 const identifier = z.string().max(MAX_ID).regex(SUITE_ID)
 const count = z.int().min(0)
 
-const facts = {
+/** What names a record, which an arm follows in a judgment's. */
+const identity = {
   fingerprint: digest,
   case: identifier,
   trial: z.int().min(1).max(MAX_TRIALS),
+}
+
+/** What was measured, which the result follows. */
+const measures = {
   latencyMs: count,
   calls: count,
   failedCalls: count,
@@ -94,14 +110,30 @@ const facts = {
   costComplete: z.boolean(),
 }
 
-/** A record is strict: a line with a field the schema does not describe, or with no result, is refused. */
-const recordSchema: z.ZodType<ReviewRecord> = z.strictObject({ ...facts, result: resultSchema })
-  .refine(({ calls, failedCalls }) => failedCalls <= calls)
+const failedWithinCalls = ({ calls, failedCalls }: Pick<RecordFacts, 'calls' | 'failedCalls'>): boolean => failedCalls <= calls
+
+/** A record is strict: a line with a field the schema does not describe, or with no result, is refused: a judgment's, which holds an `arm`, among them. */
+const recordSchema: z.ZodType<ReviewRecord> = z.strictObject({
+  ...identity,
+  ...measures,
+  result: resultSchema,
+})
+  .refine(failedWithinCalls)
+
+/** A judgment's record is as strict, and holds an `arm` a review's does not: a review's line, with none, is refused. */
+const judgmentSchema: z.ZodType<JudgmentRecord> = z.strictObject({
+  ...identity,
+  arm: z.enum(ARMS),
+  ...measures,
+  result: resultSchema,
+})
+  .refine(failedWithinCalls)
 
 const hash = z.string().regex(/^sha256:[0-9a-f]{64}$/)
 
 const runFileSchema: z.ZodType<RunFile> = z.strictObject({
   format: z.literal(RUN_FORMAT),
+  kind: z.literal('panel').optional(),
   quorum: z.string().min(1).max(MAX_QUORUM_VERSION),
   suite: z.strictObject({
     name: identifier,
@@ -133,14 +165,24 @@ export function reviewKey(fingerprint: string, caseId: string, trial: number): s
   return JSON.stringify([fingerprint, caseId, trial])
 }
 
-/** One line of `results.jsonl`: the record as inert JSON, on one line, and a line break. */
-export function recordLine(record: ReviewRecord): string {
+/** The key of a planned judgment: the fingerprint, the case, the trial and the arm, as a JSON array. */
+export function judgmentKey(fingerprint: string, caseId: string, trial: number, arm: Arm): string {
+  return JSON.stringify([fingerprint, caseId, trial, arm])
+}
+
+/** One line of `results.jsonl`: the record, a review's or a judgment's, as inert JSON, on one line, and a line break. */
+export function recordLine(record: ReviewRecord | JudgmentRecord): string {
   return `${inertJsonLine(record)}\n`
 }
 
-/** The record a line of `results.jsonl` holds (without its line break), or undefined when the line is no record of this format. */
+/** The review's record a line of `results.jsonl` holds (without its line break), or undefined when the line is no record of this format: a judgment's line, which holds an `arm`, is none. */
 export function parseRecord(line: string): ReviewRecord | undefined {
   return parseWith(recordSchema, line)
+}
+
+/** The judgment's record a line of a panel run's `results.jsonl` holds (without its line break), or undefined when the line is none: a review's line, with no `arm`, and a line of an arm this quorum does not know are none. */
+export function parseJudgment(line: string): JudgmentRecord | undefined {
+  return parseWith(judgmentSchema, line)
 }
 
 /** The run file `text` holds, or undefined when it is no run file of this format. */

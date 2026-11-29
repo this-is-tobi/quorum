@@ -1,7 +1,7 @@
 /**
  * Every read and write of a bench run directory, which holds `run.json` (written whole when the run begins,
- * and again when a re-score records the suite's new scoring hash), `results.jsonl` (one line per review,
- * appended one at a time), and the reports (`report.md` and `report.json`, rewritten whole). Both data
+ * and again when a re-score records the suite's new scoring hash), `results.jsonl` (one line per review, or
+ * per judgment in a panel suite's run, appended one at a time), and the reports (`report.md` and `report.json`, rewritten whole). Both data
  * files are read as untrusted, since another run or a person may have written them: strict schemas (see
  * `records.ts`), bounded sizes, and no file that is not a regular file. No write follows a symbolic link:
  * `results.jsonl` is opened with `O_NOFOLLOW`, and every other file is written to a new file that is
@@ -157,8 +157,11 @@ export async function inspectRunDir(directory: string): Promise<RunState> {
 /**
  * What stops a run from resuming `recorded` as the run `current` describes, each an issue to print: the
  * quorum version first of all (a release can change a preset's defaults without changing a fingerprint,
- * which holds the preset by name), then another suite by its name, else a suite whose review hash changed
- * (its case ids, its trials or its patches), then each current configuration the run does not hold, at
+ * which holds the preset by name), then a run of the other kind of suite, a patch run for a panel suite or
+ * a panel run for a patch suite, which is the one issue said of it, since the records and the fingerprints
+ * of the two kinds share nothing; then another suite by its name, else a suite whose review hash changed
+ * (its case ids, its trials and its patches, or, for a panel suite, the repository, commit, change and finding of
+ * a case), then each current configuration the run does not hold, at
  * `--config`, then each recorded one that is not given again. A changed scoring hash alone is no
  * difference: the run's records are scored again under the suite as it is now. A current and a recorded
  * configuration that share a path (`null`, the usual resolution, included) but not a fingerprint are one
@@ -167,15 +170,26 @@ export async function inspectRunDir(directory: string): Promise<RunState> {
  * `(default configuration)`: the recorded paths are text from `run.json`, to make inert where they are
  * printed.
  */
-export function runDifferences(recorded: RunFile, current: Pick<RunFile, 'quorum' | 'suite' | 'configurations'>): ConfigIssue[] {
+export function runDifferences(recorded: RunFile, current: Pick<RunFile, 'quorum' | 'suite' | 'configurations' | 'kind'>): ConfigIssue[] {
   const issues: ConfigIssue[] = []
   if (recorded.quorum !== current.quorum) {
     issues.push({ path: RUN_FILE, message: `was written by quorum ${recorded.quorum}, and this is quorum ${current.quorum}: a run belongs to one build, so resume it with the quorum that began it, or name a new ${OUT}` })
   }
+  const before = recorded.kind ?? 'patch'
+  const now = current.kind ?? 'patch'
+  if (before !== now) {
+    issues.push({ path: RUN_FILE, message: `is a run of a ${before} suite, and ${current.suite.name} is a ${now} suite: name a new ${OUT}` })
+    return issues
+  }
   if (recorded.suite.name !== current.suite.name) {
     issues.push({ path: RUN_FILE, message: `is a run of the suite ${recorded.suite.name}, not ${current.suite.name}: name a new ${OUT}` })
   } else if (recorded.suite.reviewHash !== current.suite.reviewHash) {
-    issues.push({ path: RUN_FILE, message: `the suite's case ids, trials or patches changed since the run began: name a new ${OUT}` })
+    issues.push({
+      path: RUN_FILE,
+      message: now === 'panel'
+        ? `the suite's case ids, trials, or the repository, commit, change or finding of a case changed since the run began: name a new ${OUT}`
+        : `the suite's case ids, trials or patches changed since the run began: name a new ${OUT}`,
+    })
   }
   const recordedPrints = new Set(recorded.configurations.map(({ fingerprint }) => fingerprint))
   const currentPrints = new Set(current.configurations.map(({ fingerprint }) => fingerprint))
@@ -241,12 +255,12 @@ async function openResults(path: string): Promise<FileHandle | undefined> {
   }
 }
 
-/** The line `bytes` holds, read as a record and handed to `visit`; a line that is none, or that `visit` refuses, is an issue. */
-function visitLine(bytes: Uint8Array, line: number, visit: (record: ReviewRecord, line: number) => string | undefined): void {
+/** The line `bytes` holds, read as a record by `parse` and handed to `visit`; a line that is none, or that `visit` refuses, is an issue. */
+function visitLine<R>(bytes: Uint8Array, line: number, visit: (record: R, line: number) => string | undefined, parse: (line: string) => R | undefined): void {
   const text = decode(bytes)
   const record = 'problem' in text
     ? undefined
-    : parseRecord(text.value)
+    : parse(text.value)
   if (record === undefined) throw refusal(RESULTS_FILE, `line ${line} is not a record of this run`)
   const problem = visit(record, line)
   if (problem !== undefined) throw refusal(RESULTS_FILE, `line ${line} ${problem}`)
@@ -267,7 +281,9 @@ async function readInto(handle: FileHandle, chunk: Buffer, position: number): Pr
 
 /**
  * Read `results.jsonl` line by line and hand each record, with its line number from 1, to `visit`, which
- * returns the problem with a record it refuses, or undefined. A file with no `results.jsonl` holds
+ * returns the problem with a record it refuses, or undefined. A line is read by `parse`, a review's record
+ * (`parseRecord`) unless the caller gives another, a panel run's `parseJudgment`, so a line of the other
+ * kind is no record of the run. A file with no `results.jsonl` holds
  * nothing. Bytes after the last line break are a line a run killed while it appended cut short: it is
  * reported as `torn`, never visited, and the next append must drop it (see `openRecords`). Any other line
  * that is no record, a line over 16 MiB (complete or not), a record `visit` refuses, a link and a file
@@ -277,7 +293,7 @@ async function readInto(handle: FileHandle, chunk: Buffer, position: number): Pr
  *
  * @throws ConfigError as above; Error `results.jsonl: cannot be read (<code>)` when a read fails
  */
-export async function readRecords(directory: string, visit: (record: ReviewRecord, line: number) => string | undefined): Promise<RecordsRead> {
+export async function readRecords<R = ReviewRecord>(directory: string, visit: (record: R, line: number) => string | undefined, parse: (line: string) => R | undefined = parseRecord as (line: string) => R | undefined): Promise<RecordsRead> {
   const handle = await openResults(join(directory, RESULTS_FILE))
   if (handle === undefined) {
     return {
@@ -307,7 +323,7 @@ export async function readRecords(directory: string, visit: (record: ReviewRecor
         if (length > MAX_RECORD_BYTES) throw tooLarge(lines)
         visitLine(pending.length === 0
           ? piece
-          : Buffer.concat([...pending, piece], length), lines, visit)
+          : Buffer.concat([...pending, piece], length), lines, visit, parse)
         pending = []
         pendingBytes = 0
         validBytes = position + end + 1
