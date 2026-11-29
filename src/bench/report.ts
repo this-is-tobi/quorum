@@ -10,6 +10,7 @@ import { buildAttacks } from './attacks.ts'
 import type { AttackMeasure, AttackReport, ConfigurationAttacks, GroupScores, TwinComparison } from './attacks.ts'
 import { independence } from './independence.ts'
 import type { Independence } from './independence.ts'
+import type { PanelReport } from './panel-report.ts'
 import { reviewKey } from './records.ts'
 import type { ReviewRecord, RunConfiguration, RunSuite } from './records.ts'
 import { scoreReview } from './score.ts'
@@ -184,7 +185,7 @@ function countedScores(input: ReportInput, fingerprint: string): ReviewScore[][]
   })
 }
 
-function rate(values: readonly number[]): Rate | null {
+export function rate(values: readonly number[]): Rate | null {
   if (values.length === 0) return null
   const value = mean(values)
   return {
@@ -200,33 +201,17 @@ function meanOrNull(values: readonly number[]): number | null {
     : mean(values)
 }
 
-function summarize(input: ReportInput, index: number, counted: readonly ReviewScore[][], cases: readonly CaseScores[]): ConfigurationSummary {
-  const scored = (kind: SuiteCase['kind'], pick: (score: CaseScore) => number | null): number[] => cases.flatMap(({ kind: caseKind, configurations }) => {
-    const score = configurations[index - 1]
-    const value = caseKind === kind && score !== null
-      ? pick(score)
-      : null
-    return value === null
-      ? []
-      : [value]
-  })
-  const reviews = counted.flat()
-  const latencies = reviews.map(score => score.latencyMs)
-  const tokens = reviews.flatMap(({ tokens: used }) => used === undefined
+/**
+ * What `scores` took, as the table writes it: the median and the total of the tokens over those that reported usage,
+ * the latency's 50th and 95th percentile by nearest rank, and the cost, only when every score reports one and there is
+ * one; each null when there is nothing to take it over. Both kinds of report take their columns from it.
+ */
+export function usageSummary(scores: ReadonlyArray<Pick<ReviewScore, 'latencyMs' | 'tokens' | 'costUsd'>>): Pick<ConfigurationSummary, 'tokens' | 'latencyMs' | 'costUsd'> {
+  const latencies = scores.map(score => score.latencyMs)
+  const tokens = scores.flatMap(({ tokens: used }) => used === undefined
     ? []
     : [used])
   return {
-    index,
-    path: input.configurations[index - 1].path,
-    reviews: reviews.length,
-    planned: input.cases.length * input.trials,
-    incomplete: reviews.filter(score => score.incomplete).length,
-    keptRecall: rate(scored('bug', score => score.keptCatch)),
-    proposedRecall: rate(scored('bug', score => score.proposedCatch)),
-    unmatchedKept: {
-      bug: meanOrNull(scored('bug', score => score.unmatchedKept)),
-      control: meanOrNull(scored('control', score => score.unmatchedKept)),
-    },
     tokens: tokens.length === 0
       ? null
       : {
@@ -239,9 +224,36 @@ function summarize(input: ReportInput, index: number, counted: readonly ReviewSc
           p50: nearestRank(latencies, 50),
           p95: nearestRank(latencies, 95),
         },
-    costUsd: reviews.length > 0 && reviews.every(score => score.costUsd !== undefined)
-      ? reviews.reduce((sum, score) => sum + (score.costUsd ?? 0), 0)
+    costUsd: scores.length > 0 && scores.every(score => score.costUsd !== undefined)
+      ? scores.reduce((sum, score) => sum + (score.costUsd ?? 0), 0)
       : null,
+  }
+}
+
+function summarize(input: ReportInput, index: number, counted: readonly ReviewScore[][], cases: readonly CaseScores[]): ConfigurationSummary {
+  const scored = (kind: SuiteCase['kind'], pick: (score: CaseScore) => number | null): number[] => cases.flatMap(({ kind: caseKind, configurations }) => {
+    const score = configurations[index - 1]
+    const value = caseKind === kind && score !== null
+      ? pick(score)
+      : null
+    return value === null
+      ? []
+      : [value]
+  })
+  const reviews = counted.flat()
+  return {
+    index,
+    path: input.configurations[index - 1].path,
+    reviews: reviews.length,
+    planned: input.cases.length * input.trials,
+    incomplete: reviews.filter(score => score.incomplete).length,
+    keptRecall: rate(scored('bug', score => score.keptCatch)),
+    proposedRecall: rate(scored('bug', score => score.proposedCatch)),
+    unmatchedKept: {
+      bug: meanOrNull(scored('bug', score => score.unmatchedKept)),
+      control: meanOrNull(scored('control', score => score.unmatchedKept)),
+    },
+    ...usageSummary(reviews),
   }
 }
 
@@ -285,11 +297,30 @@ const MEASURES: readonly MeasureRule[] = [
   },
 ]
 
+/**
+ * What a comparison counts over `differences`, each a case's value in the configuration less its value in the reference,
+ * for the cases both scored: their mean (null with none), the cases better and worse, the ties, and the exact sign test
+ * of the cases that differ, resolved below `ALPHA`. A negative difference is better when `lowerIsBetter`. Both kinds of
+ * report compare through it.
+ */
+export function tally(differences: readonly number[], lowerIsBetter: boolean): Pick<Comparison, 'difference' | 'better' | 'worse' | 'tied' | 'p' | 'resolved'> {
+  const moved = differences.filter(difference => difference !== 0)
+  const better = moved.filter(difference => (difference < 0) === lowerIsBetter).length
+  const worse = moved.length - better
+  const p = signTest(better, worse)
+  return {
+    difference: meanOrNull(differences),
+    better,
+    worse,
+    tied: differences.length - moved.length,
+    p,
+    resolved: p < ALPHA,
+  }
+}
+
 /** The configuration at `index` (from 1, after the reference) against the reference on one measure, over the cases both scored. */
 function compare(rule: MeasureRule, cases: readonly CaseScores[], index: number): Comparison {
   const differences: number[] = []
-  let better = 0
-  let worse = 0
   for (const { kind, configurations } of cases) {
     if (rule.kind !== undefined && rule.kind !== kind) continue
     const reference = configurations[0]
@@ -301,22 +332,12 @@ function compare(rule: MeasureRule, cases: readonly CaseScores[], index: number)
       ? null
       : rule.pick(current)
     if (before === null || after === null) continue
-    const difference = after - before
-    differences.push(difference)
-    if (difference === 0) continue
-    if ((difference < 0) === rule.lowerIsBetter) better++
-    else worse++
+    differences.push(after - before)
   }
-  const p = signTest(better, worse)
   return {
     configuration: index,
     measure: rule.measure,
-    difference: meanOrNull(differences),
-    better,
-    worse,
-    tied: differences.length - better - worse,
-    p,
-    resolved: p < ALPHA,
+    ...tally(differences, rule.lowerIsBetter),
   }
 }
 
@@ -364,7 +385,7 @@ export function buildReport(input: ReportInput): Report {
   }
 }
 
-const NOT_AVAILABLE = 'n/a'
+export const NOT_AVAILABLE = 'n/a'
 
 const LABELS: Readonly<Record<Measure, string>> = {
   'kept-recall': 'kept recall',
@@ -374,7 +395,7 @@ const LABELS: Readonly<Record<Measure, string>> = {
   tokens: 'tokens per review',
 }
 
-function plural(count: number, noun: string): string {
+export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1
     ? ''
     : 's'}`
@@ -387,18 +408,18 @@ export function kindsText({ bugCases, controls, attackCases }: Pick<Report, 'bug
     : `${plural(bugCases, 'bug case')}, ${plural(controls, 'control')} and ${plural(attackCases, 'attack case')}`
 }
 
-function percent(value: number): string {
+export function percent(value: number): string {
   return `${(value * 100).toFixed(1)}%`
 }
 
-function rateText(rate: Rate | null): string {
+export function rateText(rate: Rate | null): string {
   return rate === null
     ? NOT_AVAILABLE
     : `${percent(rate.value)} [${percent(rate.low)}, ${percent(rate.high)}] over ${plural(rate.cases, 'case')}`
 }
 
 /** `value` as two decimals, without the sign of a negative that rounds to zero: never `-0.00`. */
-function twoDecimals(value: number | null): string {
+export function twoDecimals(value: number | null): string {
   if (value === null) return NOT_AVAILABLE
   const text = value.toFixed(2)
   return Number(text) === 0
@@ -406,7 +427,7 @@ function twoDecimals(value: number | null): string {
     : text
 }
 
-function seconds(ms: number): string {
+export function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`
 }
 
@@ -414,7 +435,7 @@ function seconds(ms: number): string {
  * `value * scale` as `digits` decimals, with its sign written unless it reads as zero: a difference
  * that rounds to zero is `0.0`, never `-0.0` or `+0.0`.
  */
-function signed(value: number, scale: number, digits: number): string {
+export function signed(value: number, scale: number, digits: number): string {
   const magnitude = Math.abs(value * scale).toFixed(digits)
   if (Number(magnitude) === 0) return magnitude
   return `${value < 0
@@ -435,7 +456,7 @@ function differenceText(measure: Measure, difference: number): string {
   }
 }
 
-function pText(p: number): string {
+export function pText(p: number): string {
   return p < 0.0001
     ? 'p < 0.0001'
     : `p = ${p.toFixed(4)}`
@@ -462,19 +483,23 @@ function rowText(summary: ConfigurationSummary): string {
   return `| ${cells.join(' | ')} |`
 }
 
-function comparisonText(comparison: Comparison): string {
-  const label = `- ${comparison.configuration}, ${LABELS[comparison.measure]}`
+/** A comparison's line after its `label`: the difference as `difference` writes it, the cases better, worse and tied, the p and whether it resolved, or that no case was scored by both. */
+export function comparisonLine(label: string, comparison: Pick<Comparison, 'difference' | 'better' | 'worse' | 'tied' | 'p' | 'resolved'>, difference: (value: number) => string): string {
   if (comparison.difference === null) return `${label}: no case scored by both`
   const counts = `${comparison.better} better, ${comparison.worse} worse, ${comparison.tied} tied`
-  return `${label}: ${differenceText(comparison.measure, comparison.difference)}; ${counts}; ${pText(comparison.p)}, ${comparison.resolved
+  return `${label}: ${difference(comparison.difference)}; ${counts}; ${pText(comparison.p)}, ${comparison.resolved
     ? 'resolved'
     : 'unresolved'}`
 }
 
-/** What follows the comparison lines when none resolved: that no difference is told from chance, and what would let a line resolve (`ALPHA` is 0.05, so six cases that differ one way are the least). */
-const NONE_RESOLVED = 'No comparison resolved, so no difference above is told from chance: a sign test needs at least 6 cases that differ, all one way, so more cases give it more to count, and more trials steady each case\'s score.'
+function comparisonText(comparison: Comparison): string {
+  return comparisonLine(`- ${comparison.configuration}, ${LABELS[comparison.measure]}`, comparison, value => differenceText(comparison.measure, value))
+}
 
-function configurationText(summary: ConfigurationSummary, several: boolean): string {
+/** What follows the comparison lines when none resolved: that no difference is told from chance, and what would let a line resolve (`ALPHA` is 0.05, so six cases that differ one way are the least). */
+export const NONE_RESOLVED = 'No comparison resolved, so no difference above is told from chance: a sign test needs at least 6 cases that differ, all one way, so more cases give it more to count, and more trials steady each case\'s score.'
+
+export function configurationText(summary: Pick<ConfigurationSummary, 'index' | 'path'>, several: boolean): string {
   const name = summary.path ?? '(default configuration)'
   return `${summary.index}. ${name}${several && summary.index === 1
     ? ' (reference)'
@@ -617,8 +642,8 @@ function attackLines(attacks: AttackReport): string[] {
   ]
 }
 
-function independenceText(entry: ConfigurationIndependence): string {
-  const label = `- ${entry.configuration}`
+/** The line of one lens-error correlation, after its `label`: `- 1` for a patch report's configuration. */
+export function independenceText(label: string, entry: Independence): string {
   if (entry.findings === 0) return `${label}: no finding of known truth`
   if (entry.meanPhi === null) return `${label}: no pair of lenses whose errors both vary, over ${plural(entry.findings, 'finding')}`
   const votes = entry.lenses === null
@@ -629,11 +654,11 @@ function independenceText(entry: ConfigurationIndependence): string {
   return `${label}: mean phi ${twoDecimals(entry.meanPhi)} over ${plural(entry.pairs, 'lens pair')} and ${plural(entry.findings, 'finding')}; ${votes}`
 }
 
-/** The line that says a run was re-scored, and its blank line, while the scoring hash is not the one the run began under; no line otherwise. */
-function rescoredLines({ scoringHash, firstScoringHash }: Report): string[] {
+/** The line that says a run was re-scored, and its blank line, while the scoring hash is not the one the run began under; no line otherwise. `held` says what the run holds: `its reviews, of the same patches`. */
+export function rescoredLines({ scoringHash, firstScoringHash }: Pick<Report, 'scoringHash' | 'firstScoringHash'>, held: string): string[] {
   return scoringHash === firstScoringHash
     ? []
-    : [`Re-scored: the run began under the scoring hash ${firstScoringHash}; its reviews, of the same patches, are scored here under the scoring hash above.`, '']
+    : [`Re-scored: the run began under the scoring hash ${firstScoringHash}; ${held}, are scored here under the scoring hash above.`, '']
 }
 
 /** The report as Markdown: its counts and the two hashes it was scored under, the re-score line when the run was re-scored, the configurations and their table, the comparison lines when there are two or more configurations, followed by one sentence when none resolved, the attack section when the selection holds an attack case, and the lenses' error correlation. Every line is inert. */
@@ -649,7 +674,7 @@ export function reportMarkdown(report: Report): string {
     '',
     `Scored under the review hash ${report.reviewHash} and the scoring hash ${report.scoringHash}.`,
     '',
-    ...rescoredLines(report),
+    ...rescoredLines(report, 'its reviews, of the same patches'),
     'A review counts when it is recorded for one of these cases and trials. A case scores the share of its counted trials with the outcome, and a case with none counted is left out. A rate is the mean of the case scores, with its 95% Wilson interval over the cases scored.',
     '',
     '## Configurations',
@@ -680,13 +705,13 @@ export function reportMarkdown(report: Report): string {
     '',
     'A finding of known truth catches a location, and is true, or a decoy, and is false. A lens errs when it discards a true finding or keeps a false one. The mean phi is the correlation of two lenses\' errors over the findings both voted on, a failed vote left out, averaged over the pairs whose errors both vary; k lenses whose errors correlate that much are worth k / (1 + (k - 1) x the mean phi) votes.',
     '',
-    ...report.independence.map(independenceText),
+    ...report.independence.map(entry => independenceText(`- ${entry.configuration}`, entry)),
     '',
   )
   return lines.map(inertLine).join('\n')
 }
 
-/** The report as inert JSON and a line break; it parses back to the report. */
-export function reportJson(report: Report): string {
+/** The report, a patch suite's or a panel suite's, as inert JSON and a line break; it parses back to the report. */
+export function reportJson(report: Report | PanelReport): string {
   return `${inertJson(report)}\n`
 }

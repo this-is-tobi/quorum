@@ -743,6 +743,71 @@ The arms have a code word, which `results.jsonl` holds, and a word, which the re
 
 It leaves out whatever only the finder reads: the research provider, the research prompt, the `doNotReport` text and the profile's `do-not-report` documents, a profile's `maxFindings` and the config's, `findingsCap` and `partTokens`. It leaves out, as a patch fingerprint does, `maxScannerIssues` and the `testCoverage` of a profile and of a lens: `best-practices` is held less its `testCoverage`. So two configurations that differ only in what the finder does are one configuration for a panel suite, and are refused as duplicates, the way two configurations that resolve alike are for a patch suite. The form holds a provider's every field, a credential in a header or a query included, so it is only ever hashed: `run.json` holds the fingerprints and never the settings, and [The fingerprint](#the-fingerprint) says why it is still kept readable by its owner only.
 
+### Reading a panel report
+
+A panel report is written as `report.md`, with the same numbers as `report.json`, and read as [the report of a patch run](#reading-the-report) is: the counts and the two hashes first, then each configuration's arms in one table, the arms paired, the configurations compared when there are several, and the lenses' error correlation. A run re-scored since it began has the one more line a patch run has ([Re-scoring](#re-scoring)), which says its judgments, of the same findings, are scored under the scoring hash above: the review hash, which holds what a judgment reads, did not move. This excerpt is made up, to show the shape, and no run produced it: five cases, three true and two false, one trial.
+
+```text
+# quorum bench: findings
+
+quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms off and off again.
+
+| Configuration | Arm | Judgments | True kept | False kept | Unreviewed | Incomplete | Tokens per judgment, median / total | Latency, p50 / p95 | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | off | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |
+| 1 | off again | 5 of 5 | 33.3% [6.1%, 79.2%] over 3 cases | 100.0% [34.2%, 100.0%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |
+
+## Paired arms
+
+- 1, off again against off, true findings: -33.3 points [-71.8, +31.6]; 1 lost, 0 gained, 2 tied; p = 1.0000, mid-p 0.5000
+- 1, off again against off, false findings: +50.0 points [-27.3, +90.5]; 0 cleared, 1 newly kept, 1 tied; p = 1.0000, mid-p 0.5000
+```
+
+**The table** has a row for each configuration and each arm. A judgment is a case, a trial and an arm, and the columns are the patch table's, with the rates the panel's own:
+
+| Column | What it holds |
+| --- | --- |
+| Judgments | The judgments recorded for the selected cases, trials and arms, of those planned: the cases times the trials, for one arm |
+| True kept | The share of the true cases whose finding the panel kept, with its 95% Wilson interval and the number of cases it is over: higher is better |
+| False kept | The share of the false cases whose finding the panel kept, its false alarms, with its interval: lower is better. It reads `n/a` when the selection holds no false case |
+| Unreviewed | The judgments whose verdict is unreviewed: failed votes could have lifted the finding to a level, so the panel neither kept nor discarded it |
+| Incomplete | The judgments with a gap or an unreviewed verdict |
+| Tokens, Latency, Cost | As the patch table writes them, over the judgments of the row |
+
+**True kept and false kept.** A case scores, in each arm, the share of its counted trials whose panel kept its finding. The rate of a row is the mean of those scores over the true cases, and over the false cases, so a case counts once however many trials it has, and the interval is over the cases, as [The interval](#the-interval) says: it narrows as the suite grows, and not with more trials. A panel that keeps everything has a true kept of 100% and a false kept of 100%, so read the two together.
+
+**Why an unreviewed judgment is left out.** Its verdict is neither a keep nor a discard, so counting it either way would move a rate by an answer the panel never gave. It is left out of its case's score, and the case scores over its other trials. It shows in the Unreviewed and Incomplete columns, and a case with no counted trial in an arm is left out of that arm's rates and of the pairs that arm is in.
+
+**The paired lines.** For each configuration, one line for the true findings and one for the false ones sets `off again` against `off` on the cases both arms scored:
+
+- **The difference** is `off again`'s rate less `off`'s, in points, with the 95% interval beside it.
+- **The counts** are the cases whose score fell, rose or tied. For true findings a case that fell is **lost**, and one that rose **gained**; for false findings a case that fell is **cleared**, and one that rose **newly kept**. A rate can move with no case moving much, so the counts say how many cases it moved on.
+- **p** is the exact two-sided sign test over the cases that moved, ties left out. **mid-p** is that p less the probability of the split observed, so it is never above the p and is the less conservative of the two. With few cases that moved the exact p cannot go low: one case that moved gives p = 1.0000 and mid-p 0.5000, so the mid-p is written beside it, to say how the split stands. Neither is a verdict by itself, and a line with no case scored in both arms reads `no case scored in both arms`.
+
+**The noise floor.** `off again` judges each finding twice with nothing changed, so its lines are the panel's own noise: how far a rate moves by chance alone. A change to the panel is an effect only where it moves a rate by more than that, and its interval clears the floor's. **An interval that holds 0** is one whose range of differences includes no difference at all: the cases do not tell the change from none. A floor whose every case tied still has a width, `0.0 points [-65.8, +65.8]` over two cases, and never `[0.0, 0.0]`: with nothing seen to move, two cases are too few to rule a large difference out. It narrows with more cases.
+
+**A provider's cache of replies.** Both arms send requests built alike, digest for digest, but every fence carries a nonce of its own, so the bytes of two such requests differ. A cache keyed on a request's exact bytes never answers `off again` from `off`. One that matches requests by their content less such markers, a semantic cache, can: it gives `off again` the first arm's answers, and the floor reads zero. A floor of exactly 0 over many cases, every case tied, means such a cache or a deterministic model, and it does not then measure the noise a panel has when it samples.
+
+**Newcombe's interval, and several trials.** The interval is Newcombe's method 10 for a difference of two paired rates, which joins the two arms' Wilson intervals through the correlation of their scores, with a continuity correction. With one trial each score is 0 or 1 and this is the method as published. With several trials the case stays the unit: a case's trials are averaged first, and the same method runs over the cases' mean scores, never over the trials as if they were independent cases. That form is closed, so a re-scored run gives the same numbers, and it leans wide for a fractional score, which keeps the error on the side of not claiming an effect.
+
+**The comparisons with the reference.** With two configurations or more, each configuration after the first gets, in each arm, a line for true kept and one for false kept, as [The comparison lines](#the-comparison-lines) describe: the cases both scored, the mean difference, the cases better, worse and tied, and an exact sign test, resolved when p is below 0.05. A higher true kept is better and a lower false kept is better. Each line is its own test, and a sentence follows when none resolved, as it does for a patch run.
+
+**The inter-voter error correlation.** Every finding of a panel suite is of known truth, a true case's finding true and a false case's false, so each configuration and arm gets a line of [the lenses' error correlation](#the-inter-voter-error-correlation), over the judgments of the arm, whatever their profile.
+
+**`report.json`** holds the same numbers, as fractions from 0 to 1 and never as percentages, and never text a model wrote:
+
+| Field | Holds |
+| --- | --- |
+| `kind` | `panel`: a patch report's `report.json` has no `kind` |
+| `suite`, `quorum`, `reviewHash`, `scoringHash`, `firstScoringHash`, `trials` | As a patch report's |
+| `arms` | The arms of the run, by code word: `off`, `off-again` |
+| `trueCases`, `falseCases` | The selected cases of each label |
+| `configurations` | Each configuration's `index`, `path` and `arms`: for each arm its `arm`, `judgments`, `planned`, `trueKept` and `falseKept` (each `{ value, low, high, cases }`, or `null`), `unreviewed`, `incomplete`, `tokens`, `latencyMs` and `costUsd` |
+| `paired` | The paired lines: `configuration`, `compared`, `reference`, `label`, `cases`, `difference`, `low`, `high` (`null` with no case), `lower`, `higher`, `tied`, `p` and `midP` |
+| `comparisons` | The comparisons with the reference: `configuration`, `arm`, `measure` (`true-kept` or `false-kept`), `difference`, `better`, `worse`, `tied`, `p` and `resolved` |
+| `cases` | Each case's `id` and `label`, and for each configuration its score in each arm by code word, `{ recorded, counted, kept, incomplete, tokens }`, or `null` for an arm with no judgment: the inputs of every line |
+| `independence` | For each configuration and arm: `configuration`, `arm`, `findings`, `pairs`, `meanPhi`, `lenses` and `effectiveVotes` |
+
 ## Next
 
 [Reports for GitHub](./80-reports.md) — the summary a pull request or a job summary shows, written from the public view, and the formats that follow it.
