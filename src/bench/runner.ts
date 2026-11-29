@@ -1,8 +1,8 @@
 /**
- * The runner of a bench: it takes the planned reviews and runs each through a quorum of its own, at most
- * `jobs` at once, and hands every review that resolved to the caller as a record to write. It knows
- * nothing of the run directory, the report or the terminal: the caller gives it a way to write a line and
- * a callback to report to.
+ * The runner of a bench: it takes the planned reviews of a patch suite, or the planned judgments of a panel
+ * suite, and runs each through a quorum of its own, at most `jobs` at once, and hands every one that resolved
+ * to the caller as a record to write. It knows nothing of the run directory, the report or the terminal: the
+ * caller gives it a way to write a line and a callback to report to.
  */
 
 import type { Env } from '../config/env.ts'
@@ -10,13 +10,16 @@ import { fromConfig } from '../config/from-config.ts'
 import type { ResolvedConfig } from '../config/resolve.ts'
 import { createLimiter } from '../core/concurrency.ts'
 import type { EventSink } from '../core/ports.ts'
-import type { Usage } from '../core/types.ts'
+import type { Quorum, Usage } from '../core/types.ts'
+import { givenOf } from './panel.ts'
+import type { Arm, CaseChange, PanelSuite } from './panel.ts'
 import { MAX_RECORD_BYTES, recordLine } from './records.ts'
-import type { ResultRecord, ReviewRecord } from './records.ts'
+import type { JudgmentRecord, ResultRecord, ReviewRecord } from './records.ts'
 import type { Suite } from './suite.ts'
 
 const OVERSIZED_RECORD = 'its record is over the size a line of results.jsonl holds'
 const UNKNOWN_REVIEW = 'its case or its configuration is not in the run'
+const UNKNOWN_JUDGMENT = 'its case has no change read, or its configuration is not in the run'
 
 /** One planned review: a trial of a case with a configuration. */
 export interface BenchReview {
@@ -82,6 +85,41 @@ export function planReviews(options: { readonly trials: number, readonly cases: 
   return reviews
 }
 
+/** One planned judgment: a trial of a panel suite's case with a configuration, under an arm. */
+export interface BenchJudgment extends BenchReview {
+  readonly arm: Arm
+}
+
+/** What the runner reports of a judgment: it resolved and was recorded, or it failed. */
+export type JudgmentEvent
+  = | { readonly type: 'recorded', readonly judgment: BenchJudgment, readonly record: JudgmentRecord }
+    | { readonly type: 'failed', readonly judgment: BenchJudgment, readonly error: unknown }
+
+export interface RunJudgmentsOptions {
+  readonly suite: PanelSuite
+  /** The change each case's panel reads, by case id, as the validation read it: no clone is read during a run. */
+  readonly changes: ReadonlyMap<string, CaseChange>
+  readonly configurations: readonly RunnerConfiguration[]
+  readonly judgments: readonly BenchJudgment[]
+  /** At most this many judgments run at once. */
+  readonly jobs: number
+  /** What a `claude-code` provider's CLI inherits. */
+  readonly env: Env
+  readonly signal?: AbortSignal
+  /** Writes one line of `results.jsonl`; it throws when the write fails. */
+  readonly append: (line: string) => Promise<void>
+  readonly events: (event: JudgmentEvent) => void
+  /** The most a line may hold, its line break not counted, in bytes; `MAX_RECORD_BYTES` when left out. */
+  readonly maxRecordBytes?: number
+  /** Once the run's judgments have spent this many tokens, as each one's cap counts them, no judgment starts. No cap when left out. */
+  readonly maxRunTokens?: number
+}
+
+/** The judgments of a bench in the order they run: by trial from 1, then by case, then by configuration, then by arm. */
+export function planJudgments(options: { readonly trials: number, readonly cases: readonly string[], readonly configurations: number, readonly arms: readonly Arm[] }): BenchJudgment[] {
+  return planReviews(options).flatMap(planned => options.arms.map(arm => ({ ...planned, arm })))
+}
+
 /** What a review's `call` events add up to, and the sink that counts them. */
 function tallyCalls(): { readonly sink: EventSink, readonly counts: () => Pick<ResultRecord, 'calls' | 'failedCalls' | 'usage' | 'costComplete'> } {
   let calls = 0
@@ -115,6 +153,115 @@ function tallyCalls(): { readonly sink: EventSink, readonly counts: () => Pick<R
   }
 }
 
+/** What the loop of a run takes of its caller's options, whatever it runs. */
+type LoopOptions = Pick<RunReviewsOptions, 'jobs' | 'signal' | 'append' | 'maxRecordBytes' | 'maxRunTokens'>
+
+/** What the loop reports of one planned item, which the caller names as its own events do. */
+type LoopEvent<P, R>
+  = | { readonly type: 'recorded', readonly item: P, readonly record: R }
+    | { readonly type: 'failed', readonly item: P, readonly error: unknown }
+
+/**
+ * The loop of a run, which a review and a judgment share: `runOne` runs one planned item under the signal the loop joins, and counts the tokens of
+ * each of its `call` events through `spend`; `line` is the line of its record. The limiter, the abort, the token cap, the record's size, the append
+ * and the events are what `runReviews` says, and an item is a review or a judgment.
+ *
+ * @throws the error of the first `append` (or `report`) that threw
+ */
+async function runPlanned<P, R>(items: readonly P[], options: LoopOptions, runOne: (item: P, signal: AbortSignal, spend: (tokens: number) => void) => Promise<R>, line: (record: R) => string, events: (event: LoopEvent<P, R>) => void): Promise<RunReviewsOutcome> {
+  const { jobs, append, maxRecordBytes = MAX_RECORD_BYTES, maxRunTokens = Infinity } = options
+  const own = new AbortController()
+  const signal = options.signal === undefined
+    ? own.signal
+    : AbortSignal.any([options.signal, own.signal])
+  let recorded = 0
+  let failed = 0
+  let notRun = 0
+  let spent = 0
+  let stopped: { readonly error: unknown } | undefined
+
+  const stop = (error: unknown): void => {
+    stopped ??= { error }
+    own.abort()
+  }
+  const report = (event: LoopEvent<P, R>): void => {
+    try {
+      events(event)
+    } catch (error) {
+      stop(error)
+    }
+  }
+  const fail = (item: P, error: unknown): void => {
+    failed += 1
+    report({ type: 'failed', item, error })
+  }
+  const spend = (tokens: number): void => {
+    spent += tokens
+  }
+
+  async function settle(item: P): Promise<void> {
+    if (signal.aborted) return
+    if (spent >= maxRunTokens) {
+      notRun += 1
+      return
+    }
+    let record: R
+    let text: string
+    try {
+      record = await runOne(item, signal, spend)
+      text = line(record)
+    } catch (error) {
+      if (!signal.aborted) fail(item, error)
+      return
+    }
+    if (stopped !== undefined) return
+    if (Buffer.byteLength(text) - 1 > maxRecordBytes) {
+      fail(item, new Error(OVERSIZED_RECORD))
+      return
+    }
+    try {
+      await append(text)
+    } catch (error) {
+      stop(error)
+      return
+    }
+    recorded += 1
+    report({ type: 'recorded', item, record })
+  }
+
+  const limit = createLimiter(jobs)
+  await Promise.all(items.map(item => limit(() => settle(item))))
+  if (stopped !== undefined) throw stopped.error
+  return {
+    recorded,
+    failed,
+    notRun,
+    spent,
+    interrupted: options.signal?.aborted === true,
+  }
+}
+
+/**
+ * A quorum of its own for one run of `configuration`, built through `fromConfig` with an event sink of its own that adds each call's
+ * `spent` to the run's through `spend`, and what that run's record keeps of what was measured, which is read once the run settles.
+ */
+async function measuredQuorum(configuration: RunnerConfiguration, env: Env, spend: (tokens: number) => void): Promise<{ readonly quorum: Quorum, readonly facts: () => Pick<ResultRecord, 'latencyMs' | 'calls' | 'failedCalls' | 'usage' | 'costComplete'> }> {
+  const tally = tallyCalls()
+  const sink: EventSink = (event) => {
+    if (event.type === 'call') spend(event.spent)
+    tally.sink(event)
+  }
+  const quorum = await fromConfig(configuration.config, { env, events: sink })
+  const started = performance.now()
+  return {
+    quorum,
+    facts: () => ({
+      latencyMs: Math.round(performance.now() - started),
+      ...tally.counts(),
+    }),
+  }
+}
+
 /**
  * Run the planned reviews in the order given, at most `jobs` at once, and give the caller each review
  * that resolved as a record: `append` writes its line, then `events` reports it as `recorded`. A failed
@@ -143,100 +290,65 @@ function tallyCalls(): { readonly sink: EventSink, readonly counts: () => Pick<R
  * @throws the error of the first `append` (or `events`) that threw
  */
 export async function runReviews(options: RunReviewsOptions): Promise<RunReviewsOutcome> {
-  const { suite, configurations, reviews, jobs, env, append, events, maxRecordBytes = MAX_RECORD_BYTES, maxRunTokens = Infinity } = options
-  const own = new AbortController()
-  const signal = options.signal === undefined
-    ? own.signal
-    : AbortSignal.any([options.signal, own.signal])
+  const { suite, configurations, reviews, env, events } = options
   const patches = new Map(suite.cases.map(({ id, patch }) => [
     id,
     suite.patches.get(patch),
   ]))
-  let recorded = 0
-  let failed = 0
-  let notRun = 0
-  let spent = 0
-  let stopped: { readonly error: unknown } | undefined
-
-  const stop = (error: unknown): void => {
-    stopped ??= { error }
-    own.abort()
-  }
-  const report = (event: RunnerEvent): void => {
-    try {
-      events(event)
-    } catch (error) {
-      stop(error)
-    }
-  }
-  const fail = (review: BenchReview, error: unknown): void => {
-    failed += 1
-    report({ type: 'failed', review, error })
-  }
-
-  async function recordOf(review: BenchReview): Promise<ReviewRecord> {
+  return runPlanned(reviews, options, async (review, signal, spend) => {
     const configuration = configurations[review.configuration]
     const diff = patches.get(review.caseId)
     if (configuration === undefined || diff === undefined) throw new Error(UNKNOWN_REVIEW)
-    const tally = tallyCalls()
-    const sink: EventSink = (event) => {
-      if (event.type === 'call') spent += event.spent
-      tally.sink(event)
-    }
-    const quorum = await fromConfig(configuration.config, { env, events: sink })
-    const started = performance.now()
-    const facts = (): Omit<ResultRecord, 'result'> => ({
+    const { quorum, facts } = await measuredQuorum(configuration, env, spend)
+    const result = await quorum.review({ diff, send: configuration.config.send }, { signal })
+    return {
       fingerprint: configuration.fingerprint,
       case: review.caseId,
       trial: review.trial,
-      latencyMs: Math.round(performance.now() - started),
-      ...tally.counts(),
-    })
-    const result = await quorum.review({ diff, send: configuration.config.send }, { signal })
-    return {
       ...facts(),
       result,
     }
-  }
+  }, recordLine, event => events(event.type === 'recorded'
+    ? { type: 'recorded', review: event.item, record: event.record }
+    : { type: 'failed', review: event.item, error: event.error }))
+}
 
-  async function runOne(review: BenchReview): Promise<void> {
-    if (signal.aborted) return
-    if (spent >= maxRunTokens) {
-      notRun += 1
-      return
+/**
+ * Run the planned judgments of a panel suite as `runReviews` runs reviews: each judgment gets a quorum of its own, and judges its case's finding
+ * with its configuration's panel alone, through `Quorum.judge`, on the change the validation read (`changes`), so no clone is read during a run.
+ * It is recorded with its `arm`. A judgment that rejects, a `ProviderDownError` among them (no vote was cast, and a voter was found down), is
+ * `failed` and not recorded, so the next run runs it again, and so is one whose case has no change read. The abort, the token cap, the size of
+ * a record, a write that fails and an `events` that throws are as `runReviews` says.
+ *
+ * @throws the error of the first `append` (or `events`) that threw
+ */
+export async function runJudgments(options: RunJudgmentsOptions): Promise<RunReviewsOutcome> {
+  const { suite, changes, configurations, judgments, env, events } = options
+  const cases = new Map(suite.cases.map(entry => [entry.id, entry]))
+  return runPlanned(judgments, options, async (judgment, signal, spend) => {
+    const configuration = configurations[judgment.configuration]
+    const suiteCase = cases.get(judgment.caseId)
+    const change = changes.get(judgment.caseId)
+    if (configuration === undefined || suiteCase === undefined || change === undefined) throw new Error(UNKNOWN_JUDGMENT)
+    const { quorum, facts } = await measuredQuorum(configuration, env, spend)
+    const result = await quorum.judge({
+      diff: change.diff,
+      source: change.source,
+      leftOut: change.leftOut,
+      send: configuration.config.send,
+      findings: [
+        givenOf(suiteCase.finding),
+      ],
+    }, { signal })
+    return {
+      fingerprint: configuration.fingerprint,
+      case: judgment.caseId,
+      trial: judgment.trial,
+      arm: judgment.arm,
+      ...facts(),
+      result,
     }
-    let record: ReviewRecord
-    let line: string
-    try {
-      record = await recordOf(review)
-      line = recordLine(record)
-    } catch (error) {
-      if (!signal.aborted) fail(review, error)
-      return
-    }
-    if (stopped !== undefined) return
-    if (Buffer.byteLength(line) - 1 > maxRecordBytes) {
-      fail(review, new Error(OVERSIZED_RECORD))
-      return
-    }
-    try {
-      await append(line)
-    } catch (error) {
-      stop(error)
-      return
-    }
-    recorded += 1
-    report({ type: 'recorded', review, record })
-  }
-
-  const limit = createLimiter(jobs)
-  await Promise.all(reviews.map(review => limit(() => runOne(review))))
-  if (stopped !== undefined) throw stopped.error
-  return {
-    recorded,
-    failed,
-    notRun,
-    spent,
-    interrupted: options.signal?.aborted === true,
-  }
+  }, recordLine, event => events(event.type === 'recorded'
+    ? { type: 'recorded', judgment: event.item, record: event.record }
+    : { type: 'failed', judgment: event.item, error: event.error }))
 }

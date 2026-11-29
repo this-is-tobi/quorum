@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutputError, ProviderDownError, ProviderError } from '../core/errors.ts'
 import type { CompletionRequest } from '../core/ports.ts'
-import { EXEC_FINDING, fakeConfig, fakeProvider, resolvedConfig, writeSuite } from '../testing/bench.ts'
+import { EXEC_FINDING, fakeConfig, fakeProvider, PATCHES, resolvedConfig, writePanelSuite, writeSuite } from '../testing/bench.ts'
 import type { FakeModel } from '../testing/bench.ts'
-import { parseRecord } from './records.ts'
+import { ARMS, loadBenchSuite } from './panel.ts'
+import type { Arm, CaseChange, PanelSuite } from './panel.ts'
+import { parseJudgment, parseRecord } from './records.ts'
 import type { ResultRecord } from './records.ts'
-import { planReviews, runReviews } from './runner.ts'
-import type { BenchReview, RunnerEvent, RunReviewsOptions, RunReviewsOutcome } from './runner.ts'
+import { planJudgments, planReviews, runJudgments, runReviews } from './runner.ts'
+import type { BenchJudgment, BenchReview, JudgmentEvent, RunJudgmentsOptions, RunnerEvent, RunReviewsOptions, RunReviewsOutcome } from './runner.ts'
 import { loadSuite } from './suite.ts'
 import type { Suite } from './suite.ts'
 
@@ -83,6 +85,21 @@ async function run(fakes: readonly FakeModel[], reviews: readonly BenchReview[],
     ...options,
   })
   return { outcome, lines, events }
+}
+
+const judgmentOf = (caseId: string, configuration = 0, arm: Arm = 'off', trial = 1): BenchJudgment => ({ trial, caseId, configuration, arm })
+/** The change a hand-written case of the panel suite is judged on: the exec patch, a paths source, nothing left out. */
+const CHANGE: CaseChange = {
+  diff: PATCHES.exec,
+  source: {
+    kind: 'paths',
+    commit: '3'.repeat(40),
+    paths: ['a.js'],
+    skips: false,
+    objectFormat: 'sha1',
+  },
+  leftOut: [],
+  lines: new Map(),
 }
 
 describe('planReviews', () => {
@@ -651,5 +668,240 @@ describe('runReviews', () => {
     expect(outcome).toEqual(outcomeOf({ failed: 2, spent: 0 }))
     expect(lines).toEqual([])
     expect(events.map(event => event.type === 'failed' && (event.error as Error).message)).toEqual([message, message])
+  })
+})
+
+describe('planJudgments', () => {
+  it('plans the judgments by trial, then case, then configuration, then arm', () => {
+    const planned = planJudgments({
+      trials: 2,
+      cases: ['a', 'b'],
+      configurations: 2,
+      arms: ARMS,
+    })
+    expect(planned).toHaveLength(16)
+    expect(planned.slice(0, 4)).toEqual([
+      judgmentOf('a', 0, 'off'),
+      judgmentOf('a', 0, 'off-again'),
+      judgmentOf('a', 1, 'off'),
+      judgmentOf('a', 1, 'off-again'),
+    ])
+    expect(planned[4]).toEqual(judgmentOf('b', 0, 'off'))
+    expect(planned[8]).toEqual(judgmentOf('a', 0, 'off', 2))
+  })
+})
+
+describe('runJudgments', () => {
+  let panel: PanelSuite
+  beforeEach(async () => {
+    writePanelSuite(join(root, 'panel'))
+    const loaded = await loadBenchSuite(join(root, 'panel'), 'demo')
+    if (loaded.kind !== 'panel') throw new Error('the fixture is a panel suite')
+    panel = loaded.suite
+  })
+
+  /** Judge these judgments with these fakes, by configuration, and keep the lines and events it gives. */
+  async function judge(fakes: readonly FakeModel[], judgments: readonly BenchJudgment[], options: Partial<RunJudgmentsOptions> = {}) {
+    const lines: string[] = []
+    const events: JudgmentEvent[] = []
+    const outcome = await runJudgments({
+      suite: panel,
+      changes: new Map([
+        ['t1', CHANGE],
+        ['f1', CHANGE],
+      ]),
+      configurations: fakes.map((fake, index) => ({
+        config: fakeConfig(fake),
+        fingerprint: [A, B][index],
+      })),
+      judgments,
+      jobs: 1,
+      env: {},
+      append: async (line) => {
+        lines.push(line)
+      },
+      events: event => events.push(event),
+      ...options,
+    })
+    return { outcome, lines, events }
+  }
+
+  it('judges each planned judgment through Quorum.judge on the case\'s change, and records it with its arm', async () => {
+    const requests: CompletionRequest[] = []
+    const { outcome, lines, events } = await judge([
+      {
+        onCall: request => requests.push(request),
+      },
+    ], [
+      judgmentOf('t1', 0, 'off'),
+      judgmentOf('t1', 0, 'off-again'),
+    ])
+    expect(outcome).toEqual(outcomeOf({ recorded: 2, spent: 90 }))
+    expect(requests).toHaveLength(6)
+    expect(requests.some(isResearch)).toBe(false)
+    const records = lines.map(line => parseJudgment(line.slice(0, -1)))
+    expect(records.map(entry => [
+      entry?.fingerprint,
+      entry?.case,
+      entry?.trial,
+      entry?.arm,
+      entry?.calls,
+    ])).toEqual([
+      [A, 't1', 1, 'off', 3],
+      [A, 't1', 1, 'off-again', 3],
+    ])
+    for (const entry of records) {
+      expect(entry?.result.meta.judged).toEqual({ findings: 1 })
+      expect(entry?.result.meta.source).toEqual(CHANGE.source)
+    }
+    expect(Object.keys(JSON.parse(lines[0]))).toEqual([
+      'fingerprint',
+      'case',
+      'trial',
+      'arm',
+      'latencyMs',
+      'calls',
+      'failedCalls',
+      'usage',
+      'costComplete',
+      'result',
+    ])
+    expect(JSON.parse(lines[1]).arm).toBe('off-again')
+    expect(events).toEqual([
+      {
+        type: 'recorded',
+        judgment: judgmentOf('t1', 0, 'off'),
+        record: records[0],
+      },
+      {
+        type: 'recorded',
+        judgment: judgmentOf('t1', 0, 'off-again'),
+        record: records[1],
+      },
+    ])
+  })
+
+  it('fails a judgment whose voters were found down and cast no vote, records none of it, and records the others', async () => {
+    const { outcome, lines, events } = await judge([
+      {
+        onCall: () => {
+          throw new ProviderError({
+            providerId: 'fake',
+            kind: 'http',
+            status: 500,
+            message: 'the server failed',
+          })
+        },
+      },
+      {},
+    ], [
+      judgmentOf('t1', 0),
+      judgmentOf('t1', 1),
+    ])
+    expect(outcome).toEqual(outcomeOf({ recorded: 1, failed: 1 }))
+    expect(lines.map(line => parseJudgment(line.slice(0, -1))?.fingerprint)).toEqual([B])
+    expect(events.map(({ type }) => type)).toEqual(['failed', 'recorded'])
+    expect(events[0]).toMatchObject({
+      type: 'failed',
+      judgment: judgmentOf('t1', 0),
+    })
+    expect((events[0] as { error: unknown }).error).toBeInstanceOf(ProviderDownError)
+  })
+
+  it('starts no judgment once the run has spent maxRunTokens, and counts the ones not run', async () => {
+    const requests: CompletionRequest[] = []
+    const { outcome, lines } = await judge([
+      {
+        onCall: request => requests.push(request),
+      },
+    ], [
+      judgmentOf('t1', 0, 'off'),
+      judgmentOf('t1', 0, 'off-again'),
+      judgmentOf('f1', 0, 'off'),
+    ], { maxRunTokens: 15 })
+    expect(outcome).toEqual({
+      recorded: 1,
+      failed: 0,
+      notRun: 2,
+      spent: 45,
+      interrupted: false,
+    })
+    expect(lines).toHaveLength(1)
+    expect(requests).toHaveLength(3)
+  })
+
+  it('cuts the judgments in flight on an interrupt, and records none of them', async () => {
+    const controller = new AbortController()
+    const gate = deferred()
+    const started = deferred()
+    let calls = 0
+    const onCall = (): void => {
+      calls += 1
+      if (calls === 2) started.open()
+    }
+    const running = judge([
+      { gate: gate.promise, onCall },
+    ], [
+      judgmentOf('t1'),
+      judgmentOf('f1'),
+    ], { jobs: 2, signal: controller.signal })
+    await started.promise
+    controller.abort()
+    const { outcome, lines, events } = await running
+    expect(outcome).toEqual(outcomeOf({ interrupted: true }))
+    expect(lines).toEqual([])
+    expect(events).toEqual([])
+  })
+
+  it('fails a judgment whose case has no change read, and records the others', async () => {
+    const { outcome, lines, events } = await judge([{}], [
+      judgmentOf('t1'),
+      judgmentOf('f1'),
+      judgmentOf('nope'),
+    ], {
+      changes: new Map([
+        ['f1', CHANGE],
+      ]),
+    })
+    expect(outcome).toEqual(outcomeOf({ recorded: 1, failed: 2 }))
+    expect(lines.map(line => parseJudgment(line.slice(0, -1))?.case)).toEqual(['f1'])
+    expect(events.map(event => event.type)).toEqual(['failed', 'recorded', 'failed'])
+    expect(events[0]).toMatchObject({
+      type: 'failed',
+      judgment: judgmentOf('t1'),
+      error: expect.objectContaining({ message: 'its case has no change read, or its configuration is not in the run' }),
+    })
+  })
+})
+
+describe('the runner of a patch suite', () => {
+  it('keeps a patch suite\'s reviews and events as they were', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      const { lines, events } = await run([
+        {
+          findings: [EXEC_FINDING],
+        },
+      ], [
+        review('exec'),
+      ])
+      expect(Object.keys(JSON.parse(lines[0]))).toEqual([
+        'fingerprint',
+        'case',
+        'trial',
+        'latencyMs',
+        'calls',
+        'failedCalls',
+        'usage',
+        'costComplete',
+        'result',
+      ])
+      expect(lines[0].startsWith(`{"fingerprint":"${A}","case":"exec","trial":1,"latencyMs":0,"calls":4,"failedCalls":0,"usage":{"inputTokens":40,"outputTokens":20,`)).toBe(true)
+      expect(lines[0]).not.toContain('"arm"')
+      expect(events.map(({ type }) => type)).toEqual(['recorded'])
+      expect(Object.keys(events[0])).toEqual(['type', 'review', 'record'])
+    } finally {
+      clock.mockRestore()
+    }
   })
 })
