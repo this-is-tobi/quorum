@@ -211,6 +211,18 @@ const CASES: Array<[string, string, string, string[]]> = [
     ['no-restricted-imports'],
   ],
   [
+    'the bench refuses the git runner',
+    'src/bench/probe.ts',
+    'import { openRepository } from \'../git/run.ts\'\n\nexport const probe = openRepository\n',
+    ['no-restricted-imports'],
+  ],
+  [
+    'the bench refuses the sources',
+    'src/bench/probe.ts',
+    'import { readSource } from \'../sources/read.ts\'\n\nexport const probe = readSource\n',
+    ['no-restricted-imports'],
+  ],
+  [
     'the bench refuses process',
     'src/bench/probe.ts',
     'export const probe = process.env\n',

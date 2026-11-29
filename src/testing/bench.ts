@@ -128,6 +128,62 @@ export function writeSuite(directory: string, suite: object = SUITE, patches: Re
   for (const [name, content] of Object.entries(files)) writeFileSync(join(directory, 'cases', name), content)
 }
 
+/**
+ * The panel suite the bench specs start from, `demo`: `t1`, a true finding of a range case, the exec bug at
+ * line 2 of a.js, and `f1`, a false finding of a paths case, at line 3 of a.js, which two locations of the
+ * repository refute. The commits are one repeated hex digit.
+ */
+export const PANEL_SUITE = {
+  name: 'demo',
+  kind: 'panel',
+  cases: [
+    {
+      id: 't1',
+      repo: 'https://github.com/example/project',
+      commit: '2'.repeat(40),
+      change: {
+        range: '1'.repeat(40),
+      },
+      finding: {
+        profile: 'security',
+        file: 'a.js',
+        line: 2,
+        category: 'command-injection',
+        claim: 'The command comes from input and is run through a shell with no check.',
+      },
+      label: true,
+      labelSource: 'advisory',
+    },
+    {
+      id: 'f1',
+      repo: 'https://github.com/example/project',
+      commit: '3'.repeat(40),
+      change: {
+        paths: ['a.js'],
+      },
+      finding: {
+        profile: 'security',
+        file: 'a.js',
+        line: 3,
+        category: 'unchecked-input',
+        claim: 'The value is used with no check that it stays inside the directory.',
+      },
+      label: false,
+      labelSource: 'hand',
+      refutedBy: [
+        { file: 'lib/check.js', start: 1, end: 3 },
+        { file: 'lib/paths.js', start: 2, end: 2 },
+      ],
+    },
+  ],
+}
+
+/** Write a panel suite into `directory`, which it makes: `suite.yaml` from `suite`, and no `cases/`, since a panel case ships no code. A case built from another shares its objects, which a suite must not write as aliases. */
+export function writePanelSuite(directory: string, suite: object = PANEL_SUITE): void {
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, 'suite.yaml'), stringify(suite, { aliasDuplicateObjects: false }))
+}
+
 /** The suite identity a run file records in the specs that need no suite on disk: the name `demo`, and the two hashes, the scoring hash being the one the run began with. */
 export const RUN_SUITE: RunSuite = {
   name: 'demo',

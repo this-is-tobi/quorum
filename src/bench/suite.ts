@@ -6,7 +6,8 @@
  * deep and 10 000 values, with no `__proto__` key. Nothing in a suite reaches outside it: `suite.yaml`,
  * `cases/` and every patch must not be a symbolic link.
  *
- * Everything is checked before any call, and no message quotes the file or a patch.
+ * Everything is checked before any call, and no message quotes the file or a patch. This module reads the
+ * patch kind: a suite of `kind: panel` is read by `panel.ts`, which imports this module and never the reverse.
  */
 
 import { createHash } from 'node:crypto'
@@ -42,8 +43,10 @@ export const MAX_PATCH_TOTAL_BYTES = 64 * 1024 * 1024
 /** The most characters of a suite name or a case id. */
 export const MAX_ID = 64
 const MAX_PATCH_NAME = 128
-const MAX_FILE = 4096
-const MAX_REPO = 200
+/** The most characters of a file's path. */
+export const MAX_FILE = 4096
+/** The most characters of a case's `repo`. */
+export const MAX_REPO = 200
 /** A full commit hash: SHA-1 (40 digits) or SHA-256 (64). */
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 /** One SPDX license id, not an expression. */
@@ -158,10 +161,10 @@ export interface Suite {
   readonly scoringHash: string
 }
 
-const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex')
+export const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex')
 
 /** Whether `text` is a real day written YYYY-MM-DD. */
-function isDay(text: string): boolean {
+export function isDay(text: string): boolean {
   if (!DAY.test(text)) return false
   const time = Date.parse(`${text}T00:00:00Z`)
   return !Number.isNaN(time) && new Date(time).toISOString().startsWith(text)
@@ -176,10 +179,14 @@ function isRepository(text: string): boolean {
 
 /** A suite name or a case id, as a schema: at most `MAX_ID` characters matching `SUITE_ID`. */
 export const idSchema = z.string().max(MAX_ID, { error: `must be at most ${MAX_ID} characters` }).regex(SUITE_ID)
-const textSchema = z.string().min(1, { error: 'must not be empty' }).max(MAX_TEXT, { error: `must be at most ${MAX_TEXT} characters` }).refine(text => hiddenLabels(text).length === 0, { error: 'must be one line of visible text' })
-const commitSchema = z.string().regex(COMMIT, { error: 'must be a full commit hash: 40 or 64 lowercase hex digits' })
+/** One line of visible text of 1 to `max` characters, as a schema. */
+export function textOf(max: number) {
+  return z.string().min(1, { error: 'must not be empty' }).max(max, { error: `must be at most ${max} characters` }).refine(text => hiddenLabels(text).length === 0, { error: 'must be one line of visible text' })
+}
+export const textSchema = textOf(MAX_TEXT)
+export const commitSchema = z.string().regex(COMMIT, { error: 'must be a full commit hash: 40 or 64 lowercase hex digits' })
 
-const locationSchema = z.strictObject({
+export const locationSchema = z.strictObject({
   file: z.string().min(1, { error: 'must not be empty' }).max(MAX_FILE, { error: `must be at most ${MAX_FILE} characters` }),
   start: z.int().min(1),
   end: z.int().min(1),
@@ -252,6 +259,7 @@ const caseSchema = z.strictObject({
 
 const suiteSchema = z.strictObject({
   name: idSchema,
+  kind: z.literal('patch', { error: 'must be patch or panel' }).optional(),
   trials: z.int().min(1).max(MAX_TRIALS).optional(),
   window: z.int().min(0).max(MAX_WINDOW).default(DEFAULT_WINDOW),
   cases: z.array(caseSchema).min(1).max(MAX_CASES, { error: `must hold at most ${MAX_CASES} cases` }),
@@ -301,16 +309,25 @@ async function casesProblem(directory: string): Promise<string | undefined> {
 type Header = z.output<typeof suiteSchema>
 
 /** The path of a field of case `index`, as an issue writes it. */
-type CasePath = (index: number, ...segments: PropertyKey[]) => string
+export type CasePath = (index: number, ...segments: PropertyKey[]) => string
+
+/** `suite.yaml` as read, before any schema: its plain data, its bytes, and how the issues name it. */
+export interface SuiteData {
+  readonly data: Record<string, unknown>
+  readonly bytes: Uint8Array
+  /** `<label>/suite.yaml`, which stands for the file in the issues. */
+  readonly file: string
+}
 
 /**
  * Read `suite.yaml` of a suite: a regular file, never a link, of at most 1 MiB, decoded, parsed as
- * YAML, checked to be plain data and read by the schema. `file` stands for it in the issues.
+ * YAML and checked to be plain data. Its kind decides which schema reads it.
  *
  * @throws ConfigError with the first problem of the file's bytes, its text or its YAML (a document
  * that is no mapping included), or with every issue its data has
  */
-async function readHeader(directory: string, file: string): Promise<{ readonly header: Header, readonly bytes: Uint8Array }> {
+export async function readSuiteData(directory: string, label: string): Promise<SuiteData> {
+  const file = `${label}/suite.yaml`
   const bytes = await readBounded(join(directory, 'suite.yaml'), MAX_SUITE_BYTES, '1 MiB', { noFollow: true })
   if ('problem' in bytes) fail(file, bytes.problem)
   const text = decode(bytes.value)
@@ -321,13 +338,14 @@ async function readHeader(directory: string, file: string): Promise<{ readonly h
   const data = dataIssues(parsed.value, file)
   if (data.length > 0) throw new ConfigError(data)
   return {
-    header: parseConfig(suiteSchema, parsed.value, file),
+    data: parsed.value,
     bytes: bytes.value,
+    file,
   }
 }
 
 /** An issue for each case that repeats the id of an earlier one, naming that case. */
-function repeatedIds(cases: Header['cases'], at: CasePath): ConfigIssue[] {
+export function repeatedIds(cases: readonly { readonly id: string }[], at: CasePath): ConfigIssue[] {
   const issues: ConfigIssue[] = []
   const firstWith = new Map<string, number>()
   for (const [index, { id }] of cases.entries()) {
@@ -505,17 +523,25 @@ function reviewHashOf(header: Header, patches: ReadonlyMap<string, Patch>): stri
  * bug case of the suite, its twin decoy must do the same against the twin's patch, and no decoy may
  * be within twice the window of a location it could be caught with. A file of `cases/` that no case
  * names is not read. The review hash covers the case ids, `trials` and the bytes of each patch a case
- * names; the scoring hash covers the bytes of `suite.yaml`.
+ * names; the scoring hash covers the bytes of `suite.yaml`. A suite of `kind: panel` is no patch
+ * suite: `loadBenchSuite` (`panel.ts`) reads either kind.
  *
  * `label` stands for the directory in the issues, which name `<label>/suite.yaml` and a path in it, or
  * `<label>/cases`; no issue quotes a file.
  *
  * @throws ConfigError with the first problem of the bytes, the text or the YAML of `suite.yaml`, or every
- * issue its data has; or the repeated ids and the problem of `cases/`; or every other issue found
+ * issue its data has; or its `kind`, when it is not a patch suite's; or the repeated ids and the problem
+ * of `cases/`; or every other issue found
  */
 export async function loadSuite(directory: string, label = directory): Promise<Suite> {
-  const file = `${label}/suite.yaml`
-  const { header, bytes } = await readHeader(directory, file)
+  return loadPatchSuite(directory, label, await readSuiteData(directory, label))
+}
+
+/** `loadSuite` on a `suite.yaml` already read by `readSuiteData`, so a caller that dispatches on the kind reads the file once. */
+export async function loadPatchSuite(directory: string, label: string, { data, bytes, file }: SuiteData): Promise<Suite> {
+  if (data.kind === 'panel') fail(configPath(['kind'], file), 'names a panel suite, which this reader of patch suites does not read')
+  if (data.kind !== undefined && data.kind !== 'patch') fail(configPath(['kind'], file), 'must be patch or panel')
+  const header = parseConfig(suiteSchema, data, file)
   const at: CasePath = (index, ...segments) => configPath(['cases', index, ...segments], file)
 
   const ids = repeatedIds(header.cases, at)
