@@ -1,6 +1,6 @@
 /**
  * SARIF for GitHub's code scanning: one run of the public view, a result for each kept or unreviewed finding
- * that sits on a file of the diff, and a notification for each gap and each file left out. A finding a scanner's
+ * that sits on a file of the diff, and a notification for each gap and each file left out, and, first, a note that says so when the result is a judge's. A finding a scanner's
  * report gave is a result of its profile's rule like any other, its message saying what reported it and its
  * `properties.foundBy` `scanner`; the scanner issues the panel dismissed are no result, and one notification counts them.
  *
@@ -33,7 +33,7 @@ import { failsItsProfile, isIncomplete, isInterrupted, profileFailOn } from '../
 import { inertJson, inertPlain } from '../core/sanitize.ts'
 import { ownData } from '../core/facts.ts'
 import type { Confidence, FailOn, PublicGap, PublicProfileMeta, PublicVerdict, PublicView } from '../core/types.ts'
-import { commitOf, dismissedScanner, evidenceRows, GAP_WORDS, isCleanRelativePath, levelWord, placedFindings, plural, ruleWords, votesWords } from './lines.ts'
+import { commitOf, dismissedScanner, evidenceRows, GAP_WORDS, isCleanRelativePath, judgedWords, levelWord, placedFindings, plural, ruleWords, votesWords } from './lines.ts'
 import type { Reporter } from './reporter.ts'
 import { publicView } from './view.ts'
 
@@ -291,9 +291,25 @@ function uncountedNote(count: number, words: string): Notification[] {
       ]
 }
 
-/** The notifications of a run: the gaps in the order of `meta.incomplete`, the files left out with no gap, the findings no result holds, then the scanner issues the panel dismissed, which no result holds either. */
+/** A judge's result is noted as one, in the words every report says it by, with the findings it was given: no note for a review's result. */
+function judgedNotification({ meta }: PublicView): Notification[] {
+  return meta.judged === undefined
+    ? []
+    : [
+        {
+          level: 'note',
+          message: {
+            text: judgedWords(meta.judged),
+          },
+          properties: { judged: meta.judged.findings },
+        },
+      ]
+}
+
+/** The notifications of a run: the note of a judge's result, the gaps in the order of `meta.incomplete`, the files left out with no gap, the findings no result holds, then the scanner issues the panel dismissed, which no result holds either. */
 function notificationsOf(view: PublicView, unplaced: number): Notification[] {
   return [
+    ...judgedNotification(view),
     ...view.meta.incomplete.map(gap => gapNotification(view, gap)),
     ...leftOutNotifications(view),
     ...uncountedNote(unplaced, 'findings that name no file of the diff'),

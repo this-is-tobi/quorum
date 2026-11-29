@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
 import type { ContextReport, Flag, IncompleteEntry, LeftOutFile, LensVote, LineTestCoverage, PublicView, QuorumResult, ResearchRecord, ReviewSource, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
-import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, reportMeta, reportResult, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, SQLI, TOKEN, UPLOAD } from '../testing/report.ts'
+import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, judgedResult, LIFTED, PASS, reportMeta, reportResult, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, SQLI, TOKEN, UPLOAD } from '../testing/report.ts'
+import { inertLine } from '../core/sanitize.ts'
 import { documentLine } from './lines.ts'
 import { text } from './text.ts'
 import { publicView } from './view.ts'
@@ -776,6 +777,53 @@ describe('text', () => {
       },
     }), PASS)[2]).toBe('security (fail-on high): 0 kept, 0 unreviewed, 0 discarded; rules: 3 of 5 sent')
     expect(render(reportResult())).toEqual(MAIN)
+  })
+
+  it('says a judge\'s result is a judgment under its header, and each profile\'s given findings in place of its research', () => {
+    const lines = render(judgedResult())
+    expect(lines[0]).toBe('quorum 0.6.0 · range 1f3a9c2...7b2e4d0 · security · 1 file')
+    expect(lines[1]).toBe('judged: the panel voted on 1 given finding, and no research read the change, so no file of it is reviewed')
+    expect(lines[2]).toBe('')
+    expect(lines).toContain('  0 of 1 file reviewed, 1 not researched')
+    expect(lines).toContain('  judged: 1 given finding to the panel, and no research')
+    expect(lines.filter(line => line.startsWith('  research:'))).toEqual([])
+    expect(lines.at(-2)).toBe('exit 1, findings: a gating profile kept a finding at or above its fail-on level')
+    // The profile's line, its finding and its coverage sit where a review's sit.
+    expect(lines[3]).toBe('HIGH  security  src/auth/login.ts:42  CWE-89')
+    expect(lines.slice(lines.indexOf('security (fail-on high): 1 kept, 0 unreviewed, 0 discarded'))[1]).toBe('  0 of 1 file reviewed, 1 not researched')
+    for (const line of lines) expect(line).toBe(inertLine(line))
+  })
+
+  it('counts the given findings in both lines, in the plural for two or more', () => {
+    const result = judgedResult()
+    const two: QuorumResult = {
+      ...result,
+      meta: {
+        ...result.meta,
+        judged: { findings: 5 },
+        profiles: {
+          security: {
+            ...result.meta.profiles.security,
+            research: { ...result.meta.profiles.security.research, panel: 5 },
+          },
+        },
+      },
+    }
+    const lines = render(two)
+    expect(lines[1]).toBe('judged: the panel voted on 5 given findings, and no research read the change, so no file of it is reviewed')
+    expect(lines).toContain('  judged: 5 given findings to the panel, and no research')
+  })
+
+  it('writes a public view of a judge\'s result as a judgment too, with no profile line of its research, as a public view has none', () => {
+    const lines = render(publicView(judgedResult()))
+    expect(lines[1]).toBe('judged: the panel voted on 1 given finding, and no research read the change, so no file of it is reviewed')
+    expect(lines).toContain('  0 of 1 file reviewed, 1 not researched')
+    expect(lines.filter(line => line.startsWith('  judged:') || line.startsWith('  research:'))).toEqual([])
+  })
+
+  it('writes a review\'s lines as it always did: no judged line, no research line of a judgment', () => {
+    expect(render(reportResult())).toEqual(MAIN)
+    expect(render(blankResult(), PASS).join('\n')).not.toContain('judged')
   })
 
   it('writes no rules words for a profile that lists no rule, nor for a finding that cites none', () => {

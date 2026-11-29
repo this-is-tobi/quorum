@@ -2,8 +2,10 @@
  * The Markdown summary: what a review came to, written for a pull request or a job summary, from the public view
  * (`publicView`), which a stranger may read. Its blocks come in this order, a blank line between two:
  *
- * 1. the marker, `<!-- quorum:summary:v1 -->`, on the first line, and the heading `### quorum review`;
- * 2. the verdict, which says what the exit code says;
+ * 1. the marker, `<!-- quorum:summary:v1 -->`, on the first line, and the heading `### quorum review`, or `### quorum judgment` for a
+ *    judge's result (`meta.judged`), the marker the same;
+ * 2. the verdict, which says what the exit code says, and, for a judge's result, a sentence after it that says the panel voted on the findings
+ *    it was given and that no research read the change, so no file of it is reviewed;
  * 3. a table of each profile's fail-on level, counts and coverage, the coverage cell of a profile that asked nothing (it requires
  *    a rule and was sent none) ending with the rules it was sent and that its research asks nothing;
  * 4. `#### Findings`: the kept and unreviewed findings, each with its claim and its evidence, its head naming the review rule it
@@ -41,7 +43,7 @@ import type { Outcome } from '../core/outcome.ts'
 import { codeSpan, fencedBlock, inertLine } from '../core/sanitize.ts'
 import type { ContextDocument, ContextReport, Flag, IncompleteReason, LeftOutFile, ProfileMeta, PublicProfileMeta, PublicVerdict, PublicView } from '../core/types.ts'
 import type { ScannerVerdict } from './lines.ts'
-import { coverageWords, dismissedScanner, documentWords, evidenceRows, GAP_WORDS, isFileLevel, isSuppressed, levelWord, plural, profileMetaOf, rankedFindings, reportWords, rowText, ruleCountWords, ruleWords, sourcePhrase, testCoverageWords, verdictWhy, votesWords } from './lines.ts'
+import { coverageWords, dismissedScanner, documentWords, evidenceRows, GAP_WORDS, isFileLevel, isSuppressed, judgedWords, levelWord, plural, profileMetaOf, rankedFindings, reportWords, rowText, ruleCountWords, ruleWords, sourcePhrase, testCoverageWords, verdictWhy, votesWords } from './lines.ts'
 import type { Reporter } from './reporter.ts'
 import { discardedOf, publicView } from './view.ts'
 
@@ -330,12 +332,21 @@ function dismissedEntry(verdict: ScannerVerdict): string {
 /** A scanner or coverage report read as an item, the words of its line without the log's first word, `context: report`, and a scanner's name in a code span, at its place from 1. */
 const reportEntry = (record: ContextReport, index: number): string => `- ${reportWords(record, index + 1, codeSpan)}`
 
+/** What a judge's result says after its verdict, the words every report says it by as a sentence: nothing (no block) for a review's result. */
+function judgedSentence(view: PublicView): string[] {
+  if (view.meta.judged === undefined) return []
+  const words = judgedWords(view.meta.judged)
+  return [
+    written(`${words.charAt(0).toUpperCase()}${words.slice(1)}.`),
+  ]
+}
+
 const evidenceNote = (count: number): string => written(`The evidence of ${plural(count, 'finding')} is left out, to stay within GitHub's limit: the review's JSON result holds it.`)
 
 /**
  * The summary of a public view, as the module's comment orders it, without a line feed at its end. It is at most
  * `budget` UTF-16 code units, `SUMMARY_BUDGET` unless a caller says, but for what always stays: the marker, the
- * heading, the verdict, the table's head, the headings, the count lines, the note and the trailer. They hold words
+ * heading, the verdict and a judgment's sentence, the table's head, the headings, the count lines, the note and the trailer. They hold words
  * quorum wrote, numbers, a version and commit ids, so they fit any budget a person would give.
  *
  * What is over the budget is dropped whole, in this order, until the text fits: the dismissed scanner issues, from the
@@ -348,8 +359,13 @@ const evidenceNote = (count: number): string => written(`The evidence of ${plura
  * fenced block is whole or gone, and the work is linear in what the view holds.
  */
 export function summaryMarkdown(view: PublicView, outcome: Outcome, budget = SUMMARY_BUDGET): string {
-  const head = `${written(MARKER)}\n${written('### quorum review')}`
-  const verdict = written(`**exit ${outcome.exitCode}, ${outcome.status}:** ${verdictWhy(outcome)}`)
+  const head = `${written(MARKER)}\n${written(view.meta.judged === undefined
+    ? '### quorum review'
+    : '### quorum judgment')}`
+  const verdict = [
+    written(`**exit ${outcome.exitCode}, ${outcome.status}:** ${verdictWhy(outcome)}`),
+    ...judgedSentence(view),
+  ].join('\n\n')
   const trailer = `${written('---')}\n\n${written(`quorum ${view.meta.version} · ${sourcePhrase(view.meta.source, codeSpan)}`)}`
   const table = profileTable(view)
   const findings = findingsListing(view)

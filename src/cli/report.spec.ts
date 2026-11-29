@@ -8,7 +8,7 @@ import { VERSION } from '../core/version.ts'
 import { publicView } from '../report/view.ts'
 import { harness } from '../testing/cli.ts'
 import { stubChat } from '../testing/http.ts'
-import { reportResult } from '../testing/report.ts'
+import { judgedResult, reportResult } from '../testing/report.ts'
 import { EXIT, runCli } from './main.ts'
 import { readResultText, REPORT_USAGE } from './report.ts'
 
@@ -403,6 +403,53 @@ describe('quorum report', () => {
       'payload',
     ])).stdout).toMatch(/"conclusion": "interrupted"/)
     expect(text.fetch).not.toHaveBeenCalled()
+  })
+
+  it('renders a saved judge\'s result as a judgment, exits 0 whatever it found, and says its outcome\'s exit code in the verdict line', async () => {
+    const saved = judgedResult()
+    write('judged.json', inertJson({
+      ...saved,
+      meta: { ...saved.meta, version: VERSION },
+    }))
+    const words = 'the panel voted on 1 given finding, and no research read the change, so no file of it is reviewed'
+    const text = await quorum(['report', 'judged.json', '-f', 'text'])
+    // The command exits 0 whatever the result found: the outcome's exit code, 1 for the kept high finding, is the verdict line's.
+    expect([text.code, text.stderr]).toEqual([EXIT.ok, ''])
+    const lines = text.stdout.split('\n')
+    expect(lines[1]).toBe(`judged: ${words}`)
+    expect(lines).toContain('  0 of 1 file reviewed, 1 not researched')
+    expect(lines).toContain('  judged: 1 given finding to the panel, and no research')
+    expect(lines).toContain('exit 1, findings: a gating profile kept a finding at or above its fail-on level')
+    const markdown = await quorum([
+      'report',
+      'judged.json',
+      '-f',
+      'markdown',
+    ])
+    expect(markdown.stdout.split('\n').slice(0, 6)).toEqual([
+      '<!-- quorum:summary:v1 -->',
+      '### quorum judgment',
+      '',
+      '**exit 1, findings:** a gating profile kept a finding at or above its fail-on level',
+      '',
+      `${words.charAt(0).toUpperCase()}${words.slice(1)}.`,
+    ])
+    const sarif = await quorum(['report', 'judged.json', '-f', 'sarif'])
+    expect(JSON.parse(sarif.stdout).runs[0].invocations[0].toolExecutionNotifications[0]).toEqual({
+      level: 'note',
+      message: { text: words },
+      properties: { judged: 1 },
+    })
+    // The JSON is the saved result's, whole, so the judgment reads back as one.
+    const json = await quorum(['report', 'judged.json', '-f', 'json'])
+    expect(JSON.parse(json.stdout).meta.judged).toEqual({ findings: 1 })
+    expect(JSON.parse(json.stdout).meta.profiles.security.coverage).toEqual([
+      { file: 'src/auth/login.ts', status: 'unreviewed', reason: 'not-researched' },
+    ])
+    for (const run of [text, markdown, sarif, json]) {
+      expect([run.code, run.stderr]).toEqual([EXIT.ok, ''])
+      expect(run.fetch).not.toHaveBeenCalled()
+    }
   })
 
   it('prints its usage with -h, and calls no model and no git', async () => {

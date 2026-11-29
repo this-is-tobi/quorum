@@ -3,7 +3,7 @@
  * way: how many of a thing, a file left out, where a flag points, the words of a gap, the words of a verdict, a
  * source, a finding's level, votes, rule, scanner and test coverage, its place among the findings and its evidence's rows, a document a review read
  * and each profile's summary of them, a scanner or coverage report a review read, the scanner issues the panel dismissed, how many rules a profile sent, what each role cost (the by-role line and the tokens
- * clause), and the numbers a person reads: a token count scaled and a duration in one form (past a minute in minutes). None makes its text inert: a file name is a diff's and a
+ * clause), the words of a judge's result, and the numbers a person reads: a token count scaled and a duration in one form (past a minute in minutes). None makes its text inert: a file name is a diff's and a
  * flag's detail a diff's too, so the line that holds them passes through `inertLine` whole.
  */
 
@@ -539,6 +539,24 @@ export function researchWords({ parts, listed, panel, capped, saturated }: Resea
 }
 
 /**
+ * What a judge's result says in place of a profile's research counts, as the text report's line under its coverage (after its two leading
+ * spaces): `judged: <p> given finding(s) to the panel, and no research`, `p` the findings the profile's panel was given, which its research record
+ * holds as `panel`: a judgment lists no part and no finding, so a line of research counts would read as a review that found nothing.
+ */
+export function judgedResearchWords({ panel }: ResearchRecord): string {
+  return `judged: ${plural(panel, 'given finding')} to the panel, and no research`
+}
+
+/**
+ * What a judge's result is, as every report says it: the panel voted on the findings it was given, and no research read the change, so no file of it is
+ * reviewed. `meta.judged` holds the count; the words are quorum's, so they hold nothing of the change. The text report writes them after `judged: `, the summary
+ * as a sentence and SARIF as a note.
+ */
+export function judgedWords({ findings }: { readonly findings: number }): string {
+  return `the panel voted on ${plural(findings, 'given finding')}, and no research read the change, so no file of it is reviewed`
+}
+
+/**
  * The lines that say which models answered, from a result's `meta.calls`, for the summary and the text report, which pass each through
  * `inertLine`: the served models are the server's words, cleaned and cut by the core, and a result read from a file holds whatever
  * it holds. First the models line, when any provider answered as one model other than the one its config names, one clause each joined
@@ -675,17 +693,25 @@ export function roleLine(meta: QuorumMeta | PublicMeta): string | undefined {
     : `by role: ${parts.join('; ')}`
 }
 
-/** How many of the files a profile's coverage lists are reviewed, in part, not, or excluded, as `2 of 3 files reviewed, 1 not`, or `the diff holds no file`. */
+/** What a file's coverage entry counts as: its status, but for a file no research read, which a judge's result lists `unreviewed` with the reason `not-researched`, counted apart from the files a review left unread. */
+function coverageState(entry: CoverageEntry): CoverageStatus | 'not-researched' {
+  return entry.status === 'unreviewed' && entry.reason === 'not-researched'
+    ? 'not-researched'
+    : entry.status
+}
+
+/** How many of the files a profile's coverage lists are reviewed, in part, not, not researched (a judge's result), or excluded, as `2 of 3 files reviewed, 1 not`, or `the diff holds no file`. */
 export function coverageWords(coverage: readonly CoverageEntry[]): string {
   if (coverage.length === 0) return 'the diff holds no file'
-  const count = (status: CoverageStatus): number => coverage.filter(entry => entry.status === status).length
+  const count = (state: ReturnType<typeof coverageState>): number => coverage.filter(entry => coverageState(entry) === state).length
   const others = ([
     ['partial', 'in part'],
     ['unreviewed', 'not'],
+    ['not-researched', 'not researched'],
     ['excluded', 'excluded'],
   ] as const)
-    .filter(([status]) => count(status) > 0)
-    .map(([status, word]) => `${count(status)} ${word}`)
+    .filter(([state]) => count(state) > 0)
+    .map(([state, word]) => `${count(state)} ${word}`)
   return [`${count('reviewed')} of ${plural(coverage.length, 'file')} reviewed`, ...others].join(', ')
 }
 

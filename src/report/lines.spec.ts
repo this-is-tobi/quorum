@@ -3,7 +3,7 @@ import { gapReason } from '../core/result-schema.ts'
 import { inertLine } from '../core/sanitize.ts'
 import type { ContextDocument, ContextReport, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
 import { cast, contextDocument, contextReport, coverageProfile, coverageRecord, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
-import { contextSummary, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, modelLines, profileMetaOf, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
+import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, judgedWords, modelLines, profileMetaOf, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
 import { publicView } from './view.ts'
 
 /** A failed vote of the lens `angle`, which failed with `failure`. */
@@ -638,6 +638,44 @@ describe('roleTokens', () => {
     ],
   ])('writes the tokens of %s as %j', (_label, expected, calls) => {
     expect(roleTokens(calls)).toBe(expected)
+  })
+})
+
+describe('coverageWords', () => {
+  it('counts the files no research read apart from the others it did not review', () => {
+    expect(coverageWords([
+      { file: 'a.png', status: 'unreviewed', reason: 'binary' },
+      { file: 'b.js', status: 'unreviewed', reason: 'not-researched' },
+    ])).toBe('0 of 2 files reviewed, 1 not, 1 not researched')
+    expect(coverageWords([
+      { file: 'a.js', status: 'unreviewed', reason: 'not-researched' },
+      { file: 'b.js', status: 'unreviewed', reason: 'not-researched' },
+      { file: 'c.js', status: 'excluded' },
+    ])).toBe('0 of 3 files reviewed, 2 not researched, 1 excluded')
+  })
+
+  it('words a review\'s coverage as it always did', () => {
+    expect(coverageWords([
+      { file: 'a.js', status: 'reviewed' },
+      {
+        file: 'b.js',
+        status: 'partial',
+        left: [
+          { start: 1, end: 2, reason: 'token-cap' },
+        ],
+      },
+      { file: 'c.png', status: 'unreviewed', reason: 'binary' },
+      { file: 'd.js', status: 'excluded' },
+    ])).toBe('1 of 4 files reviewed, 1 in part, 1 not, 1 excluded')
+    expect(coverageWords([])).toBe('the diff holds no file')
+  })
+})
+
+describe('judgedWords', () => {
+  it('words a judgment', () => {
+    expect(judgedWords({ findings: 1 })).toBe('the panel voted on 1 given finding, and no research read the change, so no file of it is reviewed')
+    expect(judgedWords({ findings: 2 })).toBe('the panel voted on 2 given findings, and no research read the change, so no file of it is reviewed')
+    expect(inertLine(judgedWords({ findings: 2 }))).toBe(judgedWords({ findings: 2 }))
   })
 })
 

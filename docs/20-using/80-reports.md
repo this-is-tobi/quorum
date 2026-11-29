@@ -1,6 +1,6 @@
 # Reports for GitHub
 
-One review's result is written for GitHub in a few ways, each a format of `--format` (`-f`) and each from the [public view](../30-security/30-output-handling.md#the-public-view), so no sink a stranger reads holds a model's reasoning, a discarded finding, a model's name or the usage: a summary for a pull request or the job summary, the payload that `quorum-action` posts, and SARIF for code scanning. This page lists the formats and describes the summary, the payload and SARIF.
+One review's result is written for GitHub in a few ways, each a format of `--format` (`-f`) and each from the [public view](../30-security/30-output-handling.md#the-public-view), so no sink a stranger reads holds a model's reasoning, a discarded finding, a model's name or the usage: a summary for a pull request or the job summary, the payload that `quorum-action` posts, and SARIF for code scanning. This page lists the formats, describes the summary, the payload and SARIF, and says what each prints of a judge's result.
 
 ## The formats
 
@@ -158,7 +158,7 @@ A result sets no `security-severity`. GitHub reads that number before the level,
 
 ### The notifications
 
-The run's `executionSuccessful` is `false` whenever a gating profile has a gap or an unreviewed finding, or any profile, an advisory one included, has an `interrupted` gap, even when a kept finding sets exit 1 or `--allow-incomplete` lifted the gaps, since a run that did not review everything is not complete. A gap's notification has the level `error` for a gating profile and `warning` for an advisory one, the gap's fixed words, and the files it is about, at most 100 with their count. Only a file that is a clean relative path, as for a result, gets a location: another is counted and never located, so no location names another place. A file left out with no gap, which is one that an `exclude` pattern or a path review's skip rule left out, or a deleted secret, is a `note`, and so are the count of the findings no result holds and the count of the scanner issues the panel dismissed (`scanner issues the panel dismissed, which no result holds: 3`, with `count` among its properties, and none when the panel dismissed none). They come in that order: the gaps, the files left out, the findings no result holds, the dismissed scanner issues.
+The run's `executionSuccessful` is `false` whenever a gating profile has a gap or an unreviewed finding, or any profile, an advisory one included, has an `interrupted` gap, even when a kept finding sets exit 1 or `--allow-incomplete` lifted the gaps, since a run that did not review everything is not complete. A gap's notification has the level `error` for a gating profile and `warning` for an advisory one, the gap's fixed words, and the files it is about, at most 100 with their count. Only a file that is a clean relative path, as for a result, gets a location: another is counted and never located, so no location names another place. A file left out with no gap, which is one that an `exclude` pattern or a path review's skip rule left out, or a deleted secret, is a `note`, and so are the count of the findings no result holds and the count of the scanner issues the panel dismissed (`scanner issues the panel dismissed, which no result holds: 3`, with `count` among its properties, and none when the panel dismissed none). They come in that order: the judged note of a judge's result, which comes first ([A judge's result](#a-judges-result)), the gaps, the files left out, the findings no result holds, the dismissed scanner issues.
 
 GitHub does not show notifications. They are in the file for the tools that read it and for the person who opens it, and the [summary](#the-summary) is where a gap is read.
 
@@ -177,6 +177,33 @@ quorum report result.json -f payload --output markdown="$GITHUB_STEP_SUMMARY" --
 ```
 
 It reads the full result or the public view, a file or stdin, only from the same release, through a strict schema, and writes any format as the review command would have from the same result: the summary, the payload and the SARIF are the public view whatever `--view` says. It exits `0` whatever the review found, since the review job's exit code is the gate, and `2` for a result it refuses, which fails the post job: a result of another release, a truncated download and a public view with a field added are each one message that names the cause and holds no value, no text and no key but a code word of the file. Its flags, its refusals and its exit codes: [quorum report](./10-cli.md#quorum-report).
+
+## A judge's result
+
+[`Quorum.judge`](../95-reference/30-library-api.md#judge) runs a profile's panel alone on the findings a program gives it, with no research, so no file of its result was read by anything: the result records `meta.judged`, and each of its files is `unreviewed` with the coverage reason `not-researched` ([Coverage](../95-reference/20-json-result.md#coverage)). `quorum report` of a saved judge's result says that it is a judgment and that no file of it is reviewed in the text report, the Markdown summary and SARIF, and in the payload through its summary, so no line of them reads as a review that found nothing. The brief line (`-f brief`) is counts and code words alone and holds none of these words, and the JSON is the result as saved, which holds `meta.judged`:
+
+| Format | What it prints of a judge's result |
+| --- | --- |
+| `text` | A line right under the header, `judged: the panel voted on 1 given finding, and no research read the change, so no file of it is reviewed`; each profile's coverage line counts the files no research read apart, `0 of 3 files reviewed, 3 not researched`; and its line of research counts is `judged: 1 given finding to the panel, and no research`. A public view keeps the first two and has no line of research counts to replace |
+| `markdown` | The heading `### quorum judgment` in place of `### quorum review`, the marker the same, and under the verdict the sentence `The panel voted on 1 given finding, and no research read the change, so no file of it is reviewed.`. The coverage cell reads as the text report's |
+| `sarif` | A first notification, `note`, with the same words as the text report's line and `properties` `{ "judged": 1 }`, before the gaps' |
+
+The summary of a judge's result that kept one finding starts:
+
+````markdown
+<!-- quorum:summary:v1 -->
+### quorum judgment
+
+**exit 1, findings:** a gating profile kept a finding at or above its fail-on level
+
+The panel voted on 1 given finding, and no research read the change, so no file of it is reviewed.
+
+| Profile | Fail-on | Kept | Unreviewed | Discarded | Outside the diff | Coverage |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| security | high | 1 | 0 | 0 | 0 | 0 of 1 file reviewed, 1 not researched |
+````
+
+A judged file is never read as reviewed: `not researched` counts the files no research read, apart from `not`, which says a review left a file unread for a reason of its own (a binary file, a cap). Everything else is a review's, for the same finding: its findings, their votes and their levels, and the exit code, which is the outcome's (`exit 1` for a kept finding at or above its profile's `failOn`; `quorum report` itself still exits `0`). The payload carries the summary above, so it says the same. A review's result holds none of these words, and its reports are as they were.
 
 ## A GitHub workflow
 

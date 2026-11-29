@@ -1,4 +1,4 @@
-/** The results the reporters' specs render: a review of a range with one kept, one unreviewed and one discarded finding, and a blank one. */
+/** The results the reporters' specs render: a review of a range with one kept, one unreviewed and one discarded finding, a blank one, and a judge's. */
 
 import type { Outcome } from '../core/outcome.ts'
 import type { ContextDocument, ContextReport, LensVote, ProfileMeta, QuorumMeta, QuorumResult, ReviewSettings, ReviewSource, ScannerFound, Verdict } from '../core/types.ts'
@@ -244,6 +244,43 @@ export function reportResult(changes: { readonly kept?: Verdict[], readonly unre
       ...changes.meta,
     },
   }
+}
+
+/**
+ * The result of `Quorum.judge` over the finding `SQL` (its quote not matched, as a given finding has none), which `security`'s panel kept
+ * `high` by 3 of 3 lenses: no research part, the one file no research read, no gap, and `meta.judged` the one finding it was given.
+ */
+export function judgedResult(): QuorumResult {
+  const { security } = reportMeta().profiles
+  return reportResult({
+    kept: [
+      { ...SQL, quoteMatched: false },
+    ],
+    unreviewed: [],
+    discarded: [],
+    meta: {
+      profiles: {
+        security: {
+          ...security,
+          research: {
+            parts: 0,
+            listed: 0,
+            panel: 1,
+            capped: 0,
+            saturated: 0,
+          },
+          stages: { dedup: 2, panel: 18_000 },
+          coverage: [
+            { file: 'src/auth/login.ts', status: 'unreviewed', reason: 'not-researched' },
+          ],
+        },
+      },
+      incomplete: [],
+      leftOut: [],
+      flags: [],
+      judged: { findings: 1 },
+    },
+  })
 }
 
 /** A document the review read: `security`'s guidelines as its own text, 1830 bytes, nothing removed from it; `changes` replaces its fields. */
