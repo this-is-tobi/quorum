@@ -765,7 +765,7 @@ Options:
 
 ## quorum bench
 
-`quorum bench` reviews every case of a suite, a directory of patches whose bugs are known, with every config it is given, `--trials` times each, and reports what each caught, what it cost and how sure the numbers are. It records each review in a run directory it can resume, prints the plan and a line for each review on stderr, and prints its report on stdout. Its options and its exit codes are its own:
+`quorum bench` reviews every case of a suite, a directory of patches whose bugs are known, with every config it is given, `--trials` times each, and reports what each caught, what it cost and how sure the numbers are. It records each review in a run directory it can resume, prints the plan and a line for each review on stderr, and prints its report on stdout. A suite of `kind: panel`, findings with known answers in the history of a repository, is judged and not reviewed: `--clones` names the directory of the clones its cases are read from, and the lines say judgments where they say reviews. Its options and its exit codes are its own:
 
 ```text
 Usage: quorum bench [options] <suite>
@@ -777,6 +777,7 @@ Options:
   -p, --profile <id>        Run only this profile; repeat it to run several
       --trials <n>          Reviews of each case per config: the suite's trials, else 1
       --case <id>           Run only this case; repeat it to run several
+      --clones <dir>        Read a panel suite's cases from the clones under <dir>
   -j, --jobs <n>            The reviews run at once (default 1)
       --max-run-tokens <n>  Start no review once the run has spent <n> tokens; the next run runs the rest
   -o, --out <dir>           The run directory (default quorum-bench/<suite name>)
@@ -788,13 +789,13 @@ Options:
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Every planned review is recorded, `--report-only` wrote the reports, or `--dry-run` checked everything and printed the plan |
-| `2` | A usage, config or suite error, two configs that resolve to the same settings, or a run directory that holds another run or a file the bench cannot trust |
+| `0` | Every planned review or judgment is recorded, `--report-only` wrote the reports, or `--dry-run` checked everything and printed the plan, the clones a panel suite lacks included |
+| `2` | A usage, config or suite error, two configs that resolve to the same settings, or a run directory that holds another run or a file the bench cannot trust. For a panel suite also: no `--clones`, or `--clones` given for a patch suite or empty, a case whose clone or commit is missing (the message names `quorum bench --dry-run`, which lists what to fetch), a case a clone or a config refuses (a finding the change does not hold, a profile a config does not run), and a run directory of a patch suite |
 | `3` | A read or a write of the run directory failed, or any other stop |
-| `4` | Reviews failed, because no research call answered and a provider was down, or a review's record was too large to write: they are not recorded, and the next run runs them again. Or `--max-run-tokens` left reviews unrun, which one stderr line counts. A review with a gap, a profile's failed research (`research-failed`) included, is recorded and is not a failure |
+| `4` | Reviews failed, because no research call answered and a provider was down, or a review's record was too large to write: they are not recorded, and the next run runs them again. A panel suite's judgments fail alike, when no vote was cast and a voter's provider was down. Or `--max-run-tokens` left reviews or judgments unrun, which one stderr line counts. A review with a gap, a profile's failed research (`research-failed`) included, is recorded and is not a failure |
 | `130` | Interrupted: the records are kept and the reports are written, or nothing is written when it came during the checks and the plan |
 
-These are the bench's own codes, not a review's: it has no `1`, and its `4` means failed or unrun reviews where a review's means an incomplete one. [Benchmarks](./70-bench.md) has the rest: the plan and the progress lines, writing a suite, the run directory, resuming it and re-scoring it, reading the report, what a run costs, and where not to run it.
+These are the bench's own codes, not a review's: it has no `1`, and its `4` means failed or unrun reviews where a review's means an incomplete one. [Benchmarks](./70-bench.md) has the rest: the plan and the progress lines, writing a suite, the run directory, resuming it and re-scoring it, reading the report, what a run costs, where not to run it, and [running a panel suite](./70-bench.md#running-a-panel-suite) from clones.
 
 ## Next
 

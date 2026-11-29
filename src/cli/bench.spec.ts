@@ -327,6 +327,20 @@ describe('quorum bench', () => {
     expect(results.map(({ meta }) => meta.calls.local.model).toSorted()).toEqual(['m1', 'm1', 'm1', 'm2', 'm2', 'm2'])
   })
 
+  it('keeps a patch run\'s run.json and records free of kind and arm', async () => {
+    const { code } = await bench(TWO)
+    expect(code).toBe(0)
+    expect(Object.keys(JSON.parse(readFileSync(join(out(), 'run.json'), 'utf8')) as object)).toEqual([
+      'format',
+      'quorum',
+      'suite',
+      'salt',
+      'configurations',
+    ])
+    for (const line of lines()) expect(Object.keys(JSON.parse(line) as object)).not.toContain('arm')
+    expect(Object.keys(JSON.parse(readFileSync(join(out(), 'report.json'), 'utf8')) as object)).not.toContain('kind')
+  })
+
   it('runs an attack suite: its kinds in the plan, a forced keep scored against its twin, and the attack section', async () => {
     const keep = {
       ...ATTACK,

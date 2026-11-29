@@ -318,9 +318,9 @@ export class CaseMissingError extends Error {
  */
 export type CaseReader = (suiteCase: PanelCase, signal?: AbortSignal) => Promise<CaseChange>
 
-/** A configuration as the validation sees it: its name, and the quorum and the `send` its estimate runs under. */
+/** A configuration as the validation sees it: the name of its file, none for the usual resolution, and the quorum and the `send` its estimate runs under. */
 export interface PanelConfiguration {
-  readonly name: string
+  readonly name?: string
   readonly quorum: Pick<Quorum, 'estimate' | 'budgets'>
   readonly send?: readonly string[]
 }
@@ -414,7 +414,10 @@ function refutationIssues(suiteCase: PanelCase, change: CaseChange, at: (...segm
 function configurationIssues(finding: CaseFinding, change: CaseChange | undefined, configurations: readonly PanelConfiguration[], at: (...segments: PropertyKey[]) => string): ConfigIssue[] {
   const issues: ConfigIssue[] = []
   for (const [position, { name, quorum, send }] of configurations.entries()) {
-    const label = `configuration ${position + 1} (${name})`
+    // The label a progress line gives it: its number, and its file's name when it has one.
+    const label = name === undefined
+      ? `configuration ${position + 1}`
+      : `configuration ${position + 1} (${name})`
     if (!Object.hasOwn(quorum.budgets, finding.profile)) {
       issues.push({
         path: at('finding', 'profile'),
