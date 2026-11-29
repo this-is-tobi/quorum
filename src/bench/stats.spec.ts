@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveVotes, mean, nearestRank, phi, signTest, wilson } from './stats.ts'
+import { effectiveVotes, mean, midP, nearestRank, pairedInterval, phi, signTest, wilson } from './stats.ts'
 import { MAX_CASES } from './suite.ts'
 
 describe('wilson', () => {
@@ -83,6 +83,141 @@ describe('signTest', () => {
       [-1, 2],
       [1.5, 2],
     ]) expect(() => signTest(better, worse)).toThrow(RangeError)
+  })
+})
+
+describe('pairedInterval', () => {
+  const repeat = (score: number, count: number): number[] => Array.from<number>({ length: count }).fill(score)
+
+  // Newcombe (1998), Table III, method 10, to its 4 decimals. The table's row `1 97 1 1` is left out: it reads
+  // 0.8736 where the method's own definition gives 0.8737, the value its method 8 shows for that row.
+  it.each<[number, number, number, number, number, number]>([
+    [36, 12, 2, 0, 0.0569, 0.3404],
+    [20, 12, 2, 16, 0.0562, 0.3292],
+    [18, 12, 2, 18, 0.0562, 0.3290],
+    [36, 14, 0, 0, 0.1528, 0.4167],
+    [35, 14, 0, 1, 0.1461, 0.4175],
+    [18, 14, 0, 18, 0.1441, 0.3963],
+    [2, 97, 1, 0, 0.8721, 0.9854],
+    [0, 29, 1, 0, 0.6666, 0.9882],
+    [2, 98, 0, 0, 0.9178, 0.9945],
+    [1, 98, 0, 1, 0.9171, 0.9916],
+    [0, 30, 0, 0, 0.8395, 1],
+    [54, 0, 0, 0, -0.0664, 0.0664],
+    [53, 0, 0, 1, -0.0729, 0.0729],
+    [30, 0, 0, 24, -0.0358, 0.0358],
+    [29, 0, 0, 25, -0.0354, 0.0354],
+    [28, 0, 0, 26, -0.0352, 0.0352],
+    [27, 0, 0, 27, -0.0351, 0.0351],
+  ])('gives Newcombe\'s method 10 interval of the table %i %i %i %i: [%s, %s]', (e, f, g, h, low, high) => {
+    const compared = [
+      ...repeat(1, e),
+      ...repeat(1, f),
+      ...repeat(0, g),
+      ...repeat(0, h),
+    ]
+    const reference = [
+      ...repeat(1, e),
+      ...repeat(0, f),
+      ...repeat(1, g),
+      ...repeat(0, h),
+    ]
+    const result = pairedInterval(compared, reference)
+    expect(result.difference).toBeCloseTo((f - g) / (e + f + g + h), 15)
+    expect(Math.abs(result.low - low)).toBeLessThanOrEqual(0.00005)
+    expect(Math.abs(result.high - high)).toBeLessThanOrEqual(0.00005)
+  })
+
+  it('gives the case-level form at several trials, on the cases\' mean scores', () => {
+    const first = pairedInterval([1, 1, 2 / 3, 1 / 3, 0, 1, 0, 1 / 3], [1, 2 / 3, 1, 1 / 3, 0, 1, 1 / 3, 1])
+    expect(first.difference).toBe(-0.125)
+    expect(first.low).toBeCloseTo(-0.43302337566155813, 12)
+    expect(first.high).toBeCloseTo(0.22681198657479634, 12)
+    const second = pairedInterval([0.5, 1, 0, 0.5, 1], [0, 1, 0, 0, 0.5])
+    expect(second.difference).toBeCloseTo(0.3, 15)
+    expect(second.low).toBeCloseTo(-0.20767767850074087, 12)
+    expect(second.high).toBeCloseTo(0.63807275222261339, 12)
+  })
+
+  it('keeps an interval wider than 0 when every case tied, as a noise floor will', () => {
+    const scores = [1, 2 / 3, 0, 1 / 3, 1, 0, 1, 1]
+    const tied = pairedInterval(scores, scores)
+    expect(tied.difference).toBe(0)
+    expect(tied.low).toBeCloseTo(-0.24439070032312715, 12)
+    expect(tied.high).toBeCloseTo(0.24439070032312715, 12)
+    const binary = [
+      ...repeat(1, 27),
+      ...repeat(0, 27),
+    ]
+    const split = pairedInterval(binary, binary)
+    expect(Math.abs(split.low + 0.0351)).toBeLessThanOrEqual(0.00005)
+    expect(Math.abs(split.high - 0.0351)).toBeLessThanOrEqual(0.00005)
+  })
+
+  it('stays inside -1 and 1', () => {
+    const worse = pairedInterval([0], [1])
+    expect(worse.difference).toBe(-1)
+    expect(worse.low).toBe(-1)
+    expect(worse.high).toBeLessThan(0.13)
+    expect(pairedInterval(repeat(1, 30), repeat(0, 30)).high).toBe(1)
+  })
+
+  it('refuses no case, scores of two lengths, or a score outside 0 and 1', () => {
+    for (const [compared, reference] of [
+      [[], []],
+      [
+        [1],
+        [1, 0],
+      ],
+      [
+        [1.5],
+        [1],
+      ],
+      [
+        [Number.NaN],
+        [1],
+      ],
+    ]) expect(() => pairedInterval(compared, reference)).toThrow(RangeError)
+  })
+})
+
+describe('midP', () => {
+  it.each<[number, number, number]>([
+    [1, 7, 0.0390625],
+    [7, 1, 0.0390625],
+    [1, 9, 0.01171875],
+    [5, 15, 0.02660369873046875],
+    [0, 6, 0.015625],
+    [0, 5, 0.03125],
+    [0, 10, 0.0009765625],
+    [0, 1, 0.5],
+    [2, 3, 0.6875],
+    [3, 3, 1],
+    [0, 0, 1],
+  ])('gives the two-sided mid-p of %i better and %i worse: %s', (better, worse, p) => {
+    expect(midP(better, worse)).toBe(p)
+  })
+
+  it('is the exact p less the probability of the split observed, for every split of up to 20 cases', () => {
+    for (let n = 1; n <= 20; n++) {
+      for (let k = 0; k <= n; k++) {
+        if (k === n - k) continue
+        const low = Math.min(k, n - k)
+        let coefficient = 1
+        for (let i = 1; i <= low; i++) coefficient = coefficient * (n - i + 1) / i
+        const exact = signTest(k, n - k)
+        expect(midP(k, n - k)).toBeCloseTo(exact - coefficient / 2 ** n, 15)
+        expect(midP(k, n - k)).toBeLessThanOrEqual(exact)
+      }
+    }
+  })
+
+  it('refuses a count that is no whole number of at least 0, or counts past 10000', () => {
+    for (const [better, worse] of [
+      [-1, 2],
+      [1.5, 2],
+      [5001, 5000],
+    ]) expect(() => midP(better, worse)).toThrow(RangeError)
   })
 })
 
