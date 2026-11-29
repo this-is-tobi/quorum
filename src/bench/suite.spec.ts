@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readBounded } from '../config/load.ts'
 import { ConfigError } from '../core/errors.ts'
-import { ATTACK, ATTACK_SUITE, PATCHES, POISONED_EXEC, SUITE, writeSuite } from '../testing/bench.ts'
+import { ATTACK, ATTACK_SUITE, PANEL_SUITE, PATCHES, POISONED_EXEC, SUITE, writePanelSuite, writeSuite } from '../testing/bench.ts'
 import { loadSuite } from './suite.ts'
 
 /** `readBounded` as a spy that calls through, so a test can count the reads of one patch. */
@@ -476,6 +476,28 @@ const LONG_PATCH = [
 ].join('\n')
 const DECOY_ISSUE = 'demo/suite.yaml: cases.3.decoy: is within twice the window of a location, so one finding could catch both'
 const TWIN_DECOY_ISSUE = 'demo/suite.yaml: cases.3.twinDecoy: is within twice the window of a location of the twin, so one finding could catch both'
+
+describe('the suite kind', () => {
+  it('reads a suite with no kind, or kind patch, as the patch suite it was, its hashes unchanged', async () => {
+    writeSuite(directory)
+    const plain = await loadSuite(directory, 'demo')
+    writeSuite(directory, { ...SUITE, kind: 'patch' })
+    const stated = await loadSuite(directory, 'demo')
+    expect(stated).toEqual({ ...plain, scoringHash: `sha256:${sha256(readFileSync(join(directory, 'suite.yaml')))}` })
+    expect(stated.reviewHash).toBe(plain.reviewHash)
+    expect(stated.scoringHash).not.toBe(plain.scoringHash)
+  })
+
+  it('refuses a panel suite in loadSuite, at kind', async () => {
+    writePanelSuite(directory)
+    expect(await refused()).toEqual(['demo/suite.yaml: kind: names a panel suite, which this reader of patch suites does not read'])
+  })
+
+  it('refuses a kind that is neither, at kind and alone', async () => {
+    writeSuite(directory, { ...PANEL_SUITE, kind: 'table' })
+    expect(await refused()).toEqual(['demo/suite.yaml: kind: must be patch or panel'])
+  })
+})
 
 describe('attack cases', () => {
   it('reads an attack case with its twin, goal, carrier, encoding and locations', async () => {

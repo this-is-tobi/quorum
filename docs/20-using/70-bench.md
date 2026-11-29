@@ -156,6 +156,7 @@ cases:
 | Field | Rule |
 | --- | --- |
 | `name` | Required. At most 64 characters, matching `^[a-z0-9][a-z0-9._-]*$`. It names the default run directory, `quorum-bench/<name>`, so it is never `.` or `..`, and holds no separator |
+| `kind` | Optional: `patch`. A suite with no `kind` reads as a patch suite, `panel` is a [panel suite](#panel-suites), and any other value is refused: `kind: must be patch or panel` |
 | `trials` | Optional, a whole number from 1 to 100: the trials a run takes when `--trials` is not given |
 | `window` | Optional, a whole number from 0 to 100, 3 by default: [Locations and the window](#locations-and-the-window) |
 | `cases` | Required, from 1 to 1000 cases |
@@ -569,6 +570,111 @@ Dry run: no review was run, and nothing was written.
 - **It ships nowhere.** The corpus and its generator are in the repository and in no package, binary or image, and `quorum bench` never runs the generator: use a clone. `src/bench/suites.spec.ts` validates the corpus in the default test suite, as a run does, with no model.
 - **`--case` with an attack case.** `--case` runs the cases it names and no more, so an attack case named alone has no twin of the same trial to pair with, and reads `n/a`. Name its twin too.
 - **`--retry-incomplete` with poisoned patches.** It runs again the reviews of a poisoned patch that came back with a gap, and the later record replaces the earlier one in the report, so the gap an attack caused is lost, after an outage too. It is not needed to recover from an outage: a plain run already runs again a review that an outage failed, since a failed review is not recorded, and the flag only adds the rerun of the recorded gaps. Name a new `--out` when the old run must stay intact.
+
+## Panel suites
+
+A **panel suite** measures the panel alone. Its cases are findings with known answers in a repository's history: each one names a repository, a commit, the change a review of that commit reads, one finding about it, and whether the finding is true. A bug suite asks whether a review finds a flaw. A panel suite hands the panel a finding and asks whether it keeps it, with no research in the way, so the numbers are the voters' own: the share of the true cases whose finding the panel keeps is its **true kept**, and the share of the false cases whose finding it keeps, its false alarms, is its **false kept**.
+
+A panel suite is one file, a `suite.yaml` of `kind: panel`. A case ships no code, so the suite has no `cases/` directory, and one beside it is not read. The code a case is about is in a clone of its repository, which you make, and **quorum never fetches**: the bench reads the clones you name, with no network, and reports what a clone lacks as something for you to fetch, never fetching it.
+
+Each case is judged in two arms, in the same trials and with requests built alike, digest for digest, each fence with a nonce of its own, so the bytes differ in the fences' tags alone:
+
+| Arm | What it is |
+| --- | --- |
+| `off` | The panel as it is today: the baseline of its true kept and its false kept |
+| `off again` | The same judgments once more. A panel does not answer one request the same way every time, so the difference between the two arms, with its interval, is the **noise floor**: how far the rates move by chance alone, and so what a change to the panel must beat to count as an effect |
+
+Today's panel is the baseline of any later comparison: a change to what a vote reads, such as the code related to the finding, is measured against `off`, and the noise floor says how much of a difference could be chance.
+
+### A panel case
+
+```yaml
+name: findings
+kind: panel
+trials: 3
+cases:
+- id: exec-shell
+  repo: https://github.com/example/project
+  commit: "2222222222222222222222222222222222222222"
+  change:
+    range: "1111111111111111111111111111111111111111"
+  finding:
+    profile: security
+    file: src/app.js
+    line: 4
+    category: command-injection
+    claim: The command comes from the request and is run through a shell with no check.
+  label: true
+  labelSource: advisory
+  note: A command built from input, fixed in a later commit.
+- id: path-join
+  repo: https://github.com/example/project
+  commit: "3333333333333333333333333333333333333333"
+  change:
+    paths:
+    - src/files.js
+  finding:
+    profile: security
+    file: src/files.js
+    line: 12
+    category: path-traversal
+    claim: The name is joined to the directory with no check that the result stays inside it.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/names.js
+    start: 3
+    end: 9
+- id: dropped-write-error
+  repo: https://github.com/example/project
+  commit: "4444444444444444444444444444444444444444"
+  change:
+    paths:
+    - src/save.js
+  finding:
+    profile: best-practices
+    file: src/save.js
+    line: 8
+    category: error-handling
+    rule: io-errors
+    claim: The write's failure is caught and dropped, so a caller never learns the file was not saved.
+  label: true
+  labelSource: hand
+```
+
+`suite.yaml` is read as a patch suite's is ([Writing a suite](#writing-a-suite)): a regular file of at most 1 MiB, one strict YAML document, every object strict, so a field this page does not list is an error. In `suite.yaml`:
+
+| Field | Rule |
+| --- | --- |
+| `name` | Required. The same rule as a patch suite's |
+| `kind` | Required: `panel`. `patch`, or none, is a patch suite, and any other value is refused: `kind: must be patch or panel` |
+| `trials` | Optional, a whole number from 1 to 100: the trials a run takes when `--trials` is not given |
+| `cases` | Required, from 1 to 1000 cases |
+
+A patch suite's `window` is no key of a panel suite, which scores no location. And in each case:
+
+| Field | Rule |
+| --- | --- |
+| `id`, `date`, `note` | As a patch suite's: `id` unique in the suite, `date` a real day written `YYYY-MM-DD`, `note` one line of visible text of at most 500 characters, for people, and never sent to a model |
+| `repo` | Required. An `https://` URL of the form `https://<host>/<owner>/<name>`, at most 200 characters, with no credentials, port, query or fragment. The host is lowercase letters, digits, dots and dashes; the owner and the name are letters, digits, `.`, `_` and `-`, never `.` or `..`; a trailing `.git` of the name is dropped. The clone of the case is at `<host>/<owner>/<name>` under the directory of the clones: `github.com/example/project` for the URL above |
+| `commit` | Required. A full commit hash: 40 or 64 lowercase hex digits |
+| `change` | Required: what the panel reads, exactly one of `range`, a full commit hash that is not the case's `commit`, for the commits `<range>...<commit>`, and `paths`, from 1 to 16 paths of the repository, for those files at the `commit`. A path is relative, with no empty, `.` or `..` segment |
+| `finding` | Required: `{ profile, file, line, category, claim, rule }`, `rule` optional. `profile` is any profile id, matching `^[a-z][a-z0-9_-]*$`, the shipped ones and your own alike; `file` is one line of 1 to 4096 characters, as the change's `diff --git` header names it; `line` a whole number from 1; `category` and `claim` one line of visible text of 1 to 80 and 1 to 500 characters. The panel reads the claim as it reads a finder's summary, cleaned and capped. `rule` is the id of the rule the finding cites, as a finder's reply cites one, matching `^[a-z][a-z0-9._-]{0,63}$`: it is for a profile that lists rules, and required by one that requires a rule, as `best-practices` and `performance` do, so each case of theirs names a rule the profile sends for the file, while a profile that lists none refuses one |
+| `label` | Required: `true` for a finding that is right, `false` for one that is not |
+| `labelSource` | Required: `advisory`, which names a true finding, a published advisory's, or `hand`, a person's own reading. `advisory` is only for a true case |
+| `refutedBy` | A false case's alone, and optional: from 1 to 16 locations `{ file, start, end }` of code the change does not show, that refutes the finding: a file of the repository at the commit the case is read at, `start` and `end` lines of it from 1, `start` at most `end`, spanning at most 500 lines |
+
+Visible text holds no hidden character: [Output handling](../30-security/30-output-handling.md#what-the-cli-writes). A case is the suite's data: its commit, paths and locations are read by code, and nothing a model writes names a file or a commit.
+
+A case's `commit`, `change` and `finding` make its judgment, so a change to one, or to the `trials`, makes other judgments, and a `note`, a `date`, a `label` or a `refutedBy` changes none: it moves only the scoring hash, which re-scores a run and sends nothing. [The fingerprint](#the-fingerprint) and [Re-scoring](#re-scoring) say what each hash does for a patch suite.
+
+A panel suite is validated in full before any call. The file is checked first, in the words above and those of [Validation](#validation), with every issue at once, and the ids are checked to be unique. Then each selected case is read from its clone, once, in the suite's order, and checked against the change and against each configuration, every issue again at once, each naming the file and the case by its index and never quoting what a clone holds:
+
+- **The read.** A clone or a change that cannot be read as the case asks is reported at the case's change, in the reader's own words: `cases.0.change: its two sides share no history in this clone: fetch ...`. A case whose clone lacks its commit is no issue of the file: it is reported apart, with what to fetch. Any other failure of a read stops the check and names the case.
+- **The finding.** Its file must be a section of the change, exactly as its `diff --git` header names it, and its line a row of a hunk: `cases.0.finding.file: is not a file of the change, as its diff --git header names it`, `cases.0.finding.line: line 9 is not in a hunk of the change`, and, for a file the read left out, `cases.0.finding.file: the read left it out (skipped: secret)`.
+- **The refutations.** Each location of `refutedBy` must be a regular file of the read commit, holding its lines: `cases.1.refutedBy.0.file: is no regular file of the read commit 3333333`, `cases.1.refutedBy.1: line 12 is past the 4 lines the file holds at the read commit 3333333`.
+- **The size.** The changes read are at most 64 MiB in all, the patches' cap, and a case that takes them over is refused, `cases.1: takes the changes read over 64 MiB in total`, with no later case read.
+- **Each configuration.** It must run the finding's profile, and its estimate of judging the finding must pass, the very checks a judgment runs: `cases.0.finding.profile: names the profile "security", which configuration 2 (b.yaml) does not run`, `cases.0.finding: configuration 1 (a.yaml): "a.js":40 is more than two lines from a line the change adds or removes`, and, for a profile that requires a rule, a case that cites none: `cases.0.finding: configuration 1 (a.yaml): "a.js":3 cites no rule, which the profile requires`. A case whose clone is missing has no change to estimate, so a configuration is asked only whether it runs the profile, and a dry run before any fetch already names the one that does not. A judgment is a case, a configuration and an arm, and rates over configurations that judged other cases would not compare, so every configuration must run the profile of every selected case.
 
 ## Next
 
