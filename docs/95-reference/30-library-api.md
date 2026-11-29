@@ -1,6 +1,6 @@
 # Library API
 
-The TypeScript API that `@tobi-or-not/quorum` exports, from `src/index.ts`: `createQuorum` and its ports, a review and its events, an estimate of what a review may cost, reading a source, what a review comes to, abort, the errors, the config types, and every export. Install the package with `npm install @tobi-or-not/quorum` and import from it: the examples on this page do, from a file of a project that has it installed. The package is ES modules with declarations, which a TypeScript project resolves with `moduleResolution` set to `node16`, `nodenext` or `bundler`; the older `node10` ignores `exports` and finds no types. Node 22.18 or later on the 22 line, or 23.6 or later, runs a `.mts` file of these examples as it is, since the code is erasable TypeScript only, and so does Bun. A clone's `src/index.ts` exports the same API.
+The TypeScript API that `@tobi-or-not/quorum` exports, from `src/index.ts`: `createQuorum` and its ports, a review and its events, a judgment of findings a program gives, an estimate of what a review or a judgment may cost, reading a source, what a review comes to, abort, the errors, the config types, and every export. Install the package with `npm install @tobi-or-not/quorum` and import from it: the examples on this page do, from a file of a project that has it installed. The package is ES modules with declarations, which a TypeScript project resolves with `moduleResolution` set to `node16`, `nodenext` or `bundler`; the older `node10` ignores `exports` and finds no types. Node 22.18 or later on the 22 line, or 23.6 or later, runs a `.mts` file of these examples as it is, since the code is erasable TypeScript only, and so does Bun. A clone's `src/index.ts` exports the same API.
 
 ## `createQuorum`
 
@@ -30,8 +30,9 @@ interface ProfilePorts {
 }
 
 interface Quorum {
-  readonly review: (input: ReviewInput, options?: { readonly signal?: AbortSignal, readonly interrupt?: AbortSignal, readonly store?: ReplyStore, readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Promise<QuorumResult>
-  readonly estimate: (input: { readonly diff: string, readonly send?: readonly string[], readonly context?: ReviewContext }, limits?: { readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Estimate
+  readonly review: (input: ReviewInput, options?: ReviewOptions) => Promise<QuorumResult>
+  readonly judge: (input: JudgeInput, options?: ReviewOptions) => Promise<QuorumResult>
+  readonly estimate: (input: { readonly diff: string, readonly send?: readonly string[], readonly context?: ReviewContext, readonly findings?: readonly GivenFinding[] }, limits?: { readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Estimate
   readonly warnings: readonly string[]
   readonly budgets: Readonly<Record<string, ProfileBudgets>>
 }
@@ -43,7 +44,18 @@ interface ReviewInput {
   readonly send?: readonly string[]
   readonly context?: ReviewContext
 }
+
+interface ReviewOptions {
+  readonly signal?: AbortSignal
+  readonly interrupt?: AbortSignal
+  readonly store?: ReplyStore
+  readonly maxReviewTokens?: number
+  readonly reviewTimeoutMs?: number
+  readonly findingsCap?: number
+}
 ```
+
+`JudgeInput`, `GivenFinding` and the other types of [`judge`](#judge) are exported with these.
 
 ### Options and ports
 
@@ -156,6 +168,83 @@ It resolves with the [result](./20-json-result.md), or rejects:
 A failed research part, its call or its reply, never rejects a review: it is its profile's `research-failed` gap, a gating profile's too. A failed vote never rejects a review either: it is recorded in its verdict. A provider that is down is called no more, and the research parts and votes it was never sent are `provider-down` gaps: the review rejects only when no part of any profile was read.
 
 A finding's `line` is the line its finder cited, unless the harness moved the finding to the nearest occurrence of its quote in the cited file's section before the panel voted: `Finding.citedLine` then holds the cited line, and the key is absent, never `undefined`, for a finding that stayed where it was cited. `quoteMatched` is of the final line. `Finding.foundBy`, of the type `FoundBy`, says what proposed a finding: `{ kind: 'model' }` for one the model's finder reported, set by code where research reads its replies, and `{ kind: 'scanner', report, scanner, ruleId, level }`, with `fileLevel` and `suppressed` when they hold, for a candidate a scanner's report gave ([Scanner reports](#scanner-reports)). The voters of a candidate read its scanner, its rule and its claim, and a model finding's `foundBy` reaches no request. [A verdict](./20-json-result.md#a-verdict) lists the fields, and [the quote check](../30-security/10-threat-model.md#code-derived-evidence-and-the-quote-check) says when a finding moves.
+
+## `judge`
+
+```ts
+interface JudgeInput extends Omit<ReviewInput, 'context'> {
+  readonly context?: Omit<ReviewContext, 'reports'>
+  readonly findings: readonly GivenFinding[]
+}
+
+interface GivenFinding {
+  readonly profile: string
+  readonly file: string
+  readonly line: number
+  readonly category: string
+  readonly summary: string
+  readonly rule?: string
+}
+```
+
+```ts
+// A change to https://github.com/example/project that builds a query from a request's id, and the finding a person gives the panel to judge.
+const result = await quorum.judge({
+  diff,
+  findings: [
+    {
+      profile: 'security',
+      file: 'src/users.js',
+      line: 12,
+      category: 'CWE-89',
+      summary: 'the id of the request reaches the query unescaped'
+    },
+  ],
+}, { store })
+console.log(result.meta.judged) // { findings: 1 }
+console.log(result.kept.map(verdict => [verdict.file, verdict.line, verdict.confidence]))
+```
+
+`judge` runs the panel of each finding's profile alone, on the findings it is given, and runs no research: no research request is built and none is sent. Each finding goes to every lens of its profile, each vote asked of the lens's own provider as a review would ask it of the same finding, digest for digest, and each verdict is computed in code from the votes by the profile's thresholds. The finding is what a finder's reply states, less its quote, and everything of it the voters read is the diff's: its evidence is the diff's lines around the cited line, as a review's is.
+
+- **`diff`**, **`source`**, **`settings`**, **`leftOut`** and **`send`** are a review's, checked and recorded as [`review`](#review) does. `settings` is recorded in `meta.settings` and is `null` when none is given.
+- **`context`**, optional, is a review's less its `reports`: the repository documents of [Documents](#documents) and the coverage reports of [Test coverage](#test-coverage), since every vote of a profile carries its guidelines, the vote of a finding that cites a rule carries that rule as the review sent it, and a lens that asks for test coverage carries its line. A `context` that holds `reports` is refused: a scanner's report adds candidates, and `judge` judges the findings it is given.
+- **`findings`** are one or more `GivenFinding`s, each a `profile` of the quorum, a `file` and a `line` of the diff, a `category`, a `summary`, and a `rule` when the profile lists rules (the id of a rule the review sends for the file). Its `category` and `summary` are cleaned and capped as a finder's are, at 80 and 500 characters, and the finding is named by its `id` and its `fingerprint` as a finder's is, found by the model (`foundBy` is `{ kind: 'model' }`). It has no quote, so no check moves it: `quoteMatched` is `false` and `citedLine` is absent.
+- **`options`** are a review's, `ReviewOptions`, and mean what [`review`](#review) says: `signal`, `interrupt`, `store`, `maxReviewTokens`, `reviewTimeoutMs` and `findingsCap`. The cap and the deadline are a review's, so a vote they stop is a failed vote of kind `token-cap`, `review-deadline` or `interrupted`, with its gap. `findingsCap` is the most given findings of each profile, the quorum's unless set. The quorum's own event sink hears the judgment's events, a review's less the research stage: no event says "judge", and `meta.judged` is the field that does. A `store` keeps a vote under the key a review keeps it under, so a judgment reuses the votes a review stored for the same finding, and a review the votes a judgment stored.
+
+### The checks a given finding passes
+
+The input is refused, as one `ConfigError`, before any event and before any call, at the paths below. The checks run in stages, and the error lists every issue of the first stage that fails: the input and the options, checked as [`review`](#review) checks them, with the findings' fields; then the profiles (the repository documents of `context`, which `review` checks too); then the cap; then the code checks of each finding:
+
+| Path | Message |
+| --- | --- |
+| `findings` | `must be an array of the findings to judge`, or `must hold at least one finding` |
+| `findings.<n>` | `must be a finding to judge: an object with profile, file, line, category and summary` |
+| `findings.<n>.<key>` | `is not a known field`, for a key other than `profile`, `file`, `line`, `category`, `summary` and `rule`; a key that is no safe name is printed as `*` |
+| `findings.<n>.profile` | `must be a string`, or `names no profile of the quorum` |
+| `findings.<n>.file` | `must be a non-empty string` |
+| `findings.<n>.line` | `must be a whole number of at least 1` |
+| `findings.<n>.category` | `must be a string` |
+| `findings.<n>.summary` | `must be a string that holds the claim`: a string with nothing left once cleaned as a finder's is |
+| `findings.<n>.rule` | `must be a string`, or `names a rule, and <profile> lists none`: a profile lists a rule when it or a repository document of `context` gives it one |
+| `context.reports` | `Quorum.judge judges the findings it is given, and reads no scanner report` |
+| `findings` | `holds <k> findings of <profile>, past the findings cap of <c>`, one for each profile given more than the cap |
+| `findings.<n>` | The reason research writes when it drops a finding, for the finding a check would drop or change: `<file>:<line> is not in the diff` (outside the diff the review reads, which is the diff less the excluded and the held files, at a line no hunk shows), `"<file>":<line> is more than two lines from a line the change adds or removes` (a profile that reviews changed lines only), `"<file>":<line> cites no rule this review sent` (a rule the review does not send for the file), `"<file>":<line> cites no rule, which the profile requires` |
+| `findings.<n>` | `repeats findings.<m>: the same profile, file, line and category`, for a finding the dedup stage would drop |
+
+The code checks are research's own (`checkFindings`), run on each given finding alone, with no anchor. A finder's finding a check drops is dropped and counted in `invalidFindings`; a given finding is the caller's input, which a library refuses before it spends anything, as it refuses a malformed `diff`, so `judge` judges every finding it is given, `meta.judged.findings` is the number of verdicts in the result, and a finding a check would change, a rule the review does not send that research would strip, is refused too, never judged as another finding. A caller that cannot know the diff the review reads gets the answer from [`estimate`](#estimate), which makes no call.
+
+### What a judgment holds
+
+The result is a review's, from the same schema, with these differences:
+
+- **No research.** Each profile's `research` is `{ parts: 0, listed: 0, panel: <its given findings>, capped: 0, saturated: 0 }`, and its `stages` hold `dedup` and `panel`. `meta.calls` counts the votes alone.
+- **`meta.judged`**, `{ findings: <given> }`, after `concurrency`, in the result and in the public view: [meta](./20-json-result.md#meta).
+- **Coverage.** The same for every profile: a file `exclude` keeps out of every request is `excluded`, a file left out as binary, a submodule or a secret is `unreviewed` with that reason, and every other file is `unreviewed` with the reason `not-researched`, since no research read the change and so no file reads as reviewed: [Coverage](./20-json-result.md#coverage).
+- **The gaps** are the panel's and the limits': `vote-failed`, `request-too-large`, `token-cap`, `review-deadline`, `interrupted` and `provider-down`, and a coverage report's for a profile that reads test coverage. A file left out and a hunk too large for research are no gap of a judgment, since a gap says research could not read them and the coverage says no research read anything.
+- **The rest is a review's**: `meta.source`, `leftOut`, `flags`, `context`, `adaptations`, `reused` and `concurrency`.
+
+It rejects as `review` does, with the signal's reason or a sink's error, and with a `ProviderDownError` only when no vote was cast: the error of the first voter's provider, in profile and lens order, that was found down, else of the first whose every call failed for a reason of its own, though fewer than three did. A judgment whose votes all failed for any other reason resolves, with its verdicts unreviewed. A quorum from `fromConfig` refuses a context that lacks a repository document its config lists, as for `review` and `estimate`.
 
 ## Documents
 
@@ -382,7 +471,7 @@ const result = await quorum.review({ ...input, context })
 - **The commit** is `documentCommit(source)`: a range's `base`, a path review's `commit`, the `head` of a local or staged source. A `diff` source names none and a local source before a first commit has none, so each entry is refused at its `repository` path, before any git runs: `"REVIEW.md" needs a commit to read it from, which a diff file or standard input does not name: review with --range, --local, --staged or --path, or name the file with { file }`, or `..., and the repository has none yet: make a first commit, or name the file with { file }`.
 - **One listing and one read.** The profiles' entries are listed in one `git ls-tree` of that commit and their files read in one `git cat-file --batch`, every problem reported at once as one `ConfigError` with an issue for each refused entry: a path the commit lacks (unless `optional`), a link, a submodule, a file over 64 KiB, a text that is no UTF-8 or holds a NUL among its first 8000 bytes, one the cleaner cannot settle and one over a cap: [Rules and guidelines](../20-using/45-rules-and-guidelines.md#one-read-and-every-message) has each message. A git command that fails is a `GitError`.
 - **A config with no entry** and no report gives `{}` and runs no git. Otherwise each document is a `ReviewDocument` of origin `repository`, in the order of the entries, with the SHA-256 of its text as read and what the cleaner removed; an optional file the commit lacks is a document with no `text`. The package fills in the platform and takes no other git than the system's, as `readSource` does.
-- **The completeness check.** A quorum `fromConfig` builds refuses a `review` or an `estimate` whose `context` holds no document for a `{ repository }` entry of its config, or holds one with no `text` for an entry that is not `optional` (only an optional entry may be missing), with its profile, kind and path, as a `ConfigError` before any call, one issue at each entry's `repository` path: `"REVIEW.md" was not read for this review: pass the context readContext reads to the estimate and the review`. So a program that forgets `readContext` never runs a profile without its policy. A quorum from `createQuorum` has no entries to check: its profiles hold no repository entry, since a `{ repository }` entry lives beside a `Profile` in `ResolvedProfile.repository`, so a profile a program hands `createQuorum` reads no repository document. Build such a quorum with `fromConfig`, or pass `readContext`'s documents in the review's context; its input is checked as [Documents](#documents) says.
+- **The completeness check.** A quorum `fromConfig` builds refuses a `review`, a `judge` or an `estimate` whose `context` holds no document for a `{ repository }` entry of its config, or holds one with no `text` for an entry that is not `optional` (only an optional entry may be missing), with its profile, kind and path, as a `ConfigError` before any call, one issue at each entry's `repository` path: `"REVIEW.md" was not read for this review: pass the context readContext reads to the estimate and the review`. So a program that forgets `readContext` never runs a profile without its policy. A quorum from `createQuorum` has no entries to check: its profiles hold no repository entry, since a `{ repository }` entry lives beside a `Profile` in `ResolvedProfile.repository`, so a profile a program hands `createQuorum` reads no repository document. Build such a quorum with `fromConfig`, or pass `readContext`'s documents in the review's context; its input is checked as [Documents](#documents) says.
 - **The reports.** `options.reports` names the reports to read, at most 16 in all, each a `ReportRequest`: its `format` (`sarif` for a SARIF 2.1.0 log, `sonarqube` for a saved `api/issues/search` response, `lcov` for an lcov tracefile), its file's `path`, relative to `options.cwd` unless absolute, and, for a scanner report, the `profile` it feeds, which may be left out while one profile runs; an lcov request names none. The result's `reports`, one `ScannerReport` for each scanner request in the order given, is the `context.reports` of `review` and `estimate`: [Scanner reports](../20-using/85-scanner-reports.md); its `testCoverage`, one `CoverageReport` for each lcov request in the order given, is their `context.testCoverage`: [Test coverage](#test-coverage). Each key is left out when no request of its kind is named, so a call that names none gets neither. Each file is read through the bounded reader, as a regular file, never through a link, at most 16 MiB, one at a time, and its bytes are hashed (`sha256`). A file that is missing, a link, no regular file, over 16 MiB, no UTF-8 text or in no known format is no error: it is a report with its `problems` and no issue, which the review turns into a `report-unreadable` gap of its profile (of each profile that reads test coverage, for a tracefile). A report for a profile that does not run, or for none while several run, an lcov report while no profile of the config reads test coverage (`Profile.testCoverage`: `--lcov: no profile that runs reads test coverage, as best-practices does`, at `--lcov`), more than 16 reports, a list of requests that is no array (`must be a list of reports`, at `reports`), a request of the wrong shape (a `format` that is none of `sarif`, `sonarqube` and `lcov`, a `path` that is no string, an lcov request that names a profile, or no object at all, which a program that does not type its call can write: `report <n> must name a format, sarif, sonarqube or lcov, and a path that is a string, and an lcov report names no profile`, at its place from 1, never its value) and a `scanRoot` that is no absolute directory (with no empty, `.` or `..` segment) are a `ConfigError` at `--sarif`, `--sonarqube`, `--lcov`, `reports` and `scanRoot`, before any git or any read.
 - **The scan root and the repository.** `options.scanRoot` is the absolute directory the scanners ran in, stripped from the absolute paths their reports name; the repository's top level when unset, and none for a `diff` source, whose reports place an absolute path only under a `scanRoot`: [The paths](../20-using/85-scanner-reports.md#the-paths). The repository is opened once, as the source's flag opens it, when a document is read or a report is named under a git source, since a report needs the top level, and a config with no entry and no report gives `{}` and runs no git.
 - **`ResolvedProfile.repository`** lists a profile's entries, `guidelines`, `doNotReport` then `rules`, each as a `RepositoryEntry`: its `kind` (`guidelines`, `do-not-report` or `rules`), `path`, `optional`, `at`, the config path of its `repository` field, and `index`, its place among its field's entries. The type `RepositoryEntry` is exported. `ResolvedProfile.builtInRules` is `false` when the entry dropped the built-in profile's rules, and absent otherwise. `ResolvedProfile.base` is the built-in profile a resolved profile starts from: its `extends`, else its own id when that is a built-in profile's, and absent for a profile of its own.
@@ -574,13 +663,13 @@ interface ProfileEstimate {
 }
 ```
 
-`estimate` says what a review of the diff may cost, in tokens, before any call. Its input takes the review's `context` too, the repository documents of [Documents](#documents): each is counted in the reservation of every part and the bound of every vote of the profile it names, as `review` sends it, and refused as `review` refuses it, a document that leaves a provider no room included, but its commit is not checked, since an estimate names no source. Its scanner reports ([Scanner reports](#scanner-reports)) are placed against the change as `review` places them, with no commit to check, and the candidates a profile's panel would judge, at most the quorum's `maxScannerIssues`, are counted in its `votes`, `worst` and `inFlight`. Those figures are a ceiling and never an exact count: the estimate counts a candidate the review would drop for a finder's finding on the same file, line and category, and one a report that states another commit would have lost, since it names no source and checks no commit. Its second argument, `limits`, is the cap, the deadline and the findings cap the estimate is made under, in place of the quorum's, as `review`'s `maxReviewTokens`, `reviewTimeoutMs` and `findingsCap` are, and checked the same way: the estimate's `maxReviewTokens`, `reviewTimeoutMs`, `fits` and `held` read the first two, and `findingsCap` counts each lens's votes, so it moves `findingsCap`, each profile's `votes` and `worst`, `inFlight` and what `fits` and `held` read of it, and no part, request or `expected` figure, as `maxFindings` sizes them. The worst case is the same whatever the token cap, which is why a caller may make one estimate for its worst case and another under the cap it derives from it. It sends nothing and reads no file: it filters the diff and plans each profile's research as `review` does, then asks each provider for the `worstCase` and the `room` it states, on the requests the review would build. Every figure is what the review's token ledger reserves for a call, not what the call spends. The input is `{ diff, send, context }`, `send` and `context` optional as `review`'s are: the estimate reads the diff less its held files, so a file held back as a secret costs nothing and one `send` names is counted, and it counts the repository documents of `context`, with no commit to check them against. It throws a `ConfigError` for an input `review` would refuse, such as a `diff` that is not a string.
+`estimate` says what a review of the diff may cost, in tokens, before any call. Its input takes the review's `context` too, the repository documents of [Documents](#documents): each is counted in the reservation of every part and the bound of every vote of the profile it names, as `review` sends it, and refused as `review` refuses it, a document that leaves a provider no room included, but its commit is not checked, since an estimate names no source. Its scanner reports ([Scanner reports](#scanner-reports)) are placed against the change as `review` places them, with no commit to check, and the candidates a profile's panel would judge, at most the quorum's `maxScannerIssues`, are counted in its `votes`, `worst` and `inFlight`. Those figures are a ceiling and never an exact count: the estimate counts a candidate the review would drop for a finder's finding on the same file, line and category, and one a report that states another commit would have lost, since it names no source and checks no commit. Its second argument, `limits`, is the cap, the deadline and the findings cap the estimate is made under, in place of the quorum's, as `review`'s `maxReviewTokens`, `reviewTimeoutMs` and `findingsCap` are, and checked the same way: the estimate's `maxReviewTokens`, `reviewTimeoutMs`, `fits` and `held` read the first two, and `findingsCap` counts each lens's votes, so it moves `findingsCap`, each profile's `votes` and `worst`, `inFlight` and what `fits` and `held` read of it, and no part, request or `expected` figure, as `maxFindings` sizes them. The worst case is the same whatever the token cap, which is why a caller may make one estimate for its worst case and another under the cap it derives from it. It sends nothing and reads no file: it filters the diff and plans each profile's research as `review` does, then asks each provider for the `worstCase` and the `room` it states, on the requests the review would build. Every figure is what the review's token ledger reserves for a call, not what the call spends. With `findings`, the same given findings `judge` takes, it is the estimate of that judgment: it refuses what `judge` refuses, a finding a code check would drop or change, one past the cap and a `context.reports` included, with the same `ConfigError`, and every profile is estimated as one whose research makes no call, with `parts: []`, `expected` 0 and no candidate, its `votes` the given findings of the profile times its lenses, each lens's at the bound a finder's finding has, citing the largest section of the diff, and `worst` and `inFlight` from those votes. `limits.findingsCap` bounds the findings of each profile. The input is `{ diff, send, context, findings }`, `send` and `context` optional as `review`'s are, and `findings`, which a review takes none of, optional too: given, it makes the estimate that of a judgment, as above. The estimate reads the diff less its held files, so a file held back as a secret costs nothing and one `send` names is counted, and it counts the repository documents of `context`, with no commit to check them against. It throws a `ConfigError` for an input `review` would refuse, such as a `diff` that is not a string.
 
 | Field | Holds |
 | --- | --- |
 | `profiles` | One entry per profile, keyed by its id, in the run's order |
 | `profiles.<id>.parts` | What the ledger reserves for each research request of the profile, in order: one for a diff researched whole, else one per part that holds more than white space, as [Research in parts](../20-using/20-configuration.md#research-in-parts) packs them. Empty when research makes no call |
-| `profiles.<id>.votes` | The most votes the panel casts: `findingsCap` and `candidates`, times the profile's lenses, so a ceiling. 0 when research makes no call and no scanner issue falls on the change |
+| `profiles.<id>.votes` | The most votes the panel casts: `findingsCap` and `candidates`, times the profile's lenses, so a ceiling. 0 when research makes no call and no scanner issue falls on the change. In the estimate of a judgment (`findings` given), the profile's given findings times its lenses |
 | `profiles.<id>.candidates` | The scanner issues the profile's panel would judge: those of the review's reports that fall on the change, at most `maxScannerIssues`. 0 when the estimate names no report. A profile whose research makes no call, one that requires a rule and sends none, still judges them, so it has votes. An upper bound: it counts a candidate the review drops for a finder's finding on the same file, line and category, and one a report that states another commit would have lost, since an estimate checks no commit |
 | `profiles.<id>.vote` | What the ledger reserves at most for one vote of each lens, keyed by lens id: the request for a finding at the longest the harness lets one be, citing the largest section of the diff. For a lens whose voter states a room that section exceeds, it is the partial request, filled to that room. For a profile that judges candidates, the larger of that and a candidate's: the longest one, with a scanner's name, a rule id and a rule text at their caps. Empty when research makes no call and the profile judges no candidate |
 | `profiles.<id>.expected` | The research parts alone, each counted at a third of its input, rounded up (the bound is one token per byte, and code takes about one per three), and its reply at the lesser of its budget and 4096 tokens, its usual size, so a large `maxTokens` is headroom and no expectation. No recovery and no vote is in it, since how many findings research reports is not known before it runs |

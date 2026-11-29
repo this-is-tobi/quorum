@@ -174,6 +174,11 @@ function publicMeta(result: QuorumResult): PublicMeta {
       : {
           concurrency: structuredClone(meta.concurrency),
         },
+    ...meta.judged === undefined
+      ? {}
+      : {
+          judged: { ...meta.judged },
+        },
   }
 }
 

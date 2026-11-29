@@ -109,7 +109,7 @@ function incompleteIssues(profiles: readonly ResolvedProfile[], context: unknown
  * `claude-code` provider's CLI inherits. Each provider defined as data is built by the builder, and each
  * provider object is wrapped under the name the config gives it. Every issue is thrown at once, before
  * anything is sent. `warnings` lists the config's, then the core's. A profile that lists a `{ repository }` document is read from
- * the repository by `readContext`, and the quorum's `review` and `estimate` refuse an input whose `context` holds no document
+ * the repository by `readContext`, and the quorum's `review`, `judge` and `estimate` refuse an input whose `context` holds no document
  * (read, or missing while optional) for one of them, at the entry: a program that skips `readContext` never runs a profile without
  * its policy.
  *
@@ -158,12 +158,17 @@ export async function fromConfig(config: ConfigInput | ResolvedConfig, options: 
     complete(input)
     return quorum.review(input, reviewOptions)
   }
+  const judge: Quorum['judge'] = async (input, judgeOptions) => {
+    complete(input)
+    return quorum.judge(input, judgeOptions)
+  }
   const estimate: Quorum['estimate'] = (input, limits) => {
     complete(input)
     return quorum.estimate(input, limits)
   }
   return Object.freeze({
     review,
+    judge,
     estimate,
     warnings: Object.freeze([
       ...resolved.warnings,

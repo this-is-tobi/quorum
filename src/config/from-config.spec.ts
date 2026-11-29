@@ -368,6 +368,13 @@ describe('fromConfig', () => {
     ]) {
       expect(await issuesOfCall(() => quorum.review({ diff, source, context: context as never }))).toEqual(refused)
       expect(await issuesOfCall(() => quorum.estimate({ diff, context: context as never }))).toEqual(refused)
+      // A judgment sends every vote the policy of the profile too, so it takes no context that lacks a document either.
+      expect(await issuesOfCall(() => quorum.judge({
+        diff,
+        source,
+        findings: [],
+        context: context as never,
+      }))).toEqual(refused)
     }
     expect(await issuesOfCall(() => quorum.review(diff as never))).toEqual(refused)
     // One entry left unread is named alone.

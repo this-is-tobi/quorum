@@ -643,6 +643,32 @@ describe('publicView', () => {
     expect(view.meta.adaptations[0]).not.toBe(result.meta.adaptations[0])
   })
 
+  it('keeps meta.judged in the public view, as a copy, after the concurrency, and leaves it out of a result that holds none', () => {
+    const judged = { findings: 2 }
+    const result = reportResult({
+      meta: {
+        ...reportMeta(),
+        concurrency: {
+          api: {
+            limit: 'auto',
+            start: 4,
+            lowest: 4,
+            highest: 4,
+            cuts: 0,
+            headers: false,
+          },
+        },
+        judged,
+      },
+    })
+    const view = publicView(result)
+    expect(view.meta.judged).toEqual(judged)
+    expect(view.meta.judged).not.toBe(result.meta.judged)
+    const keys = Object.keys(view.meta)
+    expect(keys.indexOf('judged')).toBe(keys.indexOf('concurrency') + 1)
+    expect(Object.keys(publicView(reportResult()).meta)).not.toContain('judged')
+  })
+
   it('keeps meta.context in the public view, as a copy', () => {
     const documents = [
       {

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as api from './index.ts'
-import { fileStore, readContext, readSource, runQuorum, securityProfile } from './index.ts'
-import type { ReportRequest, ResolvedConfig } from './index.ts'
+import { createQuorum, fileStore, readContext, readSource, runQuorum, securityProfile } from './index.ts'
+import type { GivenFinding, JudgeInput, ReportRequest, ResolvedConfig, ReviewOptions } from './index.ts'
 import { isolateEnv } from './testing/env.ts'
 import { chatReply, ollamaReply } from './testing/http.ts'
 
@@ -70,6 +70,64 @@ describe('the public API', () => {
       'runQuorum',
       'securityProfile',
     ])
+  })
+})
+
+describe('the library\'s judge', () => {
+  it('judges a given finding through the library\'s createQuorum', async () => {
+    const requests: string[] = []
+    const voter = {
+      id: 'local',
+      model: 'local-model',
+      complete: async (request: { readonly output: { readonly name: string } }) => {
+        requests.push(request.output.name)
+        return {
+          text: JSON.stringify({ keep: true, reasoning: 'r' }),
+          model: 'local-model',
+        }
+      },
+    }
+    const quorum = createQuorum({
+      profiles: [securityProfile],
+    }, {
+      profiles: {
+        security: {
+          research: voter,
+          voters: { reachability: voter, impact: voter, defenses: voter },
+        },
+      },
+    })
+    const given: GivenFinding = {
+      profile: 'security',
+      file: 'a.js',
+      line: 1,
+      category: 'CWE-78',
+      summary: 'command injection',
+    }
+    const input: JudgeInput = {
+      diff,
+      findings: [given],
+    }
+    const options: ReviewOptions = { maxReviewTokens: 1_000_000 }
+    const result = await quorum.judge(input, options)
+    expect(requests).toEqual(['panel_vote', 'panel_vote', 'panel_vote'])
+    expect(result.kept.map(verdict => [
+      verdict.profile,
+      verdict.file,
+      verdict.line,
+      verdict.confidence,
+    ])).toEqual([
+      ['security', 'a.js', 1, 'high'],
+    ])
+    expect(result.meta.judged).toEqual({ findings: 1 })
+    expect(result.meta.profiles.security.coverage).toEqual([
+      { file: 'a.js', status: 'unreviewed', reason: 'not-researched' },
+      { file: 'other.js', status: 'unreviewed', reason: 'not-researched' },
+    ])
+    expect(quorum.estimate({
+      diff,
+      findings: [given],
+    }).profiles.security.votes).toBe(3)
   })
 })
 

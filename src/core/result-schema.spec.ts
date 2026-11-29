@@ -712,6 +712,75 @@ describe('the schemas of a result', () => {
     ])
   })
 
+  it('reads a judge\'s result, meta.judged and the not-researched reason, in the full result and the public view', () => {
+    const base = reportResult().meta
+    const result = reportResult({
+      meta: {
+        ...base,
+        judged: { findings: 3 },
+        profiles: {
+          security: {
+            ...base.profiles.security,
+            research: {
+              parts: 0,
+              listed: 0,
+              panel: 3,
+              capped: 0,
+              saturated: 0,
+            },
+            coverage: [
+              { file: 'src/auth/login.ts', status: 'unreviewed', reason: 'not-researched' },
+              { file: 'logo.png', status: 'unreviewed', reason: 'binary' },
+              { file: 'vendor/x.js', status: 'excluded' },
+            ],
+          },
+        },
+      },
+    })
+    const full = saved(result)
+    expect(resultSchema.parse(full)).toEqual(full)
+    expect(JSON.stringify(resultSchema.parse(full))).toBe(JSON.stringify(full))
+    const view = saved(publicView(result))
+    expect(view.meta.judged).toEqual({ findings: 3 })
+    expect(publicViewSchema.parse(view)).toEqual(view)
+    expect(JSON.stringify(publicViewSchema.parse(view))).toBe(JSON.stringify(view))
+    // A review's result holds neither.
+    expect(resultSchema.parse(saved(reportResult())).meta).not.toHaveProperty('judged')
+  })
+
+  it('refuses a judged count that is no whole number', () => {
+    const forged = (judged: unknown): Forged => ({
+      ...saved(reportResult()),
+      meta: {
+        ...saved(reportResult()).meta,
+        judged,
+      },
+    })
+    for (const judged of [
+      { findings: 1.5 },
+      { findings: -1 },
+      { findings: '1' },
+      { findings: null },
+      {},
+      { findings: 1, more: 1 },
+      3,
+      null,
+    ]) {
+      const read = resultSchema.safeParse(forged(judged))
+      expect(read.success).toBe(false)
+      expect(read.error?.issues[0].path.slice(0, 2)).toEqual(['meta', 'judged'])
+    }
+    expect(resultSchema.safeParse(forged({ findings: 0 })).success).toBe(true)
+    const view = saved(publicView(reportResult()))
+    expect(publicViewSchema.safeParse({
+      ...view,
+      meta: {
+        ...view.meta,
+        judged: { findings: 0.5 },
+      },
+    }).success).toBe(false)
+  })
+
   it('reads meta.adaptations strictly, refusing a cause no quorum writes', () => {
     const adapted = {
       provider: 'api',

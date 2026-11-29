@@ -100,8 +100,12 @@ interface Section {
  * research as the review does (`planResearch`) and each part's request carries the block of its own files' changed lines, as `research` builds
  * it, and each of its lenses that asks for the line is bounded with a line of `MAX_VOTE_COVERAGE` bytes, whoever found the finding. A review that
  * read none, and a profile that reads none, are estimated as they were.
+ *
+ * `judged`, the findings a judgment is given by profile id (`Quorum.judge`), makes it the estimate of that judgment: no profile asks its
+ * research anything, so each is estimated as one whose research makes no call (`noCall`), with `parts` empty, and its panel's votes are the
+ * given findings' alone, each lens's at the bound a finder's finding has, citing the largest section, as in a review.
  */
-export function estimateReview(given: readonly ProfileRun[], settings: EstimateSettings, diff: string, sent: (path: string) => boolean = () => false, reports: readonly ScannerReport[] = [], coverage: readonly CoverageReport[] = []): Estimate {
+export function estimateReview(given: readonly ProfileRun[], settings: EstimateSettings, diff: string, sent: (path: string) => boolean = () => false, reports: readonly ScannerReport[] = [], coverage: readonly CoverageReport[] = [], judged?: ReadonlyMap<string, number>): Estimate {
   const scope = reviewScope(diff, settings.excluded, sent)
   const filtered = diffSections(scope.diff)
   // Each run sends the rules whose paths match a file of the filtered diff, as the review does.
@@ -125,16 +129,18 @@ export function estimateReview(given: readonly ProfileRun[], settings: EstimateS
     return {
       id: run.id,
       run,
-      ...largest === undefined || asksNothing(run)
-        ? noCall(budgets, run, judging)
-        : profileEstimate(run, planResearch(run, scope.diff, filtered, {
-            partTokens: settings.partTokens,
-            maxFindings: run.maxFindings,
-            replyTokens: budgets.research.replyTokens,
-            ...states === undefined
-              ? {}
-              : { coverage: states },
-          }), scope.diff, largest, settings, judging, states),
+      ...judged !== undefined
+        ? noCall(budgets, run, judging, givenOf(run, largest, budgets, judged.get(run.id) ?? 0, states))
+        : largest === undefined || asksNothing(run)
+          ? noCall(budgets, run, judging)
+          : profileEstimate(run, planResearch(run, scope.diff, filtered, {
+              partTokens: settings.partTokens,
+              maxFindings: run.maxFindings,
+              replyTokens: budgets.research.replyTokens,
+              ...states === undefined
+                ? {}
+                : { coverage: states },
+            }), scope.diff, largest, settings, judging, states),
     }
   })
   const profiles = planned.map(({ estimate }) => estimate)
@@ -254,9 +260,25 @@ function judgingOf(run: ProfileRun, largest: Section | undefined, budgets: Profi
       }
 }
 
-/** The estimate of a profile whose research makes no call: nothing is reserved for research, and no finding is voted, but a candidate of a scanner's report is. */
-function noCall(budgets: ProfileBudgets, run: ProfileRun, judging: Judging): Planned {
-  const panel = panelVotes(run, { count: 0, bounds: [] }, judging)
+/** The findings a panel judges apart from the candidates of a scanner's report: how many, and what one vote of each lens reserves for one at most, in the lenses' order (empty when it judges none). */
+interface Finder {
+  readonly count: number
+  readonly bounds: readonly number[]
+}
+
+/** The findings a judgment gives `run`'s panel, `count` of them, with the bound of a vote of each lens for one as a review's estimate bounds a finder's finding: none for a blank diff, which has no section to cite. */
+function givenOf(run: ProfileRun, largest: Section | undefined, budgets: ProfileBudgets, count: number, states: CoverageStates | undefined): Finder {
+  return largest === undefined || count === 0
+    ? { count: 0, bounds: [] }
+    : {
+        count,
+        bounds: run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, states)),
+      }
+}
+
+/** The estimate of a profile whose research makes no call: nothing is reserved for research, and no finding is voted, but a candidate of a scanner's report is, and so is each finding a judgment gives (`given`). */
+function noCall(budgets: ProfileBudgets, run: ProfileRun, judging: Judging, given: Finder = { count: 0, bounds: [] }): Planned {
+  const panel = panelVotes(run, given, judging)
   return {
     estimate: {
       parts: [],
