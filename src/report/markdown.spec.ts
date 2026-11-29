@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
 import type { ContextReport, Flag, LeftOutFile, LineTestCoverage, PublicView, QuorumResult, Verdict } from '../core/types.ts'
 import { expectCodeWritten as expectWritten, HOSTILE, RLO } from '../testing/markdown.ts'
-import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, PASS, reportResult, SCANNED_CONTEXT, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
+import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, judgedResult, PASS, reportResult, SCANNED_CONTEXT, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
 import { LISTED, markdown, SUMMARY_BUDGET, summaryMarkdown } from './markdown.ts'
 import { renderReport } from './registry.ts'
 import { publicView } from './view.ts'
@@ -122,6 +122,47 @@ function listUnder(lines: readonly string[], heading: string): string[] {
 describe('markdown', () => {
   it('renders a review for a pull request: the verdict, the profiles, each finding with its evidence, the gaps, what was left out, the flags and the source', () => {
     expect(render(reportResult())).toEqual(MAIN)
+  })
+
+  it('heads a judge\'s summary as a judgment, and says what it judged after the verdict', () => {
+    const lines = render(judgedResult())
+    expect(lines.slice(0, 6)).toEqual([
+      MARKER,
+      '### quorum judgment',
+      '',
+      '**exit 1, findings:** a gating profile kept a finding at or above its fail-on level',
+      '',
+      'The panel voted on 1 given finding, and no research read the change, so no file of it is reviewed.',
+    ])
+    expect(lines[6]).toBe('')
+    expect(lines).toContain('| security | high | 1 | 0 | 0 | 0 | 0 of 1 file reviewed, 1 not researched |')
+    expect(lines).not.toContain('### quorum review')
+    expect(lines.filter(line => line.startsWith('The panel voted'))).toHaveLength(1)
+    expectCodeWritten(lines.join('\n'))
+    // The summary is the public view's, so a result given as that view reads the same.
+    expect(render(publicView(judgedResult()))).toEqual(lines)
+  })
+
+  it('counts a judgment\'s sentence in the budget, and keeps it whatever the budget', () => {
+    const view = publicView(judgedResult())
+    const sentence = 'The panel voted on 1 given finding, and no research read the change, so no file of it is reviewed.'
+    const whole = summaryMarkdown(view, FINDINGS)
+    expect(whole).toContain(sentence)
+    expect(summaryMarkdown(view, FINDINGS, whole.length)).toBe(whole)
+    // One unit under the whole summary, the evidence goes: the budget met is the one that counts the sentence.
+    const tight = summaryMarkdown(view, FINDINGS, whole.length - 1)
+    expect(tight.length).toBeLessThanOrEqual(whole.length - 1)
+    expect(tight).toContain('The evidence of 1 finding is left out')
+    // A budget of nothing drops every list, and never the heading or the sentence.
+    const none = summaryMarkdown(view, FINDINGS, 0)
+    expect(none).toContain('### quorum judgment')
+    expect(none).toContain(sentence)
+  })
+
+  it('writes a review\'s summary as it always did: the heading of a review, and no sentence of a judgment', () => {
+    expect(render(reportResult())).toEqual(MAIN)
+    expect(render(reportResult()).join('\n')).not.toContain('judgment')
+    expect(render(reportResult()).join('\n')).not.toContain('given finding')
   })
 
   it('writes no served model and nothing of meta.calls, from a result whose provider answered as two models', () => {

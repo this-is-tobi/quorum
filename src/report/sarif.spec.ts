@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
 import type { FailOn, LeftOutFile, PublicView, QuorumResult, Verdict } from '../core/types.ts'
 import { HOSTILE, RLO } from '../testing/markdown.ts'
-import { blankResult, dismissedAt, FINDINGS, foundByScanner, LIFTED, reportMeta, reportResult, SCANNED_CONTEXT, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
+import { blankResult, dismissedAt, FINDINGS, foundByScanner, judgedResult, LIFTED, reportMeta, reportResult, SCANNED_CONTEXT, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
 import { githubSarif } from '../testing/sarif.ts'
 import { artifactUri, DOCS_URL, FINGERPRINT_KEY, MAX_LOCATIONS, sarif, SARIF_SCHEMA } from './sarif.ts'
 import { publicView } from './view.ts'
@@ -318,6 +318,41 @@ describe('sarif', () => {
       'scanner issues the panel dismissed, which no result holds: 1',
     ])
     expect(githubSarif.parse(JSON.parse(render(both)))).toBeDefined()
+  })
+
+  it('notes a judge\'s result as judged, first among the notifications', () => {
+    const words = 'the panel voted on 1 given finding, and no research read the change, so no file of it is reviewed'
+    expect(runOf(judgedResult()).invocations[0].toolExecutionNotifications[0]).toEqual({
+      level: 'note',
+      message: { text: words },
+      properties: { judged: 1 },
+    })
+    expect(notificationsOf(judgedResult())).toHaveLength(1)
+    // It stays first when the result holds more to say, and the public view a result is written from says it too.
+    const result = judgedResult()
+    result.meta.incomplete = [
+      { profile: 'security', reason: 'vote-failed', detail: '' },
+    ]
+    result.meta.leftOut = [
+      { file: 'dist/a.js', reason: 'excluded' },
+    ]
+    expect(notificationsOf(result).map(({ message }) => message.text)).toEqual([
+      words,
+      `security, vote-failed: a failed vote could have raised a kept finding's level`,
+      '1 file left out: excluded',
+    ])
+    expect(render(publicView(result))).toBe(render(result))
+    expect(githubSarif.parse(JSON.parse(render(result)))).toBeDefined()
+    // The result is still a result of the finding it was given, and the judgment changes none of its results.
+    expect(runOf(judgedResult()).results.map(({ message }) => message.text)).toEqual([
+      'HIGH, kept by 3 of 3 lenses. CWE-89: SQL built from the request\'s id parameter reaches db.query',
+    ])
+  })
+
+  it('writes a review\'s notifications as it always did: none of them judged', () => {
+    expect(render(reportResult())).not.toContain('judged')
+    expect(render(reportResult())).not.toContain('given finding')
+    expect(JSON.parse(render(reportResult()))).toEqual(MAIN)
   })
 
   it('passes the schema of the fields GitHub reads for every fixture', () => {

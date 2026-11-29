@@ -1,7 +1,8 @@
 /**
  * The text report: what a review came to, written for a person on a terminal. Its lines come in this order:
  *
- * 1. a header, what was reviewed;
+ * 1. a header, what was reviewed, and, for a judge's result (`meta.judged`), the line right under it that says the panel voted on the
+ *    findings it was given and that no research read the change, so no file of it is reviewed;
  * 2. the findings, kept and unreviewed together, grouped by file and then by line, each with its claim, its
  *    test coverage when its profile reads a coverage report (`test coverage: zero hits`), its
  *    evidence rows and how its lenses voted, its head ending with the review rule it cites and the scanner that gave it,
@@ -9,7 +10,8 @@
  *    findings are only counted;
  * 3. the scanner issues the panel dismissed, when there are some: their count and the first five, one line each, the votes of each wrapped as a
  *    finding's are;
- * 4. each profile's level, counts, rules sent and citations refused, coverage and, in a full result, research counts;
+ * 4. each profile's level, counts, rules sent and citations refused, coverage and, in a full result, research counts, or, in a
+ *    judge's result, the findings its panel was given and that no research ran;
  * 5. the scanner and coverage reports the review read, one line each, as the log writes them, its tail wrapped as a document's is, the scanner's name kept whole;
  * 6. the documents the review read, one line each, as the log writes them, its tail wrapped as a flag's detail is;
  * 7. the files left out;
@@ -30,14 +32,15 @@
  * Every line is `inertLine` of its text (invariant I3): a claim, a category, a row of code, a file name, a
  * detail and a scanner's name and rule id are text an attacker may have written. Color decorates only the words quorum wrote, never the text
  * around them: see `line`. No line is longer than 80 code points but for what is never cut: a path, a
- * category, a row of code, a rule id, a scanner's name and a word longer than a line, since a cut could hide code.
+ * category, a row of code, a rule id, a scanner's name and a word longer than a line, since a cut could hide code, and the judged
+ * line of a judge's result, one sentence of quorum's that a person reads whole before the findings.
  */
 
 import { profileFailOn } from '../core/outcome.ts'
 import type { Outcome } from '../core/outcome.ts'
 import { inertLine, showHidden } from '../core/sanitize.ts'
 import type { ContextDocument, ContextReport, IncompleteEntry, LeftOutFile, ProfileMeta, PublicGap, PublicMeta, PublicProfileMeta, PublicVerdict, QuorumMeta, Verdict } from '../core/types.ts'
-import { byLocation, coverageWords, dismissedScanner, documentLineParts, durationText, evidenceRows, flagWhere, GAP_WORDS, leftOutEntry, levelWord, modelLines, plural, profileMetaOf, reportLineParts, researchWords, roleLine, rowParts, ruleCountWords, ruleWords, scannerWords, sourcePhrase, testCoverageWords, tokenWords, verdictWhy, votesWords } from './lines.ts'
+import { byLocation, coverageWords, dismissedScanner, documentLineParts, durationText, evidenceRows, flagWhere, GAP_WORDS, judgedResearchWords, judgedWords, leftOutEntry, levelWord, modelLines, plural, profileMetaOf, reportLineParts, researchWords, roleLine, rowParts, ruleCountWords, ruleWords, scannerWords, sourcePhrase, testCoverageWords, tokenWords, verdictWhy, votesWords } from './lines.ts'
 import type { Reporter, ReportInput } from './reporter.ts'
 import { discardedOf, isPublicView } from './view.ts'
 
@@ -137,6 +140,15 @@ const shortId = (id: string): string => id.slice(0, SHORT_ID)
 function headerLine(meta: QuorumMeta | PublicMeta): string {
   const profiles = Object.values(meta.profiles)
   return inertLine(`quorum ${meta.version} · ${sourcePhrase(meta.source, shortId)} · ${Object.keys(meta.profiles).join(', ')} · ${plural(profiles[0]?.coverage.length ?? 0, 'file')}`)
+}
+
+/** A judge's result says so under its header: `judged: ` and the words every report says it by, in one line, or no line for a review's result. */
+function judgedLines(meta: QuorumMeta | PublicMeta): string[] {
+  return meta.judged === undefined
+    ? []
+    : [
+        inertLine(`judged: ${judgedWords(meta.judged)}`),
+      ]
 }
 
 /** The level word of a finding: its confidence when kept, `UNREVIEWED` when its failed votes left it undecided, `KEPT` for a kept finding with no confidence. */
@@ -279,11 +291,14 @@ function dismissedLines(input: ReportInput): string[] {
   ].map(inertLine)
 }
 
-/** Each profile in run order: its fail-on level and its counts, with the findings it dropped for citing code outside the diff, those a changed-lines profile dropped for standing away from the change, and the rules it sent and the citations refused, wrapped at 80 columns after its head, then its coverage and, in a full result, its research counts, wrapped at 80 columns too. A public view's discarded count is the one it records, and it has no research counts. */
+/** Each profile in run order: its fail-on level and its counts, with the findings it dropped for citing code outside the diff, those a changed-lines profile dropped for standing away from the change, and the rules it sent and the citations refused, wrapped at 80 columns after its head, then its coverage and, in a full result, its research counts, wrapped at 80 columns too (a judge's result says its given findings in their place). A public view's discarded count is the one it records, and it has no research counts. */
 function profileLines(result: ReportInput): string[] {
   const full = isPublicView(result)
     ? undefined
     : result
+  const researchLine = result.meta.judged === undefined
+    ? researchWords
+    : judgedResearchWords
   return Object.entries(result.meta.profiles).flatMap(([id, profile]) => {
     const count = (verdicts: ReadonlyArray<Verdict | PublicVerdict>): number => verdicts.filter(verdict => verdict.profile === id).length
     const outside = profile.invalidFindings > 0
@@ -297,7 +312,7 @@ function profileLines(result: ReportInput): string[] {
       inertLine(`  ${coverageWords(profile.coverage)}`),
       ...full === undefined
         ? []
-        : wrap('  ', researchWords(full.meta.profiles[id].research)).map(inertLine),
+        : wrap('  ', researchLine(full.meta.profiles[id].research)).map(inertLine),
     ]
   })
 }
@@ -410,6 +425,7 @@ export const text: Reporter = {
       : result.meta.incomplete.flatMap(gapLines)
     const lines = [
       headerLine(meta),
+      ...judgedLines(meta),
       '',
       ...orderedFindings(result).flatMap(({ verdict, kept }) => findingLines(verdict, kept, color, profileMetaOf(meta, verdict))),
       ...dismissedLines(result),
