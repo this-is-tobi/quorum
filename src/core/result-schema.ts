@@ -189,6 +189,8 @@ const concurrency = z.record(z.string(), z.strictObject({
   cuts: count,
   headers: z.boolean(),
 }))
+/** How many findings `Quorum.judge` was given: only a judgment's result holds it. */
+const judged = z.strictObject({ findings: count })
 const coverageReason = z.enum([
   'binary',
   'submodule',
@@ -203,6 +205,7 @@ const coverageReason = z.enum([
   'provider-down',
   'reply-cut-off',
   'findings-capped',
+  'not-researched',
 ])
 const leftRange = z.strictObject({
   start: count,
@@ -763,6 +766,7 @@ export const resultSchema = z.strictObject({
     adaptations: z.array(adaptation),
     reused: reused.optional(),
     concurrency: concurrency.optional(),
+    judged: judged.optional(),
   }),
 }).superRefine(checkResult)
 
@@ -806,5 +810,6 @@ export const publicViewSchema = z.strictObject({
     adaptations: z.array(adaptation),
     reused: reused.optional(),
     concurrency: concurrency.optional(),
+    judged: judged.optional(),
   }),
 }).superRefine(checkResult).superRefine(checkDiscarded)

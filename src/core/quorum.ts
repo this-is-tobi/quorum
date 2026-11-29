@@ -8,6 +8,7 @@ import { createClocks } from './clocks.ts'
 import { leftOutGaps, reviewScope } from './coverage.ts'
 import type { ReviewScope } from './coverage.ts'
 import { diffSections, sectionFor, splitDiff } from './diff.ts'
+import type { DiffSection } from './diff.ts'
 import { createHealth } from './down.ts'
 import { candidateFindings, DEFAULT_MAX_SCANNER_ISSUES, reportGaps, reviewedCommit, scannerReportIssues, scanReports } from './candidates.ts'
 import type { ProfileScan, ScanResult } from './candidates.ts'
@@ -24,7 +25,7 @@ import { createLanes, REVIEW_CEILING } from './lanes.ts'
 import { createLedger, DEFAULT_MAX_REVIEW_TOKENS, DEFAULT_REVIEW_TIMEOUT_MS, INTERRUPT_GRACE_MS, isLimitName, LimitError, limitGaps, maxReviewTokensProblem } from './limits.ts'
 import { isRecord } from './output.ts'
 import { MAX_REPORTS } from './reports.ts'
-import { coverageOf, DEFAULT_PART_TOKENS, partTokensProblem, tooLargeGap, withCapped } from './parts.ts'
+import { coverageOf, DEFAULT_PART_TOKENS, judgedCoverage, partTokensProblem, tooLargeGap, withCapped } from './parts.ts'
 import type { Packing, PartResult, UnreadPlace } from './parts.ts'
 import { MAX_SERVED, settingsSchema } from './result-schema.ts'
 import { adaptsProblem, MAX_STATED_TIMEOUT_MS, retriesProblem, slotsProblem, streamsProblem, thinkingProblem, timeoutProblem, tokensProblem } from './ports.ts'
@@ -35,13 +36,14 @@ import { ownData } from './facts.ts'
 import { addUsage, asksNothing, elapsed, stage, targetOf, withSent } from './stages/context.ts'
 import type { ProfileRun, RunContext } from './stages/context.ts'
 import { dedup, dedupKey } from './stages/dedup.ts'
+import { checkGiven, givenIssues } from './stages/given.ts'
 import { panel } from './stages/panel.ts'
 import type { PanelOutcome } from './stages/panel.ts'
 import { planResearch, research } from './stages/research.ts'
 import type { ResearchOutcome, ResearchPlan } from './stages/research.ts'
 import { coverageRecords, coverageReportIssues, lineState, readStates } from './test-coverage.ts'
 import type { CoverageStates } from './test-coverage.ts'
-import type { ContextDocument, ContextRecord, CoverageEntry, Estimate, Finding, Profile, ProfileMeta, ProfileProviders, ProviderCalls, Quorum, QuorumEvent, QuorumMeta, QuorumOptions, QuorumResult, ResearchRecord, ReviewContext, ReviewDocument, ReviewInput, ReviewSource, RoleCalls, Usage } from './types.ts'
+import type { ContextDocument, ContextRecord, CoverageEntry, Estimate, Finding, GivenFinding, IncompleteEntry, JudgeInput, Profile, ProfileMeta, ProfileProviders, ProviderCalls, Quorum, QuorumEvent, QuorumMeta, QuorumOptions, QuorumResult, ResearchRecord, ReviewContext, ReviewDocument, ReviewInput, ReviewOptions, ReviewSource, RoleCalls, Usage } from './types.ts'
 
 const PROVIDER_SHAPE = 'must be a provider: an object with a string id, a string model and a complete function'
 
@@ -89,9 +91,6 @@ interface Compiled {
   readonly excluded: (path: string) => boolean
   readonly sink: EventSink | undefined
 }
-
-/** What one review takes besides its input: the signal that aborts it, the one that interrupts it, the store it keeps its calls in, and the token cap and the deadline it keeps to in place of the quorum's. */
-type ReviewOptions = NonNullable<Parameters<Quorum['review']>[1]>
 
 /** What an estimate takes of a review's input: the diff, and the files it sends though they are held back. */
 type EstimateInput = Parameters<Quorum['estimate']>[0]
@@ -271,6 +270,7 @@ export function createQuorumWith(options: QuorumOptions, ports: QuorumPorts, clo
   const warnings: readonly string[] = Object.freeze(options.profiles.flatMap(profile => profileWarnings(profile)))
   return Object.freeze({
     review: (input: ReviewInput, options?: ReviewOptions) => review(compiled, input, options),
+    judge: (input: JudgeInput, options?: ReviewOptions) => judge(compiled, input, options),
     estimate: (input: EstimateInput, limits?: EstimateLimits) => estimate(compiled, input, limits),
     warnings,
     budgets,
@@ -301,11 +301,22 @@ export function createQuorumWith(options: QuorumOptions, ports: QuorumPorts, clo
  * estimate names no source, so it checks no document's commit. Its `testCoverage` reports are counted as `review` sends them: each part's
  * block of test coverage, and each flagged lens's line, for a profile that reads it.
  *
+ * With `input.findings`, the estimate is that of `judge` on the input, which it refuses as `judge` does: no profile asks its research
+ * anything, so each states `parts: []`, `expected` 0 and no candidate, and its `votes` are its given findings times its lenses, each lens's
+ * vote at the bound a finder's finding has, citing the largest section of the filtered diff. `limits.findingsCap` bounds the findings of each
+ * profile, as the review option does.
+ *
  * @throws ConfigError listing every issue of the input that `review` refuses: an input that is not an object, a `diff` that is not a string, a `source`, a `settings` that is no record `reviewSettings` builds, a `leftOut`, a `send` or a `context` it cannot take, repository documents that leave a research provider less than 1024 tokens of diff or take a profile's texts over their caps; and of the `limits`: a `maxReviewTokens` or a `reviewTimeoutMs` out of range, a `findingsCap` that is no positive integer
  */
 function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimits = {}): Estimate {
+  // An input that names `findings` is a judgment's: the estimate of `judge`, which refuses what `judge` refuses.
+  const findings = isRecord(input)
+    ? input.findings
+    : undefined
   const issues = [
-    ...reviewIssues(input, {}, compiled.runs, false, compiled.heldRules),
+    ...reviewIssues(findings === undefined
+      ? input
+      : withoutReports(input), {}, compiled.runs, false, compiled.heldRules),
     ...isRecord(limits)
       ? [
           ...reviewLimitIssues(limits),
@@ -315,15 +326,28 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
           { path: 'limits', message: 'must be an object' },
         ],
   ]
-  if (issues.length > 0) throw new ConfigError(issues)
+  if (issues.length > 0) {
+    throw new ConfigError(findings === undefined
+      ? issues
+      : [
+          ...issues,
+          ...judgedIssues(input, compiled.runs),
+        ])
+  }
   const sent = new Set(input.send)
   const { runs } = reviewRuns(compiled, input.context)
-  return estimateReview(runs, {
+  const budget = {
     ...compiled,
     maxReviewTokens: limits.maxReviewTokens ?? compiled.maxReviewTokens,
     reviewTimeoutMs: limits.reviewTimeoutMs ?? compiled.reviewTimeoutMs,
     findingsCap: limits.findingsCap ?? compiled.findingsCap,
-  }, input.diff, path => sent.has(path), input.context?.reports, input.context?.testCoverage)
+  }
+  const sentPath = (path: string): boolean => sent.has(path)
+  if (findings === undefined) return estimateReview(runs, budget, input.diff, sentPath, input.context?.reports, input.context?.testCoverage)
+  const refused = judgedIssues(input, runs)
+  if (refused.length > 0) throw new ConfigError(refused)
+  const given = givenFor(compiled, runs, input, findings, budget.findingsCap)
+  return estimateReview(runs, budget, input.diff, sentPath, [], input.context?.testCoverage, new Map([...given].map(([id, found]) => [id, found.length])))
 }
 
 /**
@@ -525,7 +549,53 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
 async function review(compiled: Compiled, input: ReviewInput, options: ReviewOptions = {}): Promise<QuorumResult> {
   const issues = reviewIssues(input, options, compiled.runs, true, compiled.heldRules)
   if (issues.length > 0) throw new ConfigError(issues)
+  return reviewArmed(compiled, reviewRuns(compiled, input.context), input, options)
+}
+
+/**
+ * The findings of a judgment that its panels judge, by profile id: each profile that was given some, with the findings the code checks
+ * named (`checkGiven`), and how many findings the judgment was given in all, which `meta.judged` records.
+ */
+interface Judging {
+  readonly findings: ReadonlyMap<string, readonly Finding[]>
+  readonly given: number
+}
+
+/**
+ * Judge the findings of `input.findings` with the panel of each finding's profile, as `review` runs a review less its research: the same
+ * checks of the input and the options (a context that holds a scanner report is refused), the runs the repository documents change, the
+ * same scope of the diff, the same deadline, interrupt and abort. The findings are checked before any call by the code that checks a finder's
+ * (`checkGiven`), each profile's against its own runs as the review sends them, and any a check would drop or change refuses the call:
+ * `options.findingsCap` bounds the findings of each profile, the quorum's unless set. The stages of each profile are dedup and panel (see
+ * `reviewUntil`).
+ *
+ * @throws ConfigError listing every issue of the stage it fails: the input, the options and the findings' fields, then the profiles, then the cap,
+ *   then the code checks of the findings
+ * @throws the signal's reason once the judgment is aborted, before it starts or while it runs
+ * @throws the error of a sink that throws
+ * @throws ProviderDownError when no vote was cast and a voter was found down, or each of whose calls failed for a reason of its own, though fewer than three did
+ */
+async function judge(compiled: Compiled, input: JudgeInput, options: ReviewOptions = {}): Promise<QuorumResult> {
+  const reviewing = reviewIssues(withoutReports(input), options, compiled.runs, true, compiled.heldRules)
+  // The findings are read against the runs the review sends, which a context that failed its own checks cannot make.
+  if (reviewing.length > 0) {
+    throw new ConfigError([
+      ...reviewing,
+      ...judgedIssues(input, compiled.runs),
+    ])
+  }
   const reviewed = reviewRuns(compiled, input.context)
+  const issues = judgedIssues(input, reviewed.runs)
+  if (issues.length > 0) throw new ConfigError(issues)
+  const findings = givenFor(compiled, reviewed.runs, input, input.findings, options.findingsCap ?? compiled.findingsCap)
+  return reviewArmed(compiled, reviewed, input, options, { findings, given: input.findings.length })
+}
+
+/**
+ * What a review or a judgment does once its input is checked: the signal's check, the deadline and the interrupt armed, then `reviewUntil`, and
+ * both let go however it ends.
+ */
+async function reviewArmed(compiled: Compiled, reviewed: Reviewed, input: ReviewInput, options: ReviewOptions, judging?: Judging): Promise<QuorumResult> {
   options.signal?.throwIfAborted()
   const { clock } = compiled
   const reviewTimeoutMs = options.reviewTimeoutMs ?? compiled.reviewTimeoutMs
@@ -536,10 +606,82 @@ async function review(compiled: Compiled, input: ReviewInput, options: ReviewOpt
   })
   const interrupt = armInterrupt(options.interrupt, clock)
   try {
-    return await reviewUntil(compiled, reviewed, input, options, deadline, expired.signal, interrupt)
+    return await reviewUntil(compiled, reviewed, input, options, deadline, expired.signal, interrupt, judging)
   } finally {
     cancel()
     interrupt.release()
+  }
+}
+
+/** `input` with the `reports` of its context left out, for the checks of a judgment, which refuses a scanner report by itself (`judgedIssues`) and reads none. */
+function withoutReports(input: unknown): unknown {
+  if (!isRecord(input) || !isRecord(input.context)) return input
+  const { reports: _refused, ...context } = input.context
+  return { ...input, context }
+}
+
+/**
+ * The problems of a judgment's input beyond a review's: its findings as fields (`givenIssues`, against `runs`, the profiles' runs as the review sends
+ * them), and a `context.reports`, which no judgment reads, since a report adds candidates and a judgment judges the findings it is given.
+ */
+function judgedIssues(input: unknown, runs: readonly ProfileRun[]): ConfigIssue[] {
+  if (!isRecord(input)) return []
+  return [
+    ...givenIssues(input.findings, runs),
+    ...isRecord(input.context) && input.context.reports !== undefined
+      ? [
+          { path: 'context.reports', message: 'Quorum.judge judges the findings it is given, and reads no scanner report' },
+        ]
+      : [],
+  ]
+}
+
+/**
+ * The given findings of a judgment, checked by the code that checks a finder's against the diff as a review of `input` reads it, each profile's
+ * against its run with the rules the review sends for the change (`withSent`): by profile id, the findings the panels judge. `findings` must have
+ * passed `givenIssues`.
+ *
+ * @throws ConfigError listing the finding a check would drop or change, or the profile given more than `cap` findings
+ */
+function givenFor(compiled: Compiled, runs: readonly ProfileRun[], input: Pick<ReviewInput, 'diff' | 'send'>, findings: readonly GivenFinding[], cap: number): ReadonlyMap<string, readonly Finding[]> {
+  const { sections, filtered } = readDiff(compiled, input)
+  return checkGiven(findings, runs.map(run => withSent(run, filtered)), sections ?? new Map(), cap)
+}
+
+/** What every stage of a review reads of its diff. */
+interface DiffRead {
+  /** The sections of the whole diff, which the advisory flags read: none when it is blank. */
+  readonly whole: Map<string, string> | undefined
+  /** The diff less the files `exclude` leaves out and the files held back as secrets, and the files left out. */
+  readonly scope: ReviewScope
+  /** What the stages read: none when the filtered diff is blank, else the sections the flags read when nothing was left out. */
+  readonly sections: ReadonlyMap<string, string> | undefined
+  /** The same sections as the research packs them. */
+  readonly filtered: readonly DiffSection[]
+}
+
+/** The diff of `input` as a review reads it: its sections, the scope `exclude` and the held files leave of it, and what the stages read, which a judgment checks its findings against as the review's stages read it. */
+function readDiff(compiled: Compiled, input: Pick<ReviewInput, 'diff' | 'send'>): DiffRead {
+  const whole = input.diff.trim() === ''
+    ? undefined
+    : splitDiff(input.diff)
+  // Copied before the first await, so the caller's later changes to its input reach neither the result nor the events.
+  const sent = new Set(input.send)
+  const scope: ReviewScope = whole === undefined
+    ? { diff: input.diff, leftOut: [], files: [] }
+    : reviewScope(input.diff, compiled.excluded, path => sent.has(path))
+  const sections = scope.diff.trim() === ''
+    ? undefined
+    : scope.diff === input.diff
+      ? whole
+      : splitDiff(scope.diff)
+  return {
+    whole,
+    scope,
+    sections,
+    filtered: sections === undefined
+      ? []
+      : diffSections(scope.diff),
   }
 }
 
@@ -585,7 +727,7 @@ function armInterrupt(source: AbortSignal | undefined, clock: Clock): Interrupt 
  * `expired`, the deadline's own signal, and the interrupt's joined to the review's into the `stop` and the `halt` the
  * call path reads.
  */
-async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: ReviewInput, options: ReviewOptions, deadline: RunContext['deadline'], expired: AbortSignal, interrupt: Interrupt): Promise<QuorumResult> {
+async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: ReviewInput, options: ReviewOptions, deadline: RunContext['deadline'], expired: AbortSignal, interrupt: Interrupt, judging?: Judging): Promise<QuorumResult> {
   const internal = new AbortController()
   const signal = options.signal === undefined
     ? internal.signal
@@ -593,19 +735,12 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
   const startedAt = new Date().toISOString()
   const started = performance.now()
   const { sink } = compiled
-  const whole = input.diff.trim() === ''
-    ? undefined
-    : splitDiff(input.diff)
-  // Copied before the first await, so the caller's later changes to its input reach neither the result nor the events.
-  const sent = new Set(input.send)
+  const { whole, scope, sections, filtered } = readDiff(compiled, input)
   const source = sourceOf(input.source)
   // A copy of the record `reviewIssues` checked: the caller's later changes reach neither the result nor the events.
   const settings = input.settings === undefined
     ? null
     : structuredClone(settingsSchema.parse(input.settings))
-  const scope: ReviewScope = whole === undefined
-    ? { diff: input.diff, leftOut: [], files: [] }
-    : reviewScope(input.diff, compiled.excluded, path => sent.has(path))
   const leftOut = mergeLeftOut(input.leftOut ?? [], scope.leftOut)
   // The source's secrets are read from the merged list, so a file it lists twice is flagged once, as `meta.leftOut` lists it once.
   const flags = [
@@ -619,16 +754,6 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       ? []
       : reportFlags(input.diff, (input.context?.reports?.length ?? 0) > 0 || (input.context?.testCoverage?.length ?? 0) > 0),
   ]
-  // What the stages read: none when the filtered diff is blank, else the sections the flags read when nothing was left out.
-  const sections = scope.diff.trim() === ''
-    ? undefined
-    : scope.diff === input.diff
-      ? whole
-      : splitDiff(scope.diff)
-  // The same sections as the research packs them, and how each profile's research goes: none when no stage runs.
-  const filtered = sections === undefined
-    ? []
-    : diffSections(scope.diff)
   // Each profile that lists rules sends those whose paths match a file of the filtered diff, once for the whole review.
   const runs = reviewed.runs.map(run => withSent(run, filtered))
   // Each report's issues are placed against the filtered diff once, before any stage: what the panels judge, and what each report records and leaves as gaps, is known before a call is sent.
@@ -650,7 +775,8 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       ...coverageRecs,
     ],
   }
-  const plans = sections === undefined
+  // How each profile's research goes: none when no stage runs, and none for a judgment, which runs no research.
+  const plans = sections === undefined || judging !== undefined
     ? []
     : runs.map(run => planResearch(run, scope.diff, filtered, {
         partTokens: compiled.partTokens,
@@ -660,12 +786,17 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
           ? {}
           : { coverage: states },
       }))
+  // A judgment records neither the files left out nor the hunks too large for research as gaps: its coverage says no research read them.
   const gaps = new Map(runs.map((run, index) => {
-    const tooLarge = tooLargeGap(run.id, filtered, plans[index]?.packing, scope.leftOut)
+    const tooLarge = judging === undefined
+      ? tooLargeGap(run.id, filtered, plans[index]?.packing, scope.leftOut)
+      : undefined
     return [
       run.id,
       [
-        ...leftOutGaps(run.id, leftOut),
+        ...judging === undefined
+          ? leftOutGaps(run.id, leftOut)
+          : [],
         ...tooLarge === undefined
           ? []
           : [tooLarge],
@@ -791,7 +922,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
   interrupt.stop.addEventListener('abort', onInterrupt, { once: true })
   // An interrupt that came before the stages ran stops nothing in flight, and is said all the same.
   if (interrupt.stop.aborted) onInterrupt()
-  const outcomes = await reviewAll(ctx, runs, plans, scope.diff, sections, scanned, states).catch((error: unknown) => {
+  const outcomes = await reviewAll(ctx, runs, plans, scope.diff, sections, scanned, states, judging).catch((error: unknown) => {
     // A failure that is no gap (a sink's error, a bug) aborts the review here. The first reason stays the reason.
     const reason: unknown = signal.aborted ? signal.reason : error
     internal.abort(reason)
@@ -801,7 +932,9 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     interrupt.stop.removeEventListener('abort', onInterrupt)
   })
   signal.throwIfAborted()
-  const down = nothingAnswered(ctx, runs, outcomes)
+  const down = judging === undefined
+    ? nothingAnswered(ctx, runs, outcomes)
+    : nothingVoted(ctx, runs, outcomes)
   if (down !== undefined) throw down
   const kept = outcomes.flatMap(outcome => outcome.kept)
   const discarded = outcomes.flatMap(outcome => outcome.discarded)
@@ -820,7 +953,9 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     settings,
     profiles: Object.fromEntries(runs.map((run, index) => [
       run.id,
-      profileMeta(run, tally.invalidFindings.get(run.id) ?? 0, tally.invalidRules.get(run.id) ?? 0, tally.awayFromChange.get(run.id) ?? 0, outcomes[index]?.research ?? NO_RESEARCH, tally.stages.get(run.id) ?? {}, withCapped(coverageOf(scope, filtered, outcomes[index]?.packing ?? plans[index]?.packing, outcomes[index]?.parts ?? []), outcomes[index]?.unread ?? []), outcomes[index]?.recovery, states !== undefined),
+      profileMeta(run, tally.invalidFindings.get(run.id) ?? 0, tally.invalidRules.get(run.id) ?? 0, tally.awayFromChange.get(run.id) ?? 0, outcomes[index]?.research ?? NO_RESEARCH, tally.stages.get(run.id) ?? {}, judging === undefined
+        ? withCapped(coverageOf(scope, filtered, outcomes[index]?.packing ?? plans[index]?.packing, outcomes[index]?.parts ?? []), outcomes[index]?.unread ?? [])
+        : judgedCoverage(scope, filtered), outcomes[index]?.recovery, states !== undefined),
     ])),
     ...(tally.usage === undefined
       ? {}
@@ -842,6 +977,11 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       ? {}
       : {
           concurrency: { ...lanes },
+        },
+    ...judging === undefined
+      ? {}
+      : {
+          judged: { findings: judging.given },
         },
   }
   emit({
@@ -868,6 +1008,20 @@ function nothingAnswered(ctx: RunContext, runs: readonly ProfileRun[], outcomes:
   const { health } = ctx
   const down = runs.map(run => health.refused(run.research.provider)).find(error => error !== undefined)
   return down ?? runs.map(run => health.spent(run.research.provider, run.research.ref.id)).find(error => error !== undefined)
+}
+
+/**
+ * The error a judgment that cast no vote rejects with, or `undefined` when it resolves: when no voter cast a vote, the `ProviderDownError` of
+ * the first voter's provider, in profile and lens order, that was found down, else of the first whose every call failed for a reason of its
+ * own and that made fewer than three (`health.spent`), as `nothingAnswered` reads a review's research providers. A judgment that cast none for
+ * any other reason, a limit or a refusal, resolves with its unreviewed verdicts and their gaps.
+ */
+function nothingVoted(ctx: RunContext, runs: readonly ProfileRun[], outcomes: readonly ProfileOutcome[]): ProviderDownError | undefined {
+  if (outcomes.length === 0 || outcomes.some(hasCastVote)) return undefined
+  const { health } = ctx
+  const voters = runs.flatMap(run => run.lenses)
+  const down = voters.map(lens => health.refused(lens.provider)).find(error => error !== undefined)
+  return down ?? voters.map(lens => health.spent(lens.provider, lens.ref.id)).find(error => error !== undefined)
 }
 
 /** Whether any verdict of a profile holds a vote that was cast: a voter answered, whatever it said. */
@@ -901,10 +1055,15 @@ interface ProfileOutcome extends PanelOutcome {
   readonly recovery?: ProfileMeta['recovery']
 }
 
-/** Run every profile through its stages at once on the diff's sections, each on its own plan; a blank diff, which has none, runs no stage. */
-async function reviewAll(ctx: RunContext, runs: readonly ProfileRun[], plans: readonly ResearchPlan[], diff: string, sections: ReadonlyMap<string, string> | undefined, scan: ScanResult, states: CoverageStates | undefined): Promise<ProfileOutcome[]> {
+/**
+ * Run every profile through its stages at once on the diff's sections, each on its own plan; a blank diff, which has none, runs no stage. A
+ * judgment (`judging`) runs each profile through the dedup and the panel stages alone, on the findings it was given.
+ */
+async function reviewAll(ctx: RunContext, runs: readonly ProfileRun[], plans: readonly ResearchPlan[], diff: string, sections: ReadonlyMap<string, string> | undefined, scan: ScanResult, states: CoverageStates | undefined, judging: Judging | undefined): Promise<ProfileOutcome[]> {
   if (sections === undefined) return []
-  return Promise.all(runs.map((run, index) => reviewProfile(ctx, run, plans[index], diff, sections, scan.profiles.get(run.id), states)))
+  return Promise.all(runs.map((run, index) => judging === undefined
+    ? reviewProfile(ctx, run, plans[index], diff, sections, scan.profiles.get(run.id), states)
+    : judgeProfile(ctx, run, judging.findings.get(run.id) ?? [], diff, sections, states)))
 }
 
 /**
@@ -919,17 +1078,10 @@ async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPla
   const researched = await stage(ctx, run.id, 'research', () => research(ctx, run, plan, diff, sections), outcome => outcome.findings.length, { parts })
   // The finder's findings come first, then the scanner's candidates, which the same panel judges: whatever research read, the candidates stay.
   const named = candidatesAfter(run.id, researched, scan)
-  const judging = await stage(ctx, run.id, 'dedup', () => stated(run, coverage, sections, dedup([
+  const { asked, judged, limits } = await judgeFindings(ctx, run, [
     ...researched.findings,
     ...named.findings,
-  ])), found => found.length)
-  const judged = await stage(ctx, run.id, 'panel', () => panel(ctx, run, judging, sections, diff, named.ruleTexts, coverage), outcome => outcome.kept.length + outcome.discarded.length + outcome.unreviewed.length, { votes: judging.length * run.lenses.length })
-  const limits = limitGaps(run.id, researched.parts.map(limitOf), [
-    ...judged.kept,
-    ...judged.discarded,
-    ...judged.unreviewed,
-  ], { cap: ctx.ledger.cap, deadlineMs: ctx.deadline.ms })
-  for (const entry of limits) ctx.emit({ type: 'incomplete', entry })
+  ], diff, sections, named.ruleTexts, coverage, researched.parts.map(limitOf))
   return {
     ...judged,
     incomplete: [
@@ -942,7 +1094,7 @@ async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPla
     research: {
       parts,
       listed: researched.counts.listed,
-      panel: judging.filter(finding => finding.foundBy.kind === 'model').length,
+      panel: asked.filter(finding => finding.foundBy.kind === 'model').length,
       capped: researched.counts.capped,
       saturated: researched.counts.saturated,
     },
@@ -953,6 +1105,48 @@ async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPla
       ? {}
       : { recovery: researched.recovery },
   }
+}
+
+/**
+ * One profile's judgment of the findings it was given, with no research: the dedup and the panel stages as a review runs them, then the gap of
+ * each limit that stopped a vote. The profile records no research part, no reply listed anything, and its panel was asked about the findings
+ * it was given.
+ */
+async function judgeProfile(ctx: RunContext, run: ProfileRun, given: readonly Finding[], diff: string, sections: ReadonlyMap<string, string>, coverage: CoverageStates | undefined): Promise<ProfileOutcome> {
+  const { asked, judged, limits } = await judgeFindings(ctx, run, given, diff, sections, new Map(), coverage, [])
+  return {
+    ...judged,
+    incomplete: [
+      ...judged.incomplete,
+      ...limits,
+    ],
+    parts: [],
+    unread: [],
+    research: {
+      parts: 0,
+      listed: 0,
+      panel: asked.filter(finding => finding.foundBy.kind === 'model').length,
+      capped: 0,
+      saturated: 0,
+    },
+  }
+}
+
+/**
+ * The stages every profile's findings go through after research, whoever found them: the dedup stage (`stated` gives each its line's test
+ * coverage first), the panel stage, and then the gap of each limit that stopped a part of its research (`research`, each part's outcome) or a
+ * vote, reported by an `incomplete` event once the panel's stage has ended. `asked` is the findings its panel was asked about.
+ */
+async function judgeFindings(ctx: RunContext, run: ProfileRun, found: readonly Finding[], diff: string, sections: ReadonlyMap<string, string>, ruleTexts: ReadonlyMap<string, string>, coverage: CoverageStates | undefined, research: readonly string[]): Promise<{ readonly asked: Finding[], readonly judged: PanelOutcome, readonly limits: IncompleteEntry[] }> {
+  const asked = await stage(ctx, run.id, 'dedup', () => stated(run, coverage, sections, dedup(found)), list => list.length)
+  const judged = await stage(ctx, run.id, 'panel', () => panel(ctx, run, asked, sections, diff, ruleTexts, coverage), outcome => outcome.kept.length + outcome.discarded.length + outcome.unreviewed.length, { votes: asked.length * run.lenses.length })
+  const limits = limitGaps(run.id, research, [
+    ...judged.kept,
+    ...judged.discarded,
+    ...judged.unreviewed,
+  ], { cap: ctx.ledger.cap, deadlineMs: ctx.deadline.ms })
+  for (const entry of limits) ctx.emit({ type: 'incomplete', entry })
+  return { asked, judged, limits }
 }
 
 /**

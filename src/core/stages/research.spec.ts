@@ -9,7 +9,7 @@ import { requestTokens } from '../tokens.ts'
 import type { CoverageReport } from '../types.ts'
 import { targetOf } from './context.ts'
 import type { ProfileRun } from './context.ts'
-import { capDepths, checkReplies, checkReply, DEFAULT_MAX_FINDINGS, findingFingerprint, findingId, FINGERPRINT_PATTERN, planResearch, rankFingerprint } from './research.ts'
+import { capDepths, checkFindings, checkReplies, checkReply, DEFAULT_MAX_FINDINGS, findingFingerprint, findingId, FINGERPRINT_PATTERN, planResearch, rankFingerprint } from './research.ts'
 
 const diff = [
   'diff --git a/a.js b/a.js',
@@ -30,6 +30,56 @@ const reported = {
   summary: 'command injection',
 }
 const reply = (findings: unknown[]): string => JSON.stringify({ findings })
+
+describe('checkFindings', () => {
+  it('checks a finding given with no quote as research checks a finder\'s, and moves it nowhere', () => {
+    const given = {
+      file: 'a.js',
+      line: 1,
+      category: 'CWE-78',
+      quote: '',
+      summary: 'command injection',
+    }
+    const checked = checkFindings([given], sections, 'security', {}, { anchor: false })
+    expect(checked.findings).toHaveLength(1)
+    const [finding] = checked.findings
+    expect(finding).toMatchObject({
+      file: 'a.js',
+      line: 1,
+      quoteMatched: false,
+      foundBy: { kind: 'model' },
+    })
+    expect(finding).not.toHaveProperty('citedLine')
+    const [researched] = checkReply(reply([reported]), sections, 'security').findings
+    expect(finding.id).toBe(researched.id)
+    expect(finding.fingerprint).toBe(researched.fingerprint)
+    expect({ ...finding, quoteMatched: true }).toEqual(researched)
+    expect([
+      checked.invalid,
+      checked.away,
+      checked.invalidRules,
+      checked.verified,
+    ]).toEqual([[], [], [], 1])
+    // A quote that stands elsewhere in the file moves a finder's finding to it, and is never looked for with no anchor.
+    const far = splitDiff([
+      'diff --git a/far.js b/far.js',
+      '--- a/far.js',
+      '+++ b/far.js',
+      '@@ -0,0 +1,10 @@',
+      '+exec(command)',
+      ...Array.from({ length: 9 }, (_, at) => `+line${at + 2}()`),
+    ].join('\n'))
+    const quoted = {
+      file: 'far.js',
+      line: 8,
+      category: 'CWE-78',
+      quote: 'exec(command)',
+      summary: 'command injection',
+    }
+    expect(checkFindings([quoted], far, 'security').findings[0]).toMatchObject({ line: 1, citedLine: 8, quoteMatched: true })
+    expect(checkFindings([quoted], far, 'security', {}, { anchor: false }).findings[0]).toMatchObject({ line: 8, quoteMatched: false })
+  })
+})
 
 describe('checkReply', () => {
   it('sends the verified findings on and names each finding it drops', () => {

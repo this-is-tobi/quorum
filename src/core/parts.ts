@@ -419,6 +419,31 @@ function leftRanges(unit: UnreadUnit, sections: readonly DiffSection[], packing:
 }
 
 /**
+ * What the files a review leaves out say of their coverage alone, whatever research read: `excluded` for a file `leftOut` excludes when
+ * no section of the filtered diff holds it (`held` says whether one does), and `unreviewed` for `binary`, else `submodule`, else
+ * `secret`, else `deleted-secret`, when `leftOut` lists it so, a file listed for several of those being unreviewed for the first of
+ * them, in their order. Undefined for any other file, which what research read, or did not, decides. A review's coverage (`coverageOf`)
+ * and a judgment's (`judgedCoverage`) read their files by this one rule.
+ */
+function listedOf(leftOut: readonly LeftOutFile[]): (file: string, held: boolean) => CoverageEntry | undefined {
+  const listed = (reason: LeftOutReason): Set<string> => new Set(leftOut.filter(entry => entry.reason === reason).map(entry => entry.file))
+  const excluded = listed('excluded')
+  const unreviewed = new Map<string, UnreviewedReason>()
+  for (const reason of UNREVIEWED_REASONS) {
+    for (const file of listed(reason)) {
+      if (!unreviewed.has(file)) unreviewed.set(file, reason)
+    }
+  }
+  return (file, held) => {
+    if (!held && excluded.has(file)) return { file, status: 'excluded' }
+    const reason = unreviewed.get(file)
+    return reason === undefined
+      ? undefined
+      : { file, status: 'unreviewed', reason }
+  }
+}
+
+/**
  * How much of each file of the diff a profile's research reviewed, in the diff's order, once per
  * file. `packing` is how `sections`, the ones the research read, were packed into the parts `outcomes`
  * tells the fate of, one result per part (a part recovery split has a result per piece); undefined is one part
@@ -461,20 +486,11 @@ export function coverageOf(scope: Pick<ReviewScope, 'files' | 'leftOut'>, sectio
       }))
     }
   }
-  const listed = (reason: LeftOutReason): Set<string> => new Set(scope.leftOut.filter(entry => entry.reason === reason).map(entry => entry.file))
-  const excluded = listed('excluded')
-  // A file listed for several of the reasons is unreviewed for the first of them, in their order.
-  const unreviewed = new Map<string, UnreviewedReason>()
-  for (const reason of UNREVIEWED_REASONS) {
-    for (const file of listed(reason)) {
-      if (!unreviewed.has(file)) unreviewed.set(file, reason)
-    }
-  }
+  const listed = listedOf(scope.leftOut)
   return scope.files.map((file): CoverageEntry => {
     const own = units.get(file) ?? []
-    if (own.length === 0 && excluded.has(file)) return { file, status: 'excluded' }
-    const listedReason = unreviewed.get(file)
-    if (listedReason !== undefined) return { file, status: 'unreviewed', reason: listedReason }
+    const decided = listed(file, own.length > 0)
+    if (decided !== undefined) return decided
     const unread = own.filter(isUnread)
     if (own.length > 0 && unread.length === 0) return { file, status: 'reviewed' }
     if (unread.length === own.length) {
@@ -487,6 +503,18 @@ export function coverageOf(scope: Pick<ReviewScope, 'files' | 'leftOut'>, sectio
       left: unread.flatMap(unit => leftRanges(unit, sections, packing)),
     }
   })
+}
+
+/**
+ * The coverage of a profile of a judgment (`Quorum.judge`), which runs no research: each file of `scope.files`, in its order, is read by
+ * the rule `coverageOf` reads a file left out by (`excluded` with no section of the filtered diff `sections` to hold it, `unreviewed` with
+ * its reason for `binary`, `submodule`, `secret` or `deleted-secret`), and every other file is `unreviewed` with the reason
+ * `not-researched`: no research read the change, so no file reads as reviewed. It is the same for every profile.
+ */
+export function judgedCoverage(scope: Pick<ReviewScope, 'files' | 'leftOut'>, sections: readonly DiffSection[]): CoverageEntry[] {
+  const held = new Set(sections.map(section => section.path ?? ''))
+  const listed = listedOf(scope.leftOut)
+  return scope.files.map((file): CoverageEntry => listed(file, held.has(file)) ?? { file, status: 'unreviewed', reason: 'not-researched' })
 }
 
 /** A line of a file of the diff that a finding the finding cap left unread names, once the diff shows it. */

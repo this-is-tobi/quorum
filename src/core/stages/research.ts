@@ -299,7 +299,7 @@ export interface ReadPolicy {
 }
 
 /** What a run's replies are read by: the citation its findings are checked against (none for a profile that lists no rule, whose findings hold no rule), the ask its requests carry, and whether its findings must stand near a changed line. */
-function readPolicyOf(run: ProfileRun): ReadPolicy {
+export function readPolicyOf(run: ProfileRun): ReadPolicy {
   return {
     ...run.sent === undefined
       ? {}
@@ -390,6 +390,55 @@ function saturationWords(count: number, asked: number, requestFindings: number, 
   return `${count} research reply(ies) listed the ${asked} findings they were asked for at most, so they may have left some out: ${lever}`
 }
 
+/** What `checkFindings` makes of findings as a finder reports them: the named findings, the ranks they were named by, and a reason for each one a check dropped. */
+export interface CheckedFindings {
+  readonly findings: Finding[]
+  /** The ranks `findings` were named by: the map the candidates of a scanner are named from after them. */
+  readonly ranks: Ranks
+  /** One reason per finding `verifyFindings` dropped: it cites code outside the diff, or names no file. */
+  readonly invalid: string[]
+  /** One reason per finding of a profile that reviews changed lines only (`ReadPolicy.changedLinesOnly`) that stands away from the change. */
+  readonly away: string[]
+  /** One reason per finding whose rule citation failed its check: the finding is dropped in a profile that requires a rule, and goes on with no rule in any other. */
+  readonly invalidRules: string[]
+  /** How many findings `verifyFindings` kept, before the checks of the change and of the citation: what a reply that reads as unusable is told by. */
+  readonly verified: number
+}
+
+/**
+ * The checks by code that every finding passes before a panel judges it, whoever reported it: `verifyFindings` against the diff's `sections`
+ * (`options.anchor`, as it takes it), then `checkNearChange` for a profile that reviews changed lines only, then `checkCitations` for a
+ * profile that lists rules, each as `policy` says, and then the name each finding gets, its `findingId` and its fingerprint ranked among the
+ * `details` given, tagged `profile` and found by the model. A finding a check drops is named by its reason, in the order the findings were
+ * given. `checkReplies` calls it with the details its replies listed, and `Quorum.judge` with the findings it is given.
+ */
+export function checkFindings(details: readonly FindingDetails[], sections: ReadonlyMap<string, string>, profile: string, policy: ReadPolicy = {}, options: { readonly anchor?: boolean } = {}): CheckedFindings {
+  const { citation, changedLinesOnly = false } = policy
+  const checked = verifyFindings(details, sections, options)
+  const near = changedLinesOnly
+    ? checkNearChange(checked.findings, sections)
+    : { findings: checked.findings, invalid: [] }
+  const cited = citation === undefined
+    ? { findings: near.findings, invalid: [] }
+    : checkCitations(near.findings, citation.rules, citation.requireRule)
+  const ranks: Ranks = new Map()
+  const findings = cited.findings.map((finding): Finding => ({
+    id: findingId(profile, finding.file, finding.line, finding.category),
+    fingerprint: rankFingerprint(ranks, profile, finding),
+    profile,
+    ...finding,
+    foundBy: { kind: 'model' },
+  }))
+  return {
+    findings,
+    ranks,
+    invalid: checked.invalid,
+    away: near.invalid,
+    invalidRules: cited.invalid,
+    verified: checked.findings.length,
+  }
+}
+
 /**
  * Turn the research replies of a profile, in the parts' order, into what the panel receives. Each reply's envelope is
  * parsed strictly (`researchEntries`: a malformed envelope, or one with a key other than `findings`, throws, so it
@@ -446,7 +495,7 @@ export function checkReplies(replies: ReadonlyArray<Reply>, sections: ReadonlyMa
   if (!Number.isInteger(maxFindings) || maxFindings < 1) {
     throw new RangeError(`maxFindings must be a positive integer, got ${maxFindings}`)
   }
-  const { citation, requestFindings = maxFindings, ownAsk = false, changedLinesOnly = false } = policy
+  const { citation, requestFindings = maxFindings, ownAsk = false } = policy
   const entries = replies.map(({ text }) => researchEntries(text))
   const listed = entries.reduce((sum, own) => sum + own.length, 0)
   const depths = capDepths(entries.map(own => own.length), maxFindings)
@@ -464,21 +513,7 @@ export function checkReplies(replies: ReadonlyArray<Reply>, sections: ReadonlyMa
       ? reason
       : `${label}: ${reason}`))
   }
-  const checked = verifyFindings(details, sections)
-  const near = changedLinesOnly
-    ? checkNearChange(checked.findings, sections)
-    : { findings: checked.findings, invalid: [] }
-  const cited = citation === undefined
-    ? { findings: near.findings, invalid: [] }
-    : checkCitations(near.findings, citation.rules, citation.requireRule)
-  const ranks: Ranks = new Map()
-  const findings = cited.findings.map((finding): Finding => ({
-    id: findingId(profile, finding.file, finding.line, finding.category),
-    fingerprint: rankFingerprint(ranks, profile, finding),
-    profile,
-    ...finding,
-    foundBy: { kind: 'model' },
-  }))
+  const checked = checkFindings(details, sections, profile, policy)
   const incomplete = unreadable.map((detail): IncompleteEntry => ({ profile, reason: 'finding-unreadable', detail }))
   const asks = saturated.length === 0
     ? undefined
@@ -488,7 +523,7 @@ export function checkReplies(replies: ReadonlyArray<Reply>, sections: ReadonlyMa
     : undefined
   const capped = [asks, cap].filter(words => words !== undefined).join('; ')
   if (capped !== '') incomplete.push({ profile, reason: 'findings-capped', detail: capped })
-  if (listed > 0 && checked.findings.length === 0) {
+  if (listed > 0 && checked.verified === 0) {
     const reported = `${listed} finding(s) reported`
     const detail = listed > maxFindings
       ? `${reported}, ${maxFindings} of them read under the cap, none usable`
@@ -496,11 +531,11 @@ export function checkReplies(replies: ReadonlyArray<Reply>, sections: ReadonlyMa
     incomplete.push({ profile, reason: 'research-unusable', detail })
   }
   return {
-    findings,
-    ranks,
+    findings: checked.findings,
+    ranks: checked.ranks,
     invalid: checked.invalid,
-    away: near.invalid,
-    invalidRules: cited.invalid,
+    away: checked.away,
+    invalidRules: checked.invalidRules,
     incomplete,
     unread,
     counts: { listed, capped: listed - taken, saturated: saturated.length },

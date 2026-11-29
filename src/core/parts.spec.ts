@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { reviewScope } from './coverage.ts'
 import { diffSections, heldSpan, parseHunks } from './diff.ts'
 import { excludeMatcher } from './exclude.ts'
-import { coverageOf, cutSection, listedFiles, nearestHunks, packParts, partText, partTokensProblem, sliceText, withCapped } from './parts.ts'
+import { coverageOf, cutSection, judgedCoverage, listedFiles, nearestHunks, packParts, partText, partTokensProblem, sliceText, withCapped } from './parts.ts'
 import { tokenBound } from './tokens.ts'
 
 const t = tokenBound
@@ -1117,6 +1117,40 @@ describe('coverageOf', () => {
         { file: 'b.js', status: 'unreviewed', reason: 'reply-cut-off' },
       ])
     })
+  })
+})
+
+describe('judgedCoverage', () => {
+  it('covers a judged change as a review covers what it leaves out, and every other file as not researched', () => {
+    const diff = [
+      `${headerOf('a.js')}\n@@ -1 +1 @@\n-a\n+b`,
+      `${headerOf('logo.png')}\nBinary files a/logo.png and b/logo.png differ`,
+      `${headerOf('vendor/x.js')}\n@@ -1 +1 @@\n-a\n+b`,
+      `${headerOf('.env')}\n@@ -0,0 +1 @@\n+KEY=1`,
+      `${headerOf('b.js')}\n@@ -1 +1 @@\n-a\n+b`,
+    ].join('\n')
+    const scope = reviewScope(diff, excludeMatcher(['vendor/**']))
+    const sections = diffSections(scope.diff)
+    const covered = judgedCoverage(scope, sections)
+    expect(covered).toEqual([
+      { file: 'a.js', status: 'unreviewed', reason: 'not-researched' },
+      { file: 'logo.png', status: 'unreviewed', reason: 'binary' },
+      { file: 'vendor/x.js', status: 'excluded' },
+      { file: '.env', status: 'unreviewed', reason: 'secret' },
+      { file: 'b.js', status: 'unreviewed', reason: 'not-researched' },
+    ])
+    // A review reads the same files left out the same way, and reads the others by what research did.
+    const reviewed = coverageOf(scope, sections, undefined, ['reviewed'])
+    expect(covered.filter(entry => entry.reason !== 'not-researched')).toEqual(reviewed.filter(entry => entry.status !== 'reviewed'))
+    expect(reviewed.filter(entry => entry.status === 'reviewed').map(entry => entry.file)).toEqual(['a.js', 'b.js'])
+    // No file reads as reviewed, whatever the change holds; a file no section holds that nothing excludes is not researched either.
+    expect(judgedCoverage({
+      files: ['gone.js'],
+      leftOut: [],
+    }, [])).toEqual([
+      { file: 'gone.js', status: 'unreviewed', reason: 'not-researched' },
+    ])
+    expect(judgedCoverage({ files: [], leftOut: [] }, [])).toEqual([])
   })
 })
 

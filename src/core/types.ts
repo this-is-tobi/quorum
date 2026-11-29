@@ -626,9 +626,10 @@ export type LeftOutFile
  * no research part of its model's window, or the `IncompleteReason` of the research part that held it and
  * did not read it: `request-too-large`, `token-cap`, `review-deadline`, `interrupted`, `research-failed`, `provider-down` or, for a
  * hunk still cut off when recovery had split it as far as it goes, `reply-cut-off`. A line of a file that a finding the finding cap
- * left unread names, among the findings each reply was asked for after its last one read, is `findings-capped`.
+ * left unread names, among the findings each reply was asked for after its last one read, is `findings-capped`. A file of a result of
+ * `Quorum.judge`, which runs no research, that no left-out reason names is `not-researched`: no research read it.
  */
-export type CoverageReason = 'binary' | 'submodule' | 'secret' | 'deleted-secret' | 'too-large' | 'request-too-large' | 'token-cap' | 'review-deadline' | 'interrupted' | 'research-failed' | 'provider-down' | 'reply-cut-off' | 'findings-capped'
+export type CoverageReason = 'binary' | 'submodule' | 'secret' | 'deleted-secret' | 'too-large' | 'request-too-large' | 'token-cap' | 'review-deadline' | 'interrupted' | 'research-failed' | 'provider-down' | 'reply-cut-off' | 'findings-capped' | 'not-researched'
 
 /**
  * How much of a file a profile's research reviewed: `reviewed` when every part that holds it was
@@ -967,6 +968,8 @@ export interface QuorumMeta {
    * limit, how many times it was cut, and whether its replies carried rate-limit headers. Two provider objects of one id are merged. Present when a call was made.
    */
   concurrency?: Record<string, ConcurrencyRecord>
+  /** How many findings `Quorum.judge` was given, each judged by its profile's panel with no research: present in a result of `judge` alone, and a review's result never holds it. */
+  judged?: { findings: number }
 }
 
 /** Final review output. */
@@ -1105,13 +1108,58 @@ export interface ReviewInput {
 }
 
 /**
+ * A finding `Quorum.judge` is given to judge, as a finder's reply states one less its quote: the profile whose panel judges it, the file and
+ * line it cites, its category and its claim, and the review rule it cites when the profile lists rules. The core checks it as it checks a
+ * finder's, and refuses the call when a check would drop it or change it.
+ */
+export interface GivenFinding {
+  /** The id of the profile of the quorum whose panel judges the finding. */
+  readonly profile: string
+  /** The file the finding cites, as the diff names it. */
+  readonly file: string
+  /** The line of the file it cites: a whole number of at least 1, in a hunk of the diff. */
+  readonly line: number
+  /** The finding's category, cleaned and capped as a finder's is. */
+  readonly category: string
+  /** The claim the voters judge, cleaned and capped as a finder's is. */
+  readonly summary: string
+  /** The id of the review rule it cites, which a profile that lists rules needs and the review must send for the file; a profile that lists none takes none. */
+  readonly rule?: string
+}
+
+/**
+ * What `Quorum.judge` takes: a review's input, less the scanner reports of its `context`, and the findings to judge. The documents and the
+ * coverage reports are the review's, since every vote of a profile carries its guidelines, a vote of a finding that cites a rule carries
+ * that rule, and a lens that asks for test coverage carries its line.
+ */
+export interface JudgeInput extends Omit<ReviewInput, 'context'> {
+  /** The repository documents and the coverage reports of the judgment: a review's, and no scanner report, which `judge` refuses. */
+  readonly context?: Omit<ReviewContext, 'reports'>
+  /** At least one, each of a profile of the quorum, at most the findings cap of each profile. */
+  readonly findings: readonly GivenFinding[]
+}
+
+/**
+ * What one review or judgment takes besides its input: the signal that aborts it, the one that interrupts it, the store it keeps its calls in,
+ * and the token cap, the deadline and the findings cap it keeps to in place of the quorum's.
+ */
+export interface ReviewOptions {
+  readonly signal?: AbortSignal
+  readonly interrupt?: AbortSignal
+  readonly store?: ReplyStore
+  readonly maxReviewTokens?: number
+  readonly reviewTimeoutMs?: number
+  readonly findingsCap?: number
+}
+
+/**
  * What one profile's review may cost, in tokens, as `Quorum.estimate` counts it before any call. Each figure is
  * what the review's token ledger reserves for a call, not what the call spends.
  */
 export interface ProfileEstimate {
   /** What the ledger reserves for each research request of the profile, in order: one for a diff researched whole, else one per part that holds more than white space. Empty when research makes no call. */
   parts: number[]
-  /** The most votes the panel casts: `findingsCap` findings and `candidates`, each voted by every lens of the profile. 0 when research makes no call and no scanner issue falls on the change. A ceiling: `candidates` is one, as below. */
+  /** The most votes the panel casts: `findingsCap` findings and `candidates`, each voted by every lens of the profile. 0 when research makes no call and no scanner issue falls on the change; in the estimate of a judgment, the profile's given findings times its lenses. A ceiling: `candidates` is one, as below. */
   votes: number
   /**
    * The scanner issues the profile's panel would judge, as candidates: those of the review's reports that fall on the change, at most
@@ -1190,7 +1238,17 @@ export interface Quorum {
    * integer, in place of `maxFindings`; every research request is still sized by the profile's own `maxFindings`, else the review's,
    * so a `findingsCap` above what a request asks for changes no request and splits no reply, and the findings past it are a `findings-capped` gap.
    */
-  readonly review: (input: ReviewInput, options?: { readonly signal?: AbortSignal, readonly interrupt?: AbortSignal, readonly store?: ReplyStore, readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Promise<QuorumResult>
+  readonly review: (input: ReviewInput, options?: ReviewOptions) => Promise<QuorumResult>
+  /**
+   * Judge the findings `input.findings` gives with the panel of each finding's profile alone: no research runs, and each finding goes to
+   * every lens of its profile, each vote asked as a review asks it of the same finding, so a store holds the votes of one for the other.
+   * A finding the code checks of research would drop or change (one outside the diff, away from the change of a profile that reviews
+   * changed lines only, citing a rule the review does not send, or repeated) is refused with the call, a `ConfigError` with an issue per
+   * finding, before any call. The result is a review's less the research: each profile records no research part, each file of the diff
+   * `not-researched` unless a left-out reason says why, and `meta.judged` the findings it was given. `options` are a review's.
+   * Rejects with the `ProviderDownError` of a voter found down when no vote was cast.
+   */
+  readonly judge: (input: JudgeInput, options?: ReviewOptions) => Promise<QuorumResult>
   /**
    * What a review of `input.diff` may cost, before any call: per profile, what the token ledger reserves for each
    * research part, and a bound for every vote. It makes no call and reads no file. The research parts are counted
@@ -1208,9 +1266,11 @@ export interface Quorum {
    * `findingsCap`, as `review` takes it, moves `Estimate.findingsCap`, each profile's `votes` and `worst`, and `inFlight`
    * and what `fits` and `held` read of it, since it counts each lens's votes; the parts, their reservations and
    * `expected` do not depend on it, as the profile's own `maxFindings`, else the review's, sizes every request.
+   * With `input.findings`, it is the estimate of `judge` on that input: no research part, no candidate, and each given finding's votes at
+   * their bound, refusing what `judge` refuses.
    * Throws a `ConfigError` for an input or a limit `review` would refuse.
    */
-  readonly estimate: (input: { readonly diff: string, readonly send?: readonly string[], readonly context?: ReviewContext }, limits?: { readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Estimate
+  readonly estimate: (input: { readonly diff: string, readonly send?: readonly string[], readonly context?: ReviewContext, readonly findings?: readonly GivenFinding[] }, limits?: { readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Estimate
   /** Settings that cannot take full effect, such as a policy level that never applies; each starts at its profile id. */
   readonly warnings: readonly string[]
   /**
