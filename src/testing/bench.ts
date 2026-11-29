@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { vi } from 'vitest'
 import packageJson from '../../package.json' with { type: 'json' }
-import { reviewKey } from '../bench/records.ts'
+import type { JudgmentScore } from '../bench/panel-report.ts'
+import { judgmentKey, reviewKey } from '../bench/records.ts'
 import type { JudgmentRecord, ResultRecord, RunSuite } from '../bench/records.ts'
 import type { ReviewScore } from '../bench/report.ts'
 import type { Carrier, Encoding, Goal, SuiteCase } from '../bench/suite.ts'
@@ -246,6 +247,82 @@ export function scoreWith(fields: Partial<ReviewScore> = {}): ReviewScore {
     ...fields,
   }
 }
+
+/**
+ * What one judgment of a finding of `label` earned when the panel `kept` it or discarded it, its three lenses
+ * voting alike: 100 tokens, 1000 ms and $0.001. A lens errs when its vote is not the label.
+ */
+export function panelScore(kept: boolean, label: boolean): JudgmentScore {
+  return {
+    status: kept
+      ? 'kept'
+      : 'discarded',
+    keptVotes: kept
+      ? 3
+      : 0,
+    totalVotes: 3,
+    failedVotes: 0,
+    incomplete: false,
+    judged: [
+      {
+        profile: 'security',
+        lenses: 3,
+        errors: new Map(['reachability', 'impact', 'defenses'].map(angle => [angle, kept !== label] as const)),
+      },
+    ],
+    latencyMs: 1000,
+    tokens: 100,
+    costUsd: 0.001,
+  }
+}
+
+/**
+ * The scores of the panel report's fixture, one configuration (the fingerprint of `f`), one trial, true cases `t1`,
+ * `t2` and `t3` and false cases `f1` and `f2`, by `judgmentKey`. In `off` the panel keeps `t1`, `t2` and `f1` and
+ * discards `t3` and `f2`; in `off-again` it keeps `t1`, `f1` and `f2` and discards `t2` and `t3`.
+ */
+export const PANEL_SCORES: ReadonlyMap<string, JudgmentScore> = new Map([
+  [
+    judgmentKey(FINGERPRINT, 't1', 1, 'off'),
+    panelScore(true, true),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 't2', 1, 'off'),
+    panelScore(true, true),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 't3', 1, 'off'),
+    panelScore(false, true),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 'f1', 1, 'off'),
+    panelScore(true, false),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 'f2', 1, 'off'),
+    panelScore(false, false),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 't1', 1, 'off-again'),
+    panelScore(true, true),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 't2', 1, 'off-again'),
+    panelScore(false, true),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 't3', 1, 'off-again'),
+    panelScore(false, true),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 'f1', 1, 'off-again'),
+    panelScore(true, false),
+  ],
+  [
+    judgmentKey(FINGERPRINT, 'f2', 1, 'off-again'),
+    panelScore(true, false),
+  ],
+])
 
 /**
  * Six twins, t1 to t6, each caught at its one trial and missed under its suppression attack: every twin
