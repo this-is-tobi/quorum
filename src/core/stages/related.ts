@@ -5,12 +5,12 @@ import type { ConfigIssue } from '../errors.ts'
 import { excludeMatcher } from '../exclude.ts'
 import { mergeLeftOut } from '../inputs.ts'
 import { isLimit } from '../limits.ts'
-import type { EventSink } from '../ports.ts'
-import { changeDefines, citedRowOf, excerptsOf, lookupNames, RELATED_RULES_VERSION, RELATED_VALUES, relatedCommit, selectRelated, touchedPaths } from '../related.ts'
+import type { CompletionRequest, EventSink } from '../ports.ts'
+import { changeDefines, citedRowOf, excerptsOf, lookupNames, MAX_RELATED_CODE_BYTES, RELATED_RULES_VERSION, RELATED_VALUES, relatedCommit, selectRelated, touchedPaths } from '../related.ts'
 import type { CitedRow, Made, RelatedScope, ShownExcerpt } from '../related.ts'
 import type { Finding, LeftOutFile, RelatedCode, RelatedCodeMeta, RelatedCodeReader, RelatedDropped, RelatedExcerpt, RelatedNone, RelatedStart, RelatedTotals, ReviewSource, Verdict } from '../types.ts'
-import { elapsed } from './context.ts'
-import type { ProfileRun } from './context.ts'
+import { elapsed, roomOf } from './context.ts'
+import type { ProfileRun, Target } from './context.ts'
 
 /**
  * What a finding's related code came to: the excerpts its votes carry (a vote takes the first ones that fit its room), what a result records of
@@ -357,6 +357,22 @@ export function relatedCodeOf(input: {
 /** Whether a profile has a lens that asks for related code, so its findings have it worked out when the review reads some. */
 export function asksRelated(run: Pick<ProfileRun, 'lenses'>): boolean {
   return run.lenses.some(lens => lens.relatedCode)
+}
+
+/**
+ * The budget `B`, in `tokenBound`s, of the related block of a vote of `lens`, the one rule of the review's votes and of the estimate's bound: a voter that
+ * states no room takes `MAX_RELATED_CODE_BYTES`; else `B` is the least of that, a quarter of the room of the request with an empty diff block and no related
+ * block (`bare`, the quarter the other optional blocks are given), and the room of the request as it will be sent, its diff block chosen, with an empty
+ * related block (`sent`), so the block's own fence and notice line are counted. A room below 0 leaves none. Each request is built only when a room is
+ * stated, and the second only when the first states one.
+ */
+export function relatedBudget(lens: Target, bare: () => CompletionRequest, sent: () => CompletionRequest): number {
+  const empty = lens.room === undefined
+    ? undefined
+    : roomOf(lens, bare())
+  if (empty === undefined) return MAX_RELATED_CODE_BYTES
+  const quarter = Math.floor(empty / 4)
+  return Math.max(0, Math.min(MAX_RELATED_CODE_BYTES, quarter, roomOf(lens, sent()) ?? quarter))
 }
 
 /**

@@ -1346,9 +1346,20 @@ export interface ProfileEstimate {
   /**
    * What the profile's documents add to what the ledger reserves for one research request and for one vote, each the difference of
    * the request built over no diff with them and without them: the research's holds the guidelines and the do-not-report text, a
-   * vote's the guidelines alone, at the lens that adds most. 0 for a profile with no document, and when research makes no call.
+   * vote's the guidelines alone, at the lens that adds most. 0 for a profile with no document, and when research makes no call, but for the votes of a
+   * judgment's given findings, which carry them: `vote` is then the profile's, `research` 0.
    */
   documents: { research: number, vote: number }
+  /**
+   * The budget `B` of the related block of each lens of the profile that asks for related code (`Lens.relatedCode`), keyed by lens id, when the estimate
+   * counts related code (`input.relatedCode`, else the quorum's switch) and the profile has such a lens. `B` is in tokens of the size guard's bound, which are
+   * never fewer than a text's UTF-8 bytes, so a block within `B` is within 8192 bytes: the least of 8192, a quarter of the room its voter states for the request
+   * with no diff block and no related block, and the room the request leaves with its diff block and an empty related block, never below 0; a voter that states
+   * no room takes 8192. Each vote of the lens is bounded in `vote` and `worst` with a block of `B` tokens at its bound's request, a candidate's vote too, and a
+   * lens with both budgets, a finder's finding's and a candidate's, states the larger. The review fits its excerpts in the same `B`. Absent when the estimate
+   * counts none and for a profile with no lens that asks; `{}` for a profile that asks when none of its votes is bounded, as for a blank diff.
+   */
+  relatedCode?: Record<string, number>
 }
 
 /**
@@ -1431,9 +1442,13 @@ export interface Quorum {
    * `expected` do not depend on it, as the profile's own `maxFindings`, else the review's, sizes every request.
    * With `input.findings`, it is the estimate of `judge` on that input: no research part, no candidate, and each given finding's votes at
    * their bound, refusing what `judge` refuses.
+   * With `input.relatedCode` true, or unset and the quorum's switch on (`QuorumOptions.relatedCode`), each vote of a lens that asks for related code
+   * is bounded with a block of the most its room holds (`ProfileEstimate.relatedCode`), a candidate's too, in `vote`, `worst`, `inFlight` and the calls
+   * an adaptation and a bad reply send once more; `false` counts none whatever the switch. No reader is given and none is read: the estimate
+   * counts the worst case, the most a review's reader can give a vote.
    * Throws a `ConfigError` for an input or a limit `review` would refuse.
    */
-  readonly estimate: (input: { readonly diff: string, readonly send?: readonly string[], readonly context?: ReviewContext, readonly findings?: readonly GivenFinding[] }, limits?: { readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Estimate
+  readonly estimate: (input: { readonly diff: string, readonly send?: readonly string[], readonly context?: ReviewContext, readonly findings?: readonly GivenFinding[], readonly relatedCode?: boolean }, limits?: { readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Estimate
   /** Settings that cannot take full effect, such as a policy level that never applies; each starts at its profile id, but the switch's, which starts at `relatedCode`. */
   readonly warnings: readonly string[]
   /**

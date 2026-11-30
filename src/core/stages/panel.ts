@@ -8,7 +8,7 @@ import { confidenceFor, undecidedLevel, verdictStatus } from '../policy.ts'
 import type { CompletionRequest } from '../ports.ts'
 import { voteRequest } from '../prompts.ts'
 import type { VoteFacts } from '../prompts.ts'
-import { blockText, fitted, MAX_RELATED_CODE_BYTES, quotesShown } from '../related.ts'
+import { blockText, fitted, quotesShown } from '../related.ts'
 import { coverageLine, MAX_VOTE_COVERAGE } from '../test-coverage.ts'
 import type { CoverageStates } from '../test-coverage.ts'
 import { tokenBound } from '../tokens.ts'
@@ -16,7 +16,7 @@ import type { Confidence, Finding, IncompleteEntry, LensVote, ReviewRule, Verdic
 import { isTooLarge, lackOf, providerFailure, refusalMessage } from '../facts.ts'
 import { callProvider, roomOf } from './context.ts'
 import type { LensRun, ProfileRun, RunContext } from './context.ts'
-import { asksRelated, relatedPick, relatedRecord } from './related.ts'
+import { asksRelated, relatedBudget, relatedPick, relatedRecord } from './related.ts'
 import type { RelatedPick } from './related.ts'
 
 /** Where the panel put each finding, the arrays keeping the findings' order, and the gaps its failed votes left. */
@@ -333,19 +333,16 @@ function requestFor(ctx: RunContext, run: ProfileRun, finding: Finding, lens: Le
 }
 
 /**
- * How many of the pick's first excerpts a vote of `lens` carries: the most whose block fits the budget `B`. A voter that states no room takes
- * `MAX_RELATED_CODE_BYTES`; else `B` is the least of that, a quarter of the room of the request with an empty diff block and no related code (the
- * quarter the other optional blocks are given), and the room of the request as it will be sent, its diff block chosen, with an empty related block, so
- * the block's own fence and notice line are counted: a room below 0 leaves none. A block of `tokenBound` at most `B` is within 8 KiB and within the room.
+ * How many of the pick's first excerpts a vote of `lens` carries: the most whose block fits the budget `B` that `relatedBudget` gives it, from the
+ * request with an empty diff block and the request as it will be sent, its diff block chosen, with an empty related block. A block of `tokenBound` at
+ * most `B` is within 8 KiB and within the room.
  */
 function relatedFit(run: ProfileRun, finding: Finding, lens: LensRun, pick: RelatedPick, sent: { readonly text: string, readonly partial: boolean, readonly ask: { readonly replyTokens?: number }, readonly rule: ReviewRule | undefined, readonly facts: VoteFacts }): number {
-  const empty = lens.room === undefined
-    ? undefined
-    : roomOf(lens, voteRequest(lens.instructions, finding, '', run.guidelines, false, sent.ask, sent.rule, sent.facts))
-  if (empty === undefined) return fitted(pick.excerpts, MAX_RELATED_CODE_BYTES)
-  const quarter = Math.floor(empty / 4)
-  const room = roomOf(lens, voteRequest(lens.instructions, finding, sent.text, run.guidelines, sent.partial, sent.ask, sent.rule, { ...sent.facts, relatedCode: '' }))
-  return fitted(pick.excerpts, Math.max(0, Math.min(MAX_RELATED_CODE_BYTES, quarter, room ?? quarter)))
+  return fitted(pick.excerpts, relatedBudget(
+    lens,
+    () => voteRequest(lens.instructions, finding, '', run.guidelines, false, sent.ask, sent.rule, sent.facts),
+    () => voteRequest(lens.instructions, finding, sent.text, run.guidelines, sent.partial, sent.ask, sent.rule, { ...sent.facts, relatedCode: '' }),
+  ))
 }
 
 /**
