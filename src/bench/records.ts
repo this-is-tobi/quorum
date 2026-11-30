@@ -12,13 +12,21 @@
  * gap of every profile whose research reply could not be used, never the reply itself.
  */
 
+import { basename } from 'node:path'
 import { z } from 'zod'
 import { resultSchema, usageSchema } from '../core/result-schema.ts'
 import { inertJsonLine } from '../core/sanitize.ts'
 import type { QuorumResult, Usage } from '../core/types.ts'
-import { ARMS } from './panel.ts'
-import type { Arm } from './panel.ts'
 import { MAX_TRIALS, SUITE_ID } from './suite.ts'
+
+/** What a judgment is made under: `off` is the panel as it is today, and `off again` the same requests again, which measures the panel's own noise. A later arm is appended. */
+export const ARMS = ['off', 'off-again'] as const
+export type Arm = typeof ARMS[number]
+/** Each arm as every line writes it. */
+export const ARM_WORDS: Readonly<Record<Arm, string>> = {
+  off: 'off',
+  'off-again': 'off again',
+}
 
 /** The `format` of the run file this quorum writes and reads. */
 export const RUN_FORMAT = 2
@@ -158,6 +166,17 @@ function parseWith<T>(schema: z.ZodType<T>, text: string): T | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * How a progress line, an issue and a warning name the configuration at `index`: its number, then the base name of
+ * its file in parentheses, so a reader of four configurations knows which is which. The number stays since
+ * two paths can share a base name, and the usual resolution, which has no file, is named by its number alone.
+ */
+export function configurationLabel(index: number, path: string | undefined): string {
+  return path === undefined
+    ? `configuration ${index + 1}`
+    : `configuration ${index + 1} (${basename(path)})`
 }
 
 /** The key of a planned review: the fingerprint, the case and the trial, as a JSON array. */

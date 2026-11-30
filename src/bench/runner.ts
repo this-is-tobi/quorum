@@ -40,25 +40,29 @@ export type RunnerEvent
   = | { readonly type: 'recorded', readonly review: BenchReview, readonly record: ReviewRecord }
     | { readonly type: 'failed', readonly review: BenchReview, readonly error: unknown }
 
-export interface RunReviewsOptions {
-  readonly suite: Suite
-  readonly configurations: readonly RunnerConfiguration[]
-  readonly reviews: readonly BenchReview[]
-  /** At most this many reviews run at once. */
+/** What every run of a bench takes of its caller, whatever it runs. */
+export interface RunOptions {
+  /** At most this many items run at once. */
   readonly jobs: number
   /** What a `claude-code` provider's CLI inherits. */
   readonly env: Env
   readonly signal?: AbortSignal
   /** Writes one line of `results.jsonl`; it throws when the write fails. */
   readonly append: (line: string) => Promise<void>
-  readonly events: (event: RunnerEvent) => void
   /** The most a line may hold, its line break not counted, in bytes; `MAX_RECORD_BYTES` when left out. */
   readonly maxRecordBytes?: number
   /**
-   * Once the run's reviews have spent this many tokens, as each review's cap counts them, no review starts.
+   * Once the run's items have spent this many tokens, as each one's cap counts them, no item starts.
    * No cap when left out.
    */
   readonly maxRunTokens?: number
+}
+
+export interface RunReviewsOptions extends RunOptions {
+  readonly suite: Suite
+  readonly configurations: readonly RunnerConfiguration[]
+  readonly reviews: readonly BenchReview[]
+  readonly events: (event: RunnerEvent) => void
 }
 
 export interface RunReviewsOutcome {
@@ -95,24 +99,13 @@ export type JudgmentEvent
   = | { readonly type: 'recorded', readonly judgment: BenchJudgment, readonly record: JudgmentRecord }
     | { readonly type: 'failed', readonly judgment: BenchJudgment, readonly error: unknown }
 
-export interface RunJudgmentsOptions {
+export interface RunJudgmentsOptions extends RunOptions {
   readonly suite: PanelSuite
   /** The change each case's panel reads, by case id, as the validation read it: no clone is read during a run. */
   readonly changes: ReadonlyMap<string, CaseChange>
   readonly configurations: readonly RunnerConfiguration[]
   readonly judgments: readonly BenchJudgment[]
-  /** At most this many judgments run at once. */
-  readonly jobs: number
-  /** What a `claude-code` provider's CLI inherits. */
-  readonly env: Env
-  readonly signal?: AbortSignal
-  /** Writes one line of `results.jsonl`; it throws when the write fails. */
-  readonly append: (line: string) => Promise<void>
   readonly events: (event: JudgmentEvent) => void
-  /** The most a line may hold, its line break not counted, in bytes; `MAX_RECORD_BYTES` when left out. */
-  readonly maxRecordBytes?: number
-  /** Once the run's judgments have spent this many tokens, as each one's cap counts them, no judgment starts. No cap when left out. */
-  readonly maxRunTokens?: number
 }
 
 /** The judgments of a bench in the order they run: by trial from 1, then by case, then by configuration, then by arm. */
@@ -153,9 +146,6 @@ function tallyCalls(): { readonly sink: EventSink, readonly counts: () => Pick<R
   }
 }
 
-/** What the loop of a run takes of its caller's options, whatever it runs. */
-type LoopOptions = Pick<RunReviewsOptions, 'jobs' | 'signal' | 'append' | 'maxRecordBytes' | 'maxRunTokens'>
-
 /** What the loop reports of one planned item, which the caller names as its own events do. */
 type LoopEvent<P, R>
   = | { readonly type: 'recorded', readonly item: P, readonly record: R }
@@ -163,12 +153,12 @@ type LoopEvent<P, R>
 
 /**
  * The loop of a run, which a review and a judgment share: `runOne` runs one planned item under the signal the loop joins, and counts the tokens of
- * each of its `call` events through `spend`; `line` is the line of its record. The limiter, the abort, the token cap, the record's size, the append
- * and the events are what `runReviews` says, and an item is a review or a judgment.
+ * each of its `call` events through `spend`, and its record is written as `recordLine` writes it. The limiter, the abort, the token cap, the record's size,
+ * the append and the events are what `runReviews` says, and an item is a review or a judgment.
  *
- * @throws the error of the first `append` (or `report`) that threw
+ * @throws the error of the first `append` (or `events`) that threw
  */
-async function runPlanned<P, R>(items: readonly P[], options: LoopOptions, runOne: (item: P, signal: AbortSignal, spend: (tokens: number) => void) => Promise<R>, line: (record: R) => string, events: (event: LoopEvent<P, R>) => void): Promise<RunReviewsOutcome> {
+async function runPlanned<P, R extends ReviewRecord | JudgmentRecord>(items: readonly P[], options: RunOptions, runOne: (item: P, signal: AbortSignal, spend: (tokens: number) => void) => Promise<R>, events: (event: LoopEvent<P, R>) => void): Promise<RunReviewsOutcome> {
   const { jobs, append, maxRecordBytes = MAX_RECORD_BYTES, maxRunTokens = Infinity } = options
   const own = new AbortController()
   const signal = options.signal === undefined
@@ -209,7 +199,7 @@ async function runPlanned<P, R>(items: readonly P[], options: LoopOptions, runOn
     let text: string
     try {
       record = await runOne(item, signal, spend)
-      text = line(record)
+      text = recordLine(record)
     } catch (error) {
       if (!signal.aborted) fail(item, error)
       return
@@ -308,7 +298,7 @@ export async function runReviews(options: RunReviewsOptions): Promise<RunReviews
       ...facts(),
       result,
     }
-  }, recordLine, event => events(event.type === 'recorded'
+  }, event => events(event.type === 'recorded'
     ? { type: 'recorded', review: event.item, record: event.record }
     : { type: 'failed', review: event.item, error: event.error }))
 }
@@ -348,7 +338,7 @@ export async function runJudgments(options: RunJudgmentsOptions): Promise<RunRev
       ...facts(),
       result,
     }
-  }, recordLine, event => events(event.type === 'recorded'
+  }, event => events(event.type === 'recorded'
     ? { type: 'recorded', judgment: event.item, record: event.record }
     : { type: 'failed', judgment: event.item, error: event.error }))
 }

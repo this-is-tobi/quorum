@@ -6,17 +6,16 @@
  * the progress lines and the exit codes, and it never fetches, since reading a clone is `clones.ts`.
  */
 
-import { basename, resolve } from 'node:path'
-import { fingerprint, newSalt } from '../bench/fingerprint.ts'
+import { resolve } from 'node:path'
 import { ARM_WORDS, ARMS, checkPanelCases, clonePlace, fetchesOf } from '../bench/panel.ts'
 import type { MissingCase, PanelCase, PanelCheck, PanelConfiguration, PanelSuite } from '../bench/panel.ts'
 import { buildPanelReport, judgmentScore, panelReportMarkdown } from '../bench/panel-report.ts'
 import type { JudgmentScore } from '../bench/panel-report.ts'
-import { judgmentKey, parseJudgment, RUN_FORMAT } from '../bench/records.ts'
-import type { JudgmentRecord, RunConfiguration, RunFile } from '../bench/records.ts'
+import { judgmentKey, parseJudgment } from '../bench/records.ts'
+import type { JudgmentRecord } from '../bench/records.ts'
 import { plural, reportJson } from '../bench/report.ts'
-import { inspectRunDir, readRecords, REPORT_JSON, REPORT_MARKDOWN, runDifferences } from '../bench/run-dir.ts'
-import type { ReadSizes, RunState } from '../bench/run-dir.ts'
+import { REPORT_JSON, REPORT_MARKDOWN } from '../bench/run-dir.ts'
+import type { ReadSizes } from '../bench/run-dir.ts'
 import { planJudgments, runJudgments } from '../bench/runner.ts'
 import type { BenchJudgment, RunReviewsOutcome } from '../bench/runner.ts'
 import { writeAtomic } from '../config/load.ts'
@@ -25,8 +24,8 @@ import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { VERSION } from '../core/version.ts'
 import { durationText } from '../report/lines.ts'
-import { BENCH_EXIT, configurationLabel, DEFAULT_CONFIGURATION, duplicateIssues, loadConfigurations, outcomeExit, selectCases, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
-import type { BenchOptions, DuplicateWords, LoadedConfiguration } from './bench-run.ts'
+import { checkRun, configurationLabel, DEFAULT_CONFIGURATION, loadConfigurations, readRunScores, runSteps, selectCases, UNKNOWN_CASE, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
+import type { BenchOptions, DuplicateWords, LoadedConfiguration, RunCheck } from './bench-run.ts'
 import { openClones } from './clones.ts'
 import { errorMessage } from './io.ts'
 import type { CliIO } from './io.ts'
@@ -58,13 +57,8 @@ interface Checked {
   readonly clones: string | undefined
   /** What reading the selected cases from their clones found: their changes, and the cases whose clone lacks something. */
   readonly read: PanelCheck
-  /** The run directory as the plan names it: `--out` as given, or the default. */
-  readonly directory: string
-  /** The run directory as a path. */
-  readonly out: string
-  readonly state: RunState
-  /** What `run.json` holds, or will hold. */
-  readonly runFile: RunFile
+  /** The run directory, its state and what `run.json` holds, or will hold. */
+  readonly run: RunCheck
 }
 
 /** The directory of the clones the run reads: none for `--report-only`, which reads none, and for any other run the one `--clones` names. */
@@ -74,12 +68,10 @@ function clonesOf(options: BenchOptions): string | undefined {
   return options.clones
 }
 
-/** The configurations as the validation sees them: each one's quorum and `send`, named by its file's base name, and by its number alone when it has no file, as a progress line names it. */
+/** The configurations as the validation sees them: each one's path, quorum and `send`, which its issues name it by as a progress line does. */
 function panelConfigurations(loaded: readonly LoadedConfiguration[]): PanelConfiguration[] {
   return loaded.map(({ path, config, quorum }) => ({
-    name: path === undefined
-      ? undefined
-      : basename(path),
+    path,
     quorum,
     send: config.send,
   }))
@@ -96,25 +88,6 @@ function readClones(io: CliIO, label: string, clones: string, suite: PanelSuite,
   return checkPanelCases(suite, selected, reader, panelConfigurations(loaded), { label, signal: io.signal })
 }
 
-/** The run file a run holds: the panel kind, the suite's identity (the scoring hash the run began with kept when it is resumed) and each configuration's panel fingerprint. */
-function runFileOf(suite: PanelSuite, state: RunState, salt: string, configurations: readonly RunConfiguration[]): RunFile {
-  return {
-    format: RUN_FORMAT,
-    kind: 'panel',
-    quorum: VERSION,
-    suite: {
-      name: suite.name,
-      reviewHash: suite.reviewHash,
-      scoringHash: suite.scoringHash,
-      firstScoringHash: state.kind === 'run'
-        ? state.run.suite.firstScoringHash
-        : suite.scoringHash,
-    },
-    salt,
-    configurations,
-  }
-}
-
 /**
  * Check everything a run depends on before its first call, and write nothing: the cases, the configurations
  * (loaded and built), the run directory, that the run it holds, if any, is this one, and, unless `--report-only`,
@@ -125,24 +98,7 @@ async function check(io: CliIO, options: BenchOptions, suite: PanelSuite): Promi
   const clones = clonesOf(options)
   const selected = selectCases(suite.cases, options.cases)
   const loaded = await loadConfigurations(io, options, REPOSITORY_MESSAGE)
-  const directory = options.out ?? `quorum-bench/${suite.name}`
-  const out = resolve(io.cwd, directory)
-  const state = await inspectRunDir(out)
-  if (options.reportOnly && state.kind !== 'run') throw usageIssue('--out', 'holds no run, so --report-only has nothing to report')
-  const salt = state.kind === 'run'
-    ? state.run.salt
-    : newSalt()
-  const configurations = loaded.map(({ path, config }): RunConfiguration => ({
-    path: path ?? null,
-    fingerprint: fingerprint(config, salt, 'panel'),
-  }))
-  const duplicates = duplicateIssues(configurations, SAME_PANEL)
-  if (duplicates.length > 0) throw new ConfigError(duplicates)
-  const runFile = runFileOf(suite, state, salt, configurations)
-  if (state.kind === 'run') {
-    const differences = runDifferences(state.run, runFile)
-    if (differences.length > 0) throw new ConfigError(differences)
-  }
+  const run = await checkRun(io, options, suite, loaded, 'panel', SAME_PANEL)
   const read = clones === undefined
     ? NOTHING_READ
     : await readClones(io, options.suite, clones, suite, selected, loaded)
@@ -153,10 +109,7 @@ async function check(io: CliIO, options: BenchOptions, suite: PanelSuite): Promi
     byId: new Map(suite.cases.map(suiteCase => [suiteCase.id, suiteCase])),
     clones,
     read,
-    directory,
-    out,
-    state,
-    runFile,
+    run,
   }
 }
 
@@ -169,31 +122,22 @@ function keepScore(scores: Map<string, JudgmentScore>, record: JudgmentRecord, s
 
 /**
  * The score of every judgment the run being resumed holds, by `judgmentKey`, and what the read found of the
- * file (where its valid lines end and how long it was, which `openRecords` checks). A line that names a
- * configuration the run does not have, or a case the suite does not have, refuses the run directory. A
- * last line a killed run cut short is not scored, and says so. A new run holds nothing.
+ * file (see `readRunScores`). A last line a killed run cut short is not scored, and says so. A new run holds nothing.
  */
-async function readScores(io: CliIO, { byId, out, state, runFile }: Checked): Promise<{ readonly scores: Map<string, JudgmentScore>, readonly records: ReadSizes }> {
+async function readScores(io: CliIO, checked: Checked): Promise<{ readonly scores: Map<string, JudgmentScore>, readonly records: ReadSizes }> {
+  const { byId, run } = checked
   const scores = new Map<string, JudgmentScore>()
-  if (state.kind !== 'run') {
-    return {
-      scores,
-      records: { validBytes: 0, bytes: 0 },
-    }
-  }
-  const known = new Set(runFile.configurations.map(({ fingerprint }) => fingerprint))
-  const read = await readRecords(out, (record) => {
-    const suiteCase = byId.get(record.case)
-    if (!known.has(record.fingerprint)) return 'names a configuration this run does not have'
-    if (suiteCase === undefined) return 'names a case the suite does not have'
-    keepScore(scores, record, suiteCase)
-    return undefined
-  }, parseJudgment)
-  if (read.torn) writeLines(io.stderr, [TORN_LINE])
-  return {
-    scores,
-    records: { validBytes: read.validBytes, bytes: read.bytes },
-  }
+  const records = await readRunScores(io, run, {
+    parse: parseJudgment,
+    keep: (record) => {
+      const suiteCase = byId.get(record.case)
+      if (suiteCase === undefined) return UNKNOWN_CASE
+      keepScore(scores, record, suiteCase)
+      return undefined
+    },
+    torn: TORN_LINE,
+  })
+  return { scores, records }
 }
 
 /** The clones line of the plan, and a line for each commit to fetch: none for a run that reads no clone. */
@@ -219,7 +163,7 @@ function planLines(plan: {
   readonly again: number
   readonly jobs: number
 }): string[] {
-  const { checked: { suite, selected, loaded, clones, read, directory, runFile }, trials, planned, recorded, toRun, again, jobs } = plan
+  const { checked: { suite, selected, loaded, clones, read, run: { directory, runFile } }, trials, planned, recorded, toRun, again, jobs } = plan
   const trueCases = selected.filter(({ label }) => label).length
   return [
     `Suite ${suite.name} (a panel suite): ${selected.length} of ${suite.cases.length} cases, ${plural(trueCases, 'true finding')} and ${plural(selected.length - trueCases, 'false one')}`,
@@ -300,13 +244,13 @@ interface Execution {
  * `withRecords` cuts results.jsonl to the bytes the read found valid, so a run being resumed has been read before either.
  */
 async function execute(io: CliIO, { checked, scores, records, toRun, jobs, maxRunTokens }: Execution): Promise<RunReviewsOutcome> {
-  const { suite, loaded, byId, read, out, runFile } = checked
-  await writeRun(checked)
+  const { suite, loaded, byId, read, run } = checked
+  await writeRun(run)
   let finished = 0
-  return withRecords(out, records, append => runJudgments({
+  return withRecords(run.out, records, append => runJudgments({
     suite,
     changes: read.changes,
-    configurations: loaded.map(({ config }, index) => ({ config, fingerprint: runFile.configurations[index].fingerprint })),
+    configurations: loaded.map(({ config }, index) => ({ config, fingerprint: run.runFile.configurations[index].fingerprint })),
     judgments: toRun,
     jobs,
     maxRunTokens,
@@ -328,7 +272,7 @@ async function execute(io: CliIO, { checked, scores, records, toRun, jobs, maxRu
 }
 
 /** Build the report from the scores, write `report.md` and `report.json` into the run directory, and print the Markdown. */
-async function writeReports(io: CliIO, { selected, out, runFile }: Checked, trials: number, scores: ReadonlyMap<string, JudgmentScore>): Promise<void> {
+async function writeReports(io: CliIO, { selected, run: { out, runFile } }: Checked, trials: number, scores: ReadonlyMap<string, JudgmentScore>): Promise<void> {
   const report = buildPanelReport({
     suite: runFile.suite,
     quorum: VERSION,
@@ -354,17 +298,17 @@ async function writeReports(io: CliIO, { selected, out, runFile }: Checked, tria
  */
 export async function benchPanel(io: CliIO, options: BenchOptions, suite: PanelSuite): Promise<number> {
   const checked = await check(io, options, suite)
-  const { selected, loaded, runFile, read } = checked
+  const { selected, loaded, run, read } = checked
   const { scores, records } = await readScores(io, checked)
 
   const trials = options.trials ?? suite.trials ?? 1
   const planned = planJudgments({
     trials,
     cases: selected.map(({ id }) => id),
-    configurations: runFile.configurations.length,
+    configurations: run.runFile.configurations.length,
     arms: ARMS,
   })
-  const scoreOf = ({ configuration, caseId, trial, arm }: BenchJudgment): JudgmentScore | undefined => scores.get(judgmentKey(runFile.configurations[configuration].fingerprint, caseId, trial, arm))
+  const scoreOf = ({ configuration, caseId, trial, arm }: BenchJudgment): JudgmentScore | undefined => scores.get(judgmentKey(run.runFile.configurations[configuration].fingerprint, caseId, trial, arm))
   const toRun = options.reportOnly
     ? []
     : planned.filter((judgment) => {
@@ -372,39 +316,31 @@ export async function benchPanel(io: CliIO, options: BenchOptions, suite: PanelS
         return recorded === undefined || (options.retryIncomplete && recorded.incomplete)
       })
 
-  writeLines(io.stderr, loaded.flatMap(({ path, warnings }, index) => warnings.map(warning => `warning: ${configurationLabel(index, path)}: ${warning}`)))
-  writeLines(options.dryRun ? io.stdout : io.stderr, planLines({
-    checked,
-    trials,
-    planned: planned.length,
-    recorded: planned.filter(judgment => scoreOf(judgment) !== undefined).length,
-    toRun: toRun.length,
-    again: toRun.filter(judgment => scoreOf(judgment) !== undefined).length,
-    jobs: options.jobs,
-  }))
-  if (options.dryRun) {
-    writeLines(io.stdout, ['Dry run: no judgment was run, and nothing was written.'])
-    return BENCH_EXIT.ok
-  }
-  if (io.signal?.aborted) {
-    io.stderr.write('interrupted\n')
-    return BENCH_EXIT.interrupted
-  }
-
-  if (options.reportOnly) {
-    await writeRun(checked)
-    await writeReports(io, checked, trials, scores)
-    return BENCH_EXIT.ok
-  }
-  if (read.missing.length > 0) throw new ConfigError(missingIssues(read.missing, options.suite))
-  const outcome = await execute(io, {
-    checked,
-    scores,
-    records,
-    toRun,
-    jobs: options.jobs,
-    maxRunTokens: options.maxRunTokens,
+  return runSteps(io, options, {
+    run,
+    warnings: loaded.flatMap(({ path, warnings }, index) => warnings.map(warning => `warning: ${configurationLabel(index, path)}: ${warning}`)),
+    plan: planLines({
+      checked,
+      trials,
+      planned: planned.length,
+      recorded: planned.filter(judgment => scoreOf(judgment) !== undefined).length,
+      toRun: toRun.length,
+      again: toRun.filter(judgment => scoreOf(judgment) !== undefined).length,
+      jobs: options.jobs,
+    }),
+    dryRun: 'Dry run: no judgment was run, and nothing was written.',
+    noun: 'judgment',
+    refuse: () => {
+      if (read.missing.length > 0) throw new ConfigError(missingIssues(read.missing, options.suite))
+    },
+    execute: () => execute(io, {
+      checked,
+      scores,
+      records,
+      toRun,
+      jobs: options.jobs,
+      maxRunTokens: options.maxRunTokens,
+    }),
+    reports: () => writeReports(io, checked, trials, scores),
   })
-  await writeReports(io, checked, trials, scores)
-  return outcomeExit(io, outcome, options.maxRunTokens, 'judgment')
 }

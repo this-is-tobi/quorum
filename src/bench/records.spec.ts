@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { hiddenLabels } from '../core/sanitize.ts'
 import type { CoverageEntry, ReviewSource } from '../core/types.ts'
 import { judgment, record, RESULT, resultWith, RUN_SUITE, verdict } from '../testing/bench.ts'
-import { judgmentKey, parseJudgment, parseRecord, parseRunFile, recordLine, reviewKey } from './records.ts'
+import { configurationLabel, judgmentKey, parseJudgment, parseRecord, parseRunFile, recordLine, reviewKey } from './records.ts'
 import type { ResultRecord, RunFile } from './records.ts'
 
 const RECORD = record()
@@ -986,5 +986,14 @@ describe('the result of a record', () => {
     expect(Object.keys(parsed?.result.meta.profiles ?? {})).toEqual(['security'])
     expect(Object.getPrototypeOf(parsed?.result.meta.profiles)).toBe(Object.prototype)
     expect(Object.keys(parsed?.result.meta.profiles.security.providers.lenses ?? {})).toEqual(['reachability', 'impact', 'defenses'])
+  })
+})
+
+describe('configurationLabel', () => {
+  it('names a configuration by its number and its file\'s base name in one place', () => {
+    expect(configurationLabel(0, 'a.yaml')).toBe('configuration 1 (a.yaml)')
+    expect(configurationLabel(1, '/work/configs/b.yaml')).toBe('configuration 2 (b.yaml)')
+    expect(configurationLabel(2, 'x/a.yaml')).toBe('configuration 3 (a.yaml)')
+    expect(configurationLabel(0, undefined)).toBe('configuration 1')
   })
 })

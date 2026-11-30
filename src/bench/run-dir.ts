@@ -293,7 +293,11 @@ async function readInto(handle: FileHandle, chunk: Buffer, position: number): Pr
  *
  * @throws ConfigError as above; Error `results.jsonl: cannot be read (<code>)` when a read fails
  */
-export async function readRecords<R = ReviewRecord>(directory: string, visit: (record: R, line: number) => string | undefined, parse: (line: string) => R | undefined = parseRecord as (line: string) => R | undefined): Promise<RecordsRead> {
+export async function readRecords(directory: string, visit: (record: ReviewRecord, line: number) => string | undefined): Promise<RecordsRead>
+export async function readRecords<R>(directory: string, visit: (record: R, line: number) => string | undefined, parse: (line: string) => R | undefined): Promise<RecordsRead>
+export async function readRecords<R>(directory: string, visit: (record: R, line: number) => string | undefined, parse?: (line: string) => R | undefined): Promise<RecordsRead> {
+  // Without `parse` the overloads make `R` a review's record, which `parseRecord` reads.
+  const parseLine = parse ?? parseRecord as (line: string) => R | undefined
   const handle = await openResults(join(directory, RESULTS_FILE))
   if (handle === undefined) {
     return {
@@ -323,7 +327,7 @@ export async function readRecords<R = ReviewRecord>(directory: string, visit: (r
         if (length > MAX_RECORD_BYTES) throw tooLarge(lines)
         visitLine(pending.length === 0
           ? piece
-          : Buffer.concat([...pending, piece], length), lines, visit, parse)
+          : Buffer.concat([...pending, piece], length), lines, visit, parseLine)
         pending = []
         pendingBytes = 0
         validBytes = position + end + 1

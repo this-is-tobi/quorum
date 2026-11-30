@@ -152,10 +152,12 @@ function sortKeys(_key: string, value: unknown): unknown {
 /** What a fingerprint is of: a patch suite's configuration, whose review runs the finder and the panel, or a panel suite's, whose judgment runs the panel alone. */
 export type SuiteKind = 'patch' | 'panel'
 
-/** A panel suite's form of a configuration (see the header): what reaches a vote, and nothing of the finder. */
-function panelSettings(config: ResolvedConfig): string {
-  return JSON.stringify({
-    kind: 'panel',
+/**
+ * What both forms hold of a configuration's limits and what it reads: `concurrency`, `maxReviewTokens` and `reviewTimeoutMs` as the
+ * review applies them, defaults filled in, and `exclude` and `send` when the config lists any.
+ */
+function limitsForm(config: ResolvedConfig): Record<string, unknown> {
+  return {
     concurrency: config.concurrency ?? 'auto',
     maxReviewTokens: config.maxReviewTokens ?? DEFAULT_MAX_REVIEW_TOKENS,
     reviewTimeoutMs: config.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS,
@@ -165,6 +167,14 @@ function panelSettings(config: ResolvedConfig): string {
     ...config.send === undefined
       ? {}
       : { send: config.send },
+  }
+}
+
+/** A panel suite's form of a configuration (see the header): what reaches a vote, and nothing of the finder. */
+function panelSettings(config: ResolvedConfig): string {
+  return JSON.stringify({
+    kind: 'panel',
+    ...limitsForm(config),
     profiles: config.profiles.map(({ profile, voters }) => ({
       profile: panelProfileForm(profile),
       voters: votersForm(config, voters),
@@ -187,20 +197,12 @@ export function canonicalSettings(config: ResolvedConfig, kind: SuiteKind = 'pat
     voters: votersForm(config, voters),
   }))
   return JSON.stringify({
-    concurrency: config.concurrency ?? 'auto',
+    ...limitsForm(config),
     maxFindings: config.maxFindings ?? DEFAULT_MAX_FINDINGS,
     ...config.findingsCap === undefined
       ? {}
       : { findingsCap: config.findingsCap },
     partTokens: config.partTokens ?? DEFAULT_PART_TOKENS,
-    maxReviewTokens: config.maxReviewTokens ?? DEFAULT_MAX_REVIEW_TOKENS,
-    reviewTimeoutMs: config.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS,
-    ...config.exclude === undefined
-      ? {}
-      : { exclude: config.exclude },
-    ...config.send === undefined
-      ? {}
-      : { send: config.send },
     profiles,
   }, sortKeys)
 }

@@ -8,7 +8,7 @@ import type { ProfileBudgets } from '../core/budgets.ts'
 import type { Estimate, Quorum, ReviewSource } from '../core/types.ts'
 import { GitError } from '../git/run.ts'
 import { PANEL_SUITE, PATCHES, writePanelSuite, writeSuite } from '../testing/bench.ts'
-import { ARM_WORDS, ARMS, CaseMissingError, checkPanelCases, cloneDirectory, clonePlace, fetchesOf, givenOf, loadBenchSuite, readCommitOf } from './panel.ts'
+import { ARM_WORDS, ARMS, CaseMissingError, checkPanelCases, cloneDirectory, clonePlace, fetchesOf, givenOf, loadBenchSuite } from './panel.ts'
 import type { CaseChange, CaseReader, MissingCase, PanelCase, PanelConfiguration, PanelSuite } from './panel.ts'
 import { loadSuite } from './suite.ts'
 
@@ -454,12 +454,6 @@ describe('what a case hands the panel', () => {
     })
     expect(Object.hasOwn(givenOf(finding), 'rule')).toBe(false)
   })
-
-  it('reads the commit a source reads its documents from: a range\'s merge base, a path review\'s commit', () => {
-    expect(readCommitOf(RANGE_SOURCE)).toBe('1'.repeat(40))
-    expect(readCommitOf(PATHS_SOURCE)).toBe('3'.repeat(40))
-    expect(readCommitOf({ kind: 'diff' })).toBeUndefined()
-  })
 })
 
 describe('the two hashes', () => {
@@ -690,9 +684,9 @@ function readerOf(answers: Readonly<Record<string, CaseChange | Error>>): { read
 const READS = { t1: T1_CHANGE, f1: F1_CHANGE }
 
 /** A configuration that runs `profiles`, whose estimate passes unless it is given another. */
-function configuration(name: string, profiles: readonly string[] = ['security'], estimate: Quorum['estimate'] = vi.fn(() => ({}) as Estimate), send?: readonly string[]): PanelConfiguration {
+function configuration(path: string | undefined, profiles: readonly string[] = ['security'], estimate: Quorum['estimate'] = vi.fn(() => ({}) as Estimate), send?: readonly string[]): PanelConfiguration {
   return {
-    name,
+    path,
     send,
     quorum: {
       estimate,
@@ -886,6 +880,20 @@ describe('checkPanelCases', () => {
       `${FILE}: cases.1.finding.profile: names the profile "security", which configuration 2 (b.yaml) does not run`,
     ])
     expect(estimate).toHaveBeenCalledTimes(1)
+  })
+
+  it('names each configuration in its issues by its number and its file\'s base name, and by its number alone with no file', async () => {
+    const absent = new CaseMissingError('clone', { repo: REPOSITORY, commit: t1.commit, depth: 2 })
+    const issues = await issuesOf(checkPanelCases(suite, [t1], readerOf({ t1: absent }).reader, [
+      configuration('configs/a.yaml', ['reachability']),
+      configuration(undefined, ['reachability']),
+      configuration('/work/b.yaml', ['reachability']),
+    ], OPTIONS))
+    expect(issues).toEqual([
+      `${FILE}: cases.0.finding.profile: names the profile "security", which configuration 1 (a.yaml) does not run`,
+      `${FILE}: cases.0.finding.profile: names the profile "security", which configuration 2 does not run`,
+      `${FILE}: cases.0.finding.profile: names the profile "security", which configuration 3 (b.yaml) does not run`,
+    ])
   })
 
   it('keeps the larger depth of a repository and commit whichever case names it first', () => {
