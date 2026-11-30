@@ -126,4 +126,4 @@ A tracefile that is not read whole is a gap of each profile that reads test cove
 
 ## Next
 
-[Threat model](../30-security/10-threat-model.md) — the attacker, the assets, the residual risk stated plainly, the controls in place today, and what the panel's independence is worth.
+[Related code](./88-related-code.md) — the code of the repository outside the diff that a finding's cited row names, read at a commit quorum resolves: what is read and why it is off by default, the files never read, the bounds, and what it cannot do.

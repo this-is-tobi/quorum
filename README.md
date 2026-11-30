@@ -86,6 +86,7 @@ The report goes to stdout: the text report on a terminal, the JSON result on a p
 - [Reports for GitHub](./docs/20-using/80-reports.md) *- The summary, the Action's payload and SARIF, each from the public view, quorum report and a GitHub workflow*
 - [Scanner reports](./docs/20-using/85-scanner-reports.md) *- The SARIF logs and SonarQube responses a scan job wrote, read as data: the flags, the paths, what the panel sees, and the gaps*
 - [Test coverage](./docs/20-using/87-test-coverage.md) *- The lcov tracefile a test run wrote: what each changed line's state is, who receives it, and what a coverage report can never say*
+- [Related code](./docs/20-using/88-related-code.md) *- The code of the repository outside the diff that a finding's cited row names: what is read and why it is off by default, the commit it is read at, the files never read, the bounds, and what it cannot do*
 - [The MCP server](./docs/20-using/90-mcp.md) *- quorum mcp: the review tool an agent such as Claude Code calls, its gates, its limits and what it returns*
 
 *Security*

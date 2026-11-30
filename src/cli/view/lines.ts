@@ -9,8 +9,8 @@ import { CUT_ADVICE, downWords, lackWords } from '../../core/errors.ts'
 import type { PartOutcome } from '../../core/parts.ts'
 import { MAX_TIMEOUT_MS } from '../../core/ports.ts'
 import { inertLine } from '../../core/sanitize.ts'
-import type { Adaptation, CallFailure, LeftOutFile, QuorumEvent, UnusableReply } from '../../core/types.ts'
-import { documentLine, durationText, flagWhere, leftOutEntry, reportWords, ruleCountWords, tokenWords } from '../../report/lines.ts'
+import type { Adaptation, CallFailure, LeftOutFile, QuorumEvent, RelatedStart, UnusableReply } from '../../core/types.ts'
+import { documentLine, durationText, flagWhere, leftOutEntry, listed, reportWords, ruleCountWords, SHORT_COMMIT, tokenWords } from '../../report/lines.ts'
 import type { ReportView } from '../../report/view.ts'
 import { rangeWords, researchRuns, timeLeft } from './eta.ts'
 import type { ViewState } from './model.ts'
@@ -107,11 +107,42 @@ function progressLine(event: QuorumEvent, prefixed: boolean, view: ReportView): 
       return leftOutLine(event.files)
     case 'flag':
       return `flag: ${event.flag.code}${flagWhere(event.flag)} (${event.flag.detail})`
+    case 'run:start':
+      return event.relatedCode === undefined
+        ? undefined
+        : relatedStartWords(event.relatedCode)
     case 'run:end':
       return `${event.kept} kept, ${event.discarded} discarded, ${event.unreviewed} unreviewed by panel`
     default:
       return undefined
   }
+}
+
+/** How a review's source names the commit related code is read at, in a line. */
+const BASIS_WORDS: Readonly<Record<Extract<RelatedStart, { status: 'on' }>['basis'], string>> = {
+  'merge-base': 'the merge base',
+  head: 'HEAD',
+  commit: 'the reviewed commit',
+}
+
+/** Why a review reads no related code though it was asked to, in a line. */
+const NO_COMMIT_WORDS: Readonly<Record<Extract<RelatedStart, { status: 'off' }>['reason'], string>> = {
+  diff: 'a diff names no commit to read it at',
+  'no-commit-yet': 'the repository has no commit yet to read it at',
+}
+
+/**
+ * What a `run:start` event says of related code, before any call: the profiles' lenses that ask for it, each profile's in its order, with the commit it is
+ * read at and how the source names it, or, when no lens of the profiles that run asks, that none does; or the warning that the review reads none, and why.
+ * It holds a profile's and a lens's id, a commit's first characters and code words, and belongs to the whole review.
+ */
+function relatedStartWords(start: RelatedStart): string {
+  if (start.status === 'off') return `warning: related code: off for this review, since ${NO_COMMIT_WORDS[start.reason]}`
+  const at = `read at ${start.commit.slice(0, SHORT_COMMIT)}, ${BASIS_WORDS[start.basis]}`
+  const asking = Object.entries(start.lenses)
+  return asking.length === 0
+    ? `related code: on, ${at}, and no lens of the profiles that run asks for it`
+    : `related code: on for ${asking.map(([profile, lenses]) => `${profile}'s ${listed(lenses)}`).join('; ')}, ${at}`
 }
 
 /**

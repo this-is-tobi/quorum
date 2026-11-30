@@ -85,7 +85,7 @@ Only the lenses that ask are sent it, and not every voter of the profile. A text
 
 ### Related code in a lens
 
-A lens sets `relatedCode: true` to be given related code: the excerpts of the repository's code outside the diff that its finding's cited row names, which rules of code pick and no model chooses, read at a commit quorum resolves. The flag is the lens's, and the config's `relatedCode` is the switch that turns the reading on for the whole review ([The config](./20-configuration.md#a-config-file)), off when unset. With the switch off, a review sends, records and prints what it did before, whatever its lenses set, and no warning is earned for a flag while it is off.
+A lens sets `relatedCode: true` to be given related code: the excerpts of the repository's code outside the diff that its finding's cited row names, which rules of code pick and no model chooses, read at a commit quorum resolves. The flag is the lens's, and the config's `relatedCode` is the switch that turns the reading on for the whole review ([The config](./20-configuration.md#a-config-file)), off when unset. With the switch off, a review sends, records and prints what it did before, whatever its lenses set, and no warning is earned for a flag while it is off. What is read, at which commit and under which bounds: [Related code](./88-related-code.md).
 
 Four built-in lenses set it, the ones whose question rests on code the diff does not show:
 

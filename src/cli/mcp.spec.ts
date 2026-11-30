@@ -432,6 +432,22 @@ describe('quorum mcp', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('refuses a config that turns related code on, at launch, before it serves anything and with no call', async () => {
+    const fetchMock = stubModels({})
+    const config = write(directory(), 'q.yaml', `${CONFIG}relatedCode: true\n`)
+    const root = directory()
+    const git = fakeRepository(root)
+    const streams = streamIO({ cwd: root, git: git.seam })
+    const run = runMcp(streams.io, ['--config', config])
+    streams.input.end()
+    expect(await run).toBe(EXIT.usage)
+    expect(streams.lines()).toEqual([])
+    // The calling agent can write the commits related code would read, so the switch is refused wherever the config sets it.
+    expect(streams.stderr()).toBe('Error: relatedCode: quorum mcp reads no code of the repository, since its calling agent can write the commits it would read\n')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(git.calls).toEqual([])
+  })
+
   it.each<[string, string, string, (root: string, kept: string) => string]>([
     [
       'research prompt file',

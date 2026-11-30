@@ -102,8 +102,10 @@ export function selectCases<C extends { readonly id: string }>(cases: readonly C
  * `--config`, the usual resolution is the one configuration. The first that fails ends the run, after the
  * environment's warnings, since a deprecated or mistyped variable is often what caused the error. A configuration whose profile
  * lists a `{ repository }` document is refused with `refusal`, each at its entry: a bench case has no commit to read the file from.
+ * One that turns `relatedCode` on is refused with `related`, at `relatedCode`, when the caller gives one: a suite whose cases are patches
+ * names no commit to read related code at.
  */
-export async function loadConfigurations(io: CliIO, options: BenchOptions, refusal: string): Promise<LoadedConfiguration[]> {
+export async function loadConfigurations(io: CliIO, options: BenchOptions, refusal: string, related?: string): Promise<LoadedConfiguration[]> {
   const selection = options.profiles === undefined
     ? undefined
     : { ids: options.profiles, path: '--profile' }
@@ -121,6 +123,7 @@ export async function loadConfigurations(io: CliIO, options: BenchOptions, refus
       })
       const reads = config.profiles.flatMap(({ repository }) => repository)
       if (reads.length > 0) throw new ConfigError(reads.map(({ at }) => ({ path: at, message: refusal })))
+      if (related !== undefined && config.relatedCode === true) throw usageIssue('relatedCode', related)
       const quorum = await fromConfig(config, { env: io.env })
       loaded.push({
         path,

@@ -271,6 +271,26 @@ describe('quorum bench', () => {
     expect(existsSync(join(root, 'quorum-bench'))).toBe(false)
   })
 
+  it('refuses a patch suite\'s configuration that turns related code on, before any review', async () => {
+    writeFileSync(join(root, 'c.yaml'), `${config('m1')}relatedCode: true\n`)
+    const { code, stdout, stderr, fetch } = await bench([
+      'bench',
+      '-c',
+      'a.yaml',
+      '-c',
+      'c.yaml',
+      'demo',
+    ])
+    // A case is a patch, which names no commit to read related code at: the switch is refused where the configuration sets it, and nothing is run or written.
+    expect([code, stdout, stderr]).toEqual([
+      2,
+      '',
+      'Error: relatedCode: is on, and a patch suite\'s case is a patch, which names no commit to read related code at: turn it off in the configuration\n',
+    ])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(existsSync(join(root, 'quorum-bench'))).toBe(false)
+  })
+
   it('refuses two configurations that resolve to the same settings, naming both', async () => {
     const { code, stderr } = await bench(TWO, {
       env: { QUORUM_RESEARCH_MODEL: 'x', QUORUM_RESEARCH_CONTEXT_TOKENS: '131072' },

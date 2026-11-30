@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { HIDDEN_CLASS, inertLine } from '../../core/sanitize.ts'
-import type { ContextDocument, ContextReport, Estimate, LeftOutFile, Position, QuorumEvent } from '../../core/types.ts'
+import type { ContextDocument, ContextReport, Estimate, LeftOutFile, Position, QuorumEvent, RelatedStart } from '../../core/types.ts'
 import { durationText } from '../../report/lines.ts'
 import { resolvedConfig } from '../../testing/bench.ts'
 import { longReview, replay, slowResearch } from '../../testing/events.ts'
@@ -821,6 +821,78 @@ describe('renderEvent', () => {
       confidence: 'high',
       status: 'kept',
     })).toBeUndefined()
+  })
+
+  it.each<[string, RelatedStart | undefined, string | undefined]>([
+    [
+      'a profile\'s lenses in its order, with the commit and how the source names it',
+      {
+        status: 'on',
+        commit: 'a'.repeat(40),
+        basis: 'merge-base',
+        lenses: {
+          security: ['reachability', 'defenses'],
+        },
+      },
+      'related code: on for security\'s reachability and defenses, read at aaaaaaa, the merge base',
+    ],
+    [
+      'one lens, and the head of the local changes',
+      {
+        status: 'on',
+        commit: 'b'.repeat(40),
+        basis: 'head',
+        lenses: {
+          'code-review': ['real'],
+        },
+      },
+      'related code: on for code-review\'s real, read at bbbbbbb, HEAD',
+    ],
+    [
+      'each profile with a lens that asks, in the review\'s order, and a path review\'s commit',
+      {
+        status: 'on',
+        commit: 'c'.repeat(64),
+        basis: 'commit',
+        lenses: {
+          security: ['reachability', 'defenses'],
+          team: ['a', 'b', 'c'],
+          'code-review': ['real'],
+        },
+      },
+      'related code: on for security\'s reachability and defenses; team\'s a, b and c; code-review\'s real, read at ccccccc, the reviewed commit',
+    ],
+    [
+      'no lens that asks',
+      {
+        status: 'on',
+        commit: 'd'.repeat(40),
+        basis: 'merge-base',
+        lenses: {},
+      },
+      'related code: on, read at ddddddd, the merge base, and no lens of the profiles that run asks for it',
+    ],
+    [
+      'a diff, which names no commit, as a warning',
+      { status: 'off', reason: 'diff' },
+      'warning: related code: off for this review, since a diff names no commit to read it at',
+    ],
+    [
+      'local changes before a first commit, as a warning',
+      { status: 'off', reason: 'no-commit-yet' },
+      'warning: related code: off for this review, since the repository has no commit yet to read it at',
+    ],
+    ['nothing when the review has no related code to say', undefined, undefined],
+  ])('writes the start of a review\'s related code from its run:start event: %s', (_, relatedCode, line) => {
+    const event: QuorumEvent = {
+      ...started(['security']),
+      ...relatedCode === undefined
+        ? {}
+        : { relatedCode },
+    }
+    // The line is the review's, so no profile's prefix starts it.
+    expect(renderEvent(event)).toBe(line)
+    expect(renderEvent(event, true)).toBe(line)
   })
 
   it('prefixes a profile\'s lines, and never the flag or totals lines', () => {
