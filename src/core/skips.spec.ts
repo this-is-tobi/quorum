@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { SkipRule } from '../core/types.ts'
 import { isLfsPointer, isMinifiedContent, LFS_POINTER_BYTES, MINIFIED_LINE_AVERAGE, nameRule } from './skips.ts'
+import type { SkipRule } from './types.ts'
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
 

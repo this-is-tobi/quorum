@@ -1,4 +1,5 @@
 import { decodeQuoted } from '../core/diff.ts'
+import { isBinary } from '../core/skips.ts'
 import { utf8Length } from '../core/tokens.ts'
 
 /**
@@ -13,9 +14,6 @@ import { utf8Length } from '../core/tokens.ts'
 
 /** The most bytes of rows a hunk holds, line feeds included, a longer line aside, which goes alone in its hunk. */
 export const HUNK_BYTES = 4096
-
-/** How many leading bytes git looks at for a NUL to call a file binary. */
-export const BINARY_PROBE_BYTES = 8000
 
 /** The modes git gives a new file: a file, an executable, a link and a gitlink (a submodule's commit). */
 export type AddedMode = '100644' | '100755' | '120000' | '160000'
@@ -75,11 +73,6 @@ export function pathName(raw: Uint8Array): string {
   return quoted === undefined
     ? ASCII_DECODER.decode(raw)
     : decodeQuoted(quoted)
-}
-
-/** Whether git would call `content` binary: a NUL among its first `BINARY_PROBE_BYTES` bytes. */
-export function isBinary(content: Uint8Array): boolean {
-  return content.subarray(0, BINARY_PROBE_BYTES).includes(0)
 }
 
 /** A label of a header: the name behind `a/` or `b/`, the whole label quoted when any byte of the name needs it. */

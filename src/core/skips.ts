@@ -1,5 +1,5 @@
-import { isSecretName } from '../core/secrets.ts'
-import type { SkipRule } from '../core/types.ts'
+import { isSecretName } from './secrets.ts'
+import type { SkipRule } from './types.ts'
 
 /**
  * What a path review skips by default, as constants a source reads and no tree can change. The lists come
@@ -9,11 +9,22 @@ import type { SkipRule } from '../core/types.ts'
  * skips say. Nothing here reads a `.gitattributes`: a pull request writes it, and a tree can still shape a file
  * to match a rule, which is why each skip is listed and the flag reviews them all.
  *
+ * Related code reads the same rules (a file a path review skips is no file it reads), which is why they sit in the
+ * core.
+ *
  * @see ../../docs/20-using/15-sources.md#what-a-path-review-skips for what each rule takes and why.
  */
 
 /** The average line length, in bytes, above which a `.js`, `.mjs`, `.cjs` or `.css` file is minified: linguist's. */
 export const MINIFIED_LINE_AVERAGE = 110
+
+/** How many leading bytes git looks at for a NUL to call a file binary. */
+export const BINARY_PROBE_BYTES = 8000
+
+/** Whether git would call `content` binary: a NUL among its first `BINARY_PROBE_BYTES` bytes. */
+export function isBinary(content: Uint8Array): boolean {
+  return content.subarray(0, BINARY_PROBE_BYTES).includes(0)
+}
 
 /** A Git LFS pointer is shorter than this, in bytes. */
 export const LFS_POINTER_BYTES = 1024
