@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.17.0](https://github.com/this-is-tobi/quorum/compare/v0.16.0...v0.17.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* CoverageReason gains not-researched, which only a result of Quorum.judge holds, so a program that handles every reason handles one more, and the Quorum interface gains judge, which a program that implements it must add.
+
+### Features
+
+* add bench/findings, bench/bugs' 30 true findings and 23 false ones from quorum's own reviews ([c0949f3](https://github.com/this-is-tobi/quorum/commit/c0949f3fb6609f58d785f6e387d948c4fda32e98))
+* add Newcombe's paired interval and the sign test's mid-p to the bench's statistics ([ce1b6bc](https://github.com/this-is-tobi/quorum/commit/ce1b6bc399281fd6793edfdabbce07c6b7bfad18))
+* judge given findings with a profile's panel alone, through Quorum.judge ([6a4b2f0](https://github.com/this-is-tobi/quorum/commit/6a4b2f0392935ad2eba057804300c461e7433ab4))
+* key a panel suite's records by arm, and fingerprint its configurations by their panels ([a4561f8](https://github.com/this-is-tobi/quorum/commit/a4561f8a5bad039aea95f1784383a25868ed19c0))
+* read a panel case's change from a local clone, through the hardened git runner, never fetching ([24e0792](https://github.com/this-is-tobi/quorum/commit/24e0792decc8674dcb1a0ea7a574a3fa4ec94675))
+* read panel suites, whose cases are findings with known answers in a repository's history ([de2ff83](https://github.com/this-is-tobi/quorum/commit/de2ff83440de84f1cf9c58e90d6defb7d2840b43))
+* report a panel suite per arm, with paired lines, Newcombe's interval and the error correlation ([1309d15](https://github.com/this-is-tobi/quorum/commit/1309d15c708c3f644952310fcbe627fa30e06d90))
+* run a panel suite's judgments through the bench's runner, arm by arm ([cc1ce29](https://github.com/this-is-tobi/quorum/commit/cc1ce29985453c2e3aff93768d41adc8378ea70a))
+* run panel suites with quorum bench --clones, listing in a dry run what to fetch ([0f926e3](https://github.com/this-is-tobi/quorum/commit/0f926e34a1c8c2529557103b443f2f6bcd5c279a))
+* say in every report of a judge's result that the panel judged given findings, with no research ([1a77349](https://github.com/this-is-tobi/quorum/commit/1a773493764d2f5e77ab516dafe3d6cfa70dd6f6))
+
 ## [0.16.0](https://github.com/this-is-tobi/quorum/compare/v0.15.0...v0.16.0) (2026-11-28)
 
 
