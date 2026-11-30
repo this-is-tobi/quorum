@@ -456,10 +456,17 @@ function differenceText(measure: Measure, difference: number): string {
   }
 }
 
+/** A p-value after its `name`: `p = 0.0313` or `p < 0.0001`, and a mid-p, whose name carries no sign of equality, `mid-p 0.5000` or `mid-p < 0.0001`. */
+export function pValueText(value: number, name: 'p' | 'mid-p' = 'p'): string {
+  if (value < 0.0001) return `${name} < 0.0001`
+  const digits = value.toFixed(4)
+  return name === 'p'
+    ? `p = ${digits}`
+    : `${name} ${digits}`
+}
+
 export function pText(p: number): string {
-  return p < 0.0001
-    ? 'p < 0.0001'
-    : `p = ${p.toFixed(4)}`
+  return pValueText(p)
 }
 
 function rowText(summary: ConfigurationSummary): string {
@@ -495,6 +502,9 @@ export function comparisonLine(label: string, comparison: Pick<Comparison, 'diff
 function comparisonText(comparison: Comparison): string {
   return comparisonLine(`- ${comparison.configuration}, ${LABELS[comparison.measure]}`, comparison, value => differenceText(comparison.measure, value))
 }
+
+/** What opens the comparison lines of a report with several configurations: each line is its own test, so with several some resolve by chance. */
+export const COMPARISONS_SENTENCE = 'Each line pairs the cases both configurations scored and is its own exact sign test, so with several lines some can resolve by chance.'
 
 /** What follows the comparison lines when none resolved: that no difference is told from chance, and what would let a line resolve (`ALPHA` is 0.05, so six cases that differ one way are the least). */
 export const NONE_RESOLVED = 'No comparison resolved, so no difference above is told from chance: a sign test needs at least 6 cases that differ, all one way, so more cases give it more to count, and more trials steady each case\'s score.'
@@ -690,7 +700,7 @@ export function reportMarkdown(report: Report): string {
     lines.push(
       '## Comparisons with the reference',
       '',
-      'Each line pairs the cases both configurations scored and is its own exact sign test, so with several lines some can resolve by chance.',
+      COMPARISONS_SENTENCE,
       '',
       ...report.comparisons.map(comparisonText),
       '',

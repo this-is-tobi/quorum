@@ -1758,6 +1758,47 @@ describe('related code in the votes', () => {
     expect(nowhere.code).toMatchObject({ excerpts: [], none: 'no-row' })
   })
 
+  it('works out the pick of a review for the same finding, the sections an exclude leaves out as the review leaves them', async () => {
+    // A file the change adds defines `safeJoin` too: the change defines it, unless the exclude leaves that section out, so the picks differ by the exclude.
+    const other = diffOf('vendor/other.ts', 1, [
+      '+export function safeJoin(base: string): string {',
+      '+  return base',
+      '+}',
+    ])
+    const diff = `${DIFF}\n${other}`
+    const reader = memoryReader(FILES, COMMIT)
+    const finding = { file: reported.file, line: reported.line }
+    const picks: string[][] = []
+    for (const exclude of [
+      undefined,
+      ['vendor/**'],
+    ]) {
+      const picked = await relatedCodeOf({ diff, source: SOURCE, finding }, {
+        reader,
+        ...exclude === undefined
+          ? {}
+          : { exclude },
+      })
+      const reviewed = await run(securityAsks, {
+        diff,
+        reader,
+        quorum: exclude === undefined
+          ? {}
+          : { exclude },
+      })
+      // The review records the pick's excerpts and counts, and the excerpts no vote had the room for, which none lacks.
+      expect(reviewed.result.kept[0].relatedCode).toEqual({
+        excerpts: picked.code.excerpts,
+        dropped: { ...picked.code.dropped, overRoom: 0 },
+      })
+      picks.push(picked.excerpts.map(excerpt => `${excerpt.kind} ${excerpt.name}`))
+    }
+    expect(picks).toEqual([
+      ['caller serve'],
+      ['definition safeJoin', 'caller serve'],
+    ])
+  })
+
   it('gives a finding none, as stopped, when the interrupt ends its lookup, and rethrows an abort', async () => {
     const memory = memoryReader(FILES, COMMIT)
     const waiting = (started: () => void): RelatedCodeReader => ({

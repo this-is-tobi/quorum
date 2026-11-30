@@ -1446,6 +1446,25 @@ describe('selectRelated', () => {
       const selection = selectRelated(scopeOf(body), asked([], 'fetchValue'), hitsOf(['fetchValue', hits]))
       expect(selection.candidates.map(candidate => candidate.path)).toEqual(['src/a/near.ts', 'lib/far.ts'])
     })
+
+    it('reads no row over the row cap as call-shaped, so a hostile row costs no more than its length', () => {
+      // A reader of a program's own may answer rows no 1000-byte cap held: a long run of the name and an angle bracket would cost time quadratic in its length.
+      const hostile = 'fetchValue<'.repeat(6000)
+      const hits = [
+        hit('src/b/use.ts', 3, hostile),
+        hit('src/b/use.ts', 8, '  return fetchValue(key)'),
+        hit('src/c/use.ts', 1, `  return fetchValue(key)${' '.repeat(MAX_ROW_LENGTH)}`),
+        hit('src/c/use.ts', 5, '  return fetchValue(other)'),
+      ]
+      const started = performance.now()
+      const selection = selectRelated(scopeOf(body), asked([], 'fetchValue'), hitsOf(['fetchValue', hits]))
+      expect(performance.now() - started).toBeLessThan(250)
+      // A row over the cap is no call-shaped row, a call among them: each file ranks its short call first.
+      expect(selection.candidates.map(candidate => [candidate.path, candidate.line])).toEqual([
+        ['src/b/use.ts', 8],
+        ['src/c/use.ts', 5],
+      ])
+    })
   })
 })
 

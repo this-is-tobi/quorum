@@ -752,22 +752,35 @@ It leaves out whatever only the finder reads: the research provider, the researc
 
 ### Reading a panel report
 
-A panel report is written as `report.md`, with the same numbers as `report.json`, and read as [the report of a patch run](#reading-the-report) is: the counts and the two hashes first, then each configuration's arms in one table, the arms paired, the configurations compared when there are several, and the lenses' error correlation. A run re-scored since it began has the one more line a patch run has ([Re-scoring](#re-scoring)), which says its judgments, of the same findings, are scored under the scoring hash above: the review hash, which holds what a judgment reads, did not move. This excerpt is made up, to show the shape, and no run produced it: five cases, three true and two false, one trial.
+A panel report is written as `report.md`, with the same numbers as `report.json`, and read as [the report of a patch run](#reading-the-report) is: the counts and the two hashes first, then each configuration's arms in one table, the arms paired, the related code the `on` arm was given, the configurations compared when there are several, and the lenses' error correlation. A run re-scored since it began has the one more line a patch run has ([Re-scoring](#re-scoring)), which says its judgments, of the same findings, are scored under the scoring hash above: the review hash, which holds what a judgment reads, did not move. This excerpt is made up, to show the shape, and no run produced it: five cases, three true and two false, one trial, one configuration. The counts are those of a run in which `on` clears the false finding it was given related code for and loses a true one, and the lines of `## Paired arms` and `## Related code` are written the way the report writes them; the interval of a line is left out here, as `[..]`:
 
 ```text
 # quorum bench: findings
 
-quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms off and off again.
+quorum <version>; a panel suite of 3 true findings and 2 false ones; trial 1; arms off, off again and on.
 
 | Configuration | Arm | Judgments | True kept | False kept | Unreviewed | Incomplete | Tokens per judgment, median / total | Latency, p50 / p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | off | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |
-| 1 | off again | 5 of 5 | 33.3% [6.1%, 79.2%] over 3 cases | 100.0% [34.2%, 100.0%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |
+| 1 | off again | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |
+| 1 | on | 5 of 5 | 33.3% [6.1%, 79.2%] over 3 cases | 0.0% [0.0%, 65.8%] over 2 cases | 0 | 0 | 140 / 700 | 1.2 s / 1.4 s | $0.0070 |
 
 ## Paired arms
 
-- 1, off again against off, true findings: -33.3 points [-71.8, +31.6]; 1 lost, 0 gained, 2 tied; p = 1.0000, mid-p 0.5000
-- 1, off again against off, false findings: +50.0 points [-27.3, +90.5]; 0 cleared, 1 newly kept, 1 tied; p = 1.0000, mid-p 0.5000
+- 1, off again against off, true findings: 0.0 points [..]; 0 lost, 0 gained, 3 tied; p = 1.0000, mid-p 1.0000
+- 1, off again against off, false findings: 0.0 points [..]; 0 cleared, 0 newly kept, 2 tied; p = 1.0000, mid-p 1.0000
+- 1, on against off, true findings: -33.3 points [..]; 1 lost, 0 gained, 2 tied; p = 1.0000, mid-p 0.5000
+- 1, on against off, false findings: -50.0 points [..]; 1 cleared, 0 newly kept, 1 tied; p = 1.0000, mid-p 0.5000
+- 1, on against off, true findings, given related code: -50.0 points [..]; 1 lost, 0 gained, 1 tied; p = 1.0000, mid-p 0.5000
+- 1, on against off, false findings, given related code: -100.0 points [..]; 1 cleared, 0 newly kept, 0 tied; p = 1.0000, mid-p 0.5000
+
+## Related code
+
+The related code was picked by the rules 0123456789ab, at their starting values, which were written from measurements on quorum's own TypeScript, the repository of these false cases, and checked unchanged on them by a dry run before the first run of the on arm: read this recall as optimistic.
+
+- 1, retrieval recall: 1 of 2 false cases, 1 of 2 locations; 0 refuted by no code, 0 in the change
+- 1, given related code: 3 of 5 cases, 2 true and 1 false
+- 1, discards that quote related code: 2 of 6 discards by a vote that was shown related code
 ```
 
 **The table** has a row for each configuration and each arm. A judgment is a case, a trial and an arm, and the columns are the patch table's, with the rates the panel's own:
@@ -785,11 +798,26 @@ quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms 
 
 **Why an unreviewed judgment is left out.** Its verdict is neither a keep nor a discard, so counting it either way would move a rate by an answer the panel never gave. It is left out of its case's score, and the case scores over its other trials. It shows in the Unreviewed and Incomplete columns, and a case with no counted trial in an arm is left out of that arm's rates and of the pairs that arm is in.
 
-**The paired lines.** For each configuration, one line for the true findings and one for the false ones sets `off again` against `off` on the cases both arms scored:
+**The paired lines.** For each configuration, one line for the true findings and one for the false ones sets `off again` against `off` on the cases both arms scored, and two more pairs of lines set `on` against `off`, as **On against off**, below, says:
 
-- **The difference** is `off again`'s rate less `off`'s, in points, with the 95% interval beside it.
+- **The difference** is the compared arm's rate less the reference's, in points, with the 95% interval beside it.
 - **The counts** are the cases whose score fell, rose or tied. For true findings a case that fell is **lost**, and one that rose **gained**; for false findings a case that fell is **cleared**, and one that rose **newly kept**. A rate can move with no case moving much, so the counts say how many cases it moved on.
 - **p** is the exact two-sided sign test over the cases that moved, ties left out. **mid-p** is that p less the probability of the split observed, so it is never above the p and is the less conservative of the two. With few cases that moved the exact p cannot go low: one case that moved gives p = 1.0000 and mid-p 0.5000, so the mid-p is written beside it, to say how the split stands. Neither is a verdict by itself, and a line with no case scored in both arms reads `no case scored in both arms`.
+
+**On against off.** `on` is the panel with related code, and `off` the panel as it is, so these are the lines that measure the change. There are four of them for each configuration, each with the counts, the p and the mid-p above:
+
+- **On every case,** one line for the true findings and one for the false ones, over the cases both arms scored. A true finding the panel stops keeping is **lost**, and a false one it stops keeping is **cleared**.
+- **On the common subset,** the same two lines, with `, given related code` after `findings`, over the cases whose `on` judgment gave the finding related code: a vote of a lens that asks carried an excerpt in a recorded trial. A case the rules found nothing for, or whose excerpts no vote had the room for, reads as `off` in `on`, and a line over every case counts it as a tie, which dilutes the effect of the cases that were given some. The subset leaves them out. It reads `no case scored in both arms` when no case was given any, and it is the line to read for what related code does where it is given, as the line over every case is the one to read for what turning it on does to a suite.
+
+Neither is read alone: `off again against off` is the noise floor, how far the same lines move when nothing changed, and an effect of `on` is one that clears it.
+
+**The related code.** `## Related code` follows the paired lines when a configuration's `on` judgments hold related code, which is when a profile of its cases has a lens that asks, and gives, for each configuration, three lines, each counting what the third arm did:
+
+- **Retrieval recall** counts the false cases whose `refutedBy` names a location outside the change, and how many of them an excerpt a vote of a lens that asks was shown overlaps, by the cases and by the locations: `1 of 2 false cases, 1 of 2 locations`. A case that names no refuting code is `refuted by no code`, and one whose every location is in the change, which the related code never reads (the cited file of a paths case, the touched files of a range case), is `in the change`, each counted apart and in neither number. It is worked out from the excerpts' places, never their text, and a case counts once however many trials it has, as reached when any trial's votes were shown an excerpt that reached.
+- **Given related code** counts the cases judged with related code, and the cases a vote of a lens that asks was given an excerpt for, by the case's label: `3 of 5 cases, 2 true and 1 false`. The cases whose profile has no lens that asks hold none, and are in no count.
+- **Discards that quote related code** counts the discarding votes of the `on` arm that carried an excerpt, over every trial, and those of them whose reasoning repeats a code row of an excerpt the vote carried: a row of at least 16 characters with a letter, header and marker rows never counted. A discarding vote of a lens that asks and was shown nothing could quote no row, so it is in neither number, and the share is over the votes that could. It is found by code, printed nowhere, and kept in the result as a fact about the reasoning, which `report.json` does not hold: it says how often a refutation already rests on what the vote was shown.
+
+The section opens with the version of the rules that picked the related code, the first 12 hex digits of `relatedRules`, and where those rules come from. **A recall on the `findings` suite may read as optimistic:** the rules ship at their starting values, which were written from measurements on quorum's own TypeScript, the repository the false cases of `findings` come from, and checked unchanged on them by a dry run before the first `on` run. So on that suite the report says to read the recall as optimistic, and on any other suite it says the rules are their starting values and no case of that suite set them, so its recall is a measure of the rules as they were written ([Tuning the rules](#tuning-the-rules)).
 
 **The noise floor.** `off again` judges each finding twice with nothing changed, so its lines are the panel's own noise: how far a rate moves by chance alone. A change to the panel is an effect only where it moves a rate by more than that, and its interval clears the floor's. **An interval that holds 0** is one whose range of differences includes no difference at all: the cases do not tell the change from none. A floor whose every case tied still has a width, `0.0 points [-65.8, +65.8]` over two cases, and never `[0.0, 0.0]`: with nothing seen to move, two cases are too few to rule a large difference out. It narrows with more cases.
 
@@ -808,12 +836,43 @@ quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms 
 | `kind` | `panel`: a patch report's `report.json` has no `kind` |
 | `suite`, `quorum`, `reviewHash`, `scoringHash`, `firstScoringHash`, `trials` | As a patch report's |
 | `arms` | The arms of the run, by code word: `off`, `off-again`, `on` |
+| `relatedRules` | The version of the rules that picked the related code of the run's records, the digest whose first 12 hex digits `## Related code` names |
 | `trueCases`, `falseCases` | The selected cases of each label |
-| `configurations` | Each configuration's `index`, `path` and `arms`: for each arm its `arm`, `judgments`, `planned`, `trueKept` and `falseKept` (each `{ value, low, high, cases }`, or `null`), `unreviewed`, `incomplete`, `tokens`, `latencyMs` and `costUsd` |
-| `paired` | The paired lines: `configuration`, `compared`, `reference`, `label`, `cases`, `difference`, `low`, `high` (`null` with no case), `lower`, `higher`, `tied`, `p` and `midP` |
+| `configurations` | Each configuration's `index`, `path`, `arms` and `relatedCode`. For each arm: `arm`, `judgments`, `planned`, `trueKept` and `falseKept` (each `{ value, low, high, cases }`, or `null`), `unreviewed`, `incomplete`, `tokens`, `latencyMs` and `costUsd`. `relatedCode` is `null` when no `on` judgment holds related code, else `{ retrieval, given, discards }`: `retrieval` is `{ eligible, reached, locations, reachedLocations, noCode, inChange }`, `given` is `{ cases, trueCases, falseCases }` (the cases given an excerpt are `trueCases` plus `falseCases`, of the `cases` judged) and `discards` is `{ flagged, quoting }`, the discarding votes that carried an excerpt and those of them that quote one |
+| `paired` | The paired lines: `configuration`, `compared`, `reference`, `subset` (`given` for a line over the common subset, and absent for a line over every case), `label`, `cases`, `difference`, `low`, `high` (`null` with no case), `lower`, `higher`, `tied`, `p` and `midP` |
 | `comparisons` | The comparisons with the reference: `configuration`, `arm`, `measure` (`true-kept` or `false-kept`), `difference`, `better`, `worse`, `tied`, `p` and `resolved` |
-| `cases` | Each case's `id` and `label`, and for each configuration its score in each arm by code word, `{ recorded, counted, kept, incomplete, tokens }`, or `null` for an arm with no judgment: the inputs of every line |
+| `cases` | Each case's `id` and `label`, and for each configuration its score in each arm by code word, `{ recorded, counted, kept, incomplete, tokens }`, or `null` for an arm with no judgment: the inputs of every line. An `on` score of a case whose profile has a lens that asks also holds `given`, whether a recorded trial's votes carried an excerpt, and, for a false case with a refutation outside the change, `reached` |
 | `independence` | For each configuration and arm: `configuration`, `arm`, `findings`, `pairs`, `meanPhi`, `lenses` and `effectiveVotes` |
+
+### Tuning the rules
+
+The rules that pick related code, which names of the cited row to look up, which patterns read a definition or a function, and the starting values that cap them ([What the rules read](./88-related-code.md#what-the-rules-read)), were written from measurements on TypeScript, and the other languages' patterns are pinned by fixtures and not yet measured. A suite's false cases measure them for free: each says in `refutedBy` where code that the change does not show refutes the finding, so whether the related code reaches that code needs no model, and the dry run computes it.
+
+**The dry run on the false cases** shows each one, reached or not, and what it was shown, so the rules can be read against the cases before any judgment is paid for:
+
+```bash
+quorum bench --dry-run --clones clones -c a.yaml --case path-join-checked --case upload-name-checked findings
+```
+
+```text
+Retrieval recall, with no model, at each configuration's budgets:
+  configuration 1 (a.yaml): 1 of 2 false cases reached, 1 of 2 locations; 0 refuted by no code, 0 in the change
+    path-join-checked: reached src/lib/paths.ts:9-31; shown src/lib/paths.ts:9-31, the definition of safeJoin; src/api/routes.ts:24-31, a caller of serve; left out 1 name the change defines
+    upload-name-checked: not reached; shown src/api/routes.ts:118-125, a caller of serve; left out 2 names too common, 1 excerpt past a vote's room
+```
+
+Read each case as the rules' pick against the code that refutes the claim:
+
+- **Reached** says an excerpt overlaps a refuting location, which only shows the code was there. Read the rest of the line for what else the votes would be shown: a caller that lands on the call, and not on an import or a reference, is the rules working, and a line of callers that are not calls says the climb to the function around the cited row, or the ranking of its call sites, is the thing to look at.
+- **Not reached** with what it was shown says what took the place of the refutation: the definitions or callers that ranked first. A refutation in a test file, a vendored file, a file over 1 MiB or a language the table does not know is never read by design ([The files never read](./88-related-code.md#the-files-never-read)), and those cases are not a rule to fix.
+- **Left out**, after what was shown, gives the counts the rules left out beside it, in the same words: `1 name the change defines`, `2 names too common`, `1 excerpt past a finding's 4 definitions and 3 callers`, `1 excerpt past a vote's room`. It is where a near miss reads: a refutation that was found and cut by a cap or by a vote's room points at that starting value, and a line with no `left out` part had nothing left out.
+- **Shown nothing** gives the reasons the rules counted, in the words of a finding's line under a review: `its file is one related code does not read`, `2 names too common`, `no function around the cited row`, `its lookup failed`, `1 excerpt past a vote's room`.
+
+A configuration's budget is the one its estimate gives the lenses that ask, the largest of them. The estimate bounds a vote on the largest section and the longest finding, so a run can show a vote more than the dry run does and never less, and the dry run's recall is a lower bound of the run's. A voter whose room is smaller than the largest is shown less than the line says.
+
+**A change of the rules moves their version.** A starting value or a pattern is code, and the version is a digest of the language table and the starting values, so a change shows as another `relatedRules` in the report and as another panel fingerprint for every configuration: a run directory made under one version refuses the other (`--config: the settings of a.yaml changed since the run began: name a new --out`), and the `on` records of two rule sets never mix. A tuned rule is therefore a new run of the `on` arm, and the `off` arms of the old one are not reused with it.
+
+**The rules freeze before the first `on` run.** Tuning on the false cases is the only tuning there is, done once, with the dry run, before anything is judged; the measurement then runs on rules that no longer move. The dry run on `bench/findings`' false cases ran before the first `on` run and changed nothing, so the rules ship at their starting values, which were written from measurements on quorum's own TypeScript, the repository those cases come from. A recall on those cases may read as optimistic for that reason, though no rule was fitted to them, and the report says so; on a suite of your own it measures the rules as they were. Tuning a rule after a run to raise the recall of the next one is fitting the measurement, and the version says it happened.
 
 ### Clones
 
@@ -920,6 +979,11 @@ Configurations:
 Arms: off, off again, on
 Trials: 3
 Judgments: 54 planned, 0 recorded, 54 to run, at most 1 at a time
+Retrieval recall, with no model, at each configuration's budgets:
+  configuration 1 (a.yaml): 1 of 1 false case reached, 1 of 1 location; 0 refuted by no code, 0 in the change
+    path-join-checked: reached src/lib/paths.ts:9-31; shown src/lib/paths.ts:9-31, the definition of safeJoin; left out 1 name the change defines
+  configuration 2 (b.yaml): 1 of 1 false case reached, 1 of 1 location; 0 refuted by no code, 0 in the change
+    path-join-checked: reached src/lib/paths.ts:9-31; shown src/lib/paths.ts:9-31, the definition of safeJoin; left out 1 name the change defines
 Run directory: quorum-bench/findings
 Dry run: no judgment was run, and nothing was written.
 ```
@@ -931,7 +995,9 @@ quorum bench --dry-run --clones clones findings | sh fetch-clones.sh clones
 quorum bench --clones clones findings
 ```
 
-**A run** prints the same plan on stderr, then a line for each judgment that finishes, counted against the judgments it has to run, then the Markdown report on stdout, which it also writes as `report.md` and `report.json` in the run directory ([Reading a panel report](#reading-a-panel-report)):
+**The retrieval lines** are the dry run's measure of how far the rules reach, worked out with no model, after the `Judgments:` line and, when it is there, the `Scoring:` line. For each configuration, with the rules and the budgets a run would give it, they say how many false cases the related code a vote of a lens that asks would be shown reaches, by the cases and by the locations of their `refutedBy`, and count apart the false cases that name no refuting code and those refuted by code in the change, which the related code never reads. Under a configuration's line, the dry run alone adds a line for each case that can be reached: `reached` with the locations that were, or `not reached`, and, for both, every excerpt it was shown, a caller as well as a definition, each with its place and the name it answers, then `left out` with the counts the rules left out beside them when there are any, or `shown nothing` with the reasons the rules gave. The budget is the estimate's for the case's profile, the largest of its lenses that ask: a run can show a vote more than the dry run does and never less, so the dry run's recall is a lower bound of the run's, and a voter whose room is smaller than the largest is shown less than the line says. A selection that holds no false case with a refutation outside the change has no such line, and nor does `--report-only`, which reads no clone. [Tuning the rules](#tuning-the-rules) says what to read in them.
+
+**A run** prints the same plan on stderr, with each configuration's retrieval line and no line for a case, then a line for each judgment that finishes, counted against the judgments it has to run, then the Markdown report on stdout, which it also writes as `report.md` and `report.json` in the run directory ([Reading a panel report](#reading-a-panel-report)):
 
 ```text
 [1/54] trial 1, case exec-shell, configuration 1 (a.yaml), arm off: a true finding, kept by 3 of 3 lenses; 41s

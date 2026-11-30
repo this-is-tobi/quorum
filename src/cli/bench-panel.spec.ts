@@ -186,6 +186,9 @@ describe('quorum bench --clones, the plan', () => {
       'Arms: off, off again, on',
       'Trials: 1',
       'Judgments: 6 planned, 0 recorded, 6 to run, at most 1 at a time',
+      'Retrieval recall, with no model, at each configuration\'s budgets:',
+      '  configuration 1 (a.yaml): 1 of 1 false case reached, 1 of 1 location; 0 refuted by no code, 0 in the change',
+      '    f1: reached src/lib.js:1-3; shown src/lib.js:1-3, the definition of clean; left out 1 name the change defines',
       'Run directory: quorum-bench/demo',
       'Dry run: no judgment was run, and nothing was written.',
       '',
@@ -193,6 +196,136 @@ describe('quorum bench --clones, the plan', () => {
     expect(stderr).toBe('')
     expect(fetch).not.toHaveBeenCalled()
     expect(existsSync(join(root, 'quorum-bench'))).toBe(false)
+  })
+
+  it('prints retrieval recall in a dry run, each case reached or not with what it was shown', async () => {
+    const { code, stdout, stderr, fetch } = await bench([
+      ...RUN.slice(0, -1),
+      '--dry-run',
+      'demo',
+    ])
+    expect(code).toBe(0)
+    expect(stdout).toContain([
+      'Judgments: 6 planned, 0 recorded, 6 to run, at most 1 at a time',
+      'Retrieval recall, with no model, at each configuration\'s budgets:',
+      '  configuration 1 (a.yaml): 1 of 1 false case reached, 1 of 1 location; 0 refuted by no code, 0 in the change',
+      '    f1: reached src/lib.js:1-3',
+    ].join('\n'))
+    expect(stderr).toBe('')
+    // No model is asked for it, and nothing is written.
+    expect(fetch).not.toHaveBeenCalled()
+    expect(existsSync(join(root, 'quorum-bench'))).toBe(false)
+  })
+
+  it('prints one retrieval line per configuration in a run\'s plan', async () => {
+    const { code, stderr } = await bench([
+      'bench',
+      '-c',
+      'a.yaml',
+      '-c',
+      'b.yaml',
+      '--clones',
+      'clones',
+      'demo',
+    ])
+    expect(code).toBe(0)
+    expect(stderr).toContain([
+      'Judgments: 12 planned, 0 recorded, 12 to run, at most 1 at a time',
+      'Retrieval recall, with no model, at each configuration\'s budgets:',
+      '  configuration 1 (a.yaml): 1 of 1 false case reached, 1 of 1 location; 0 refuted by no code, 0 in the change',
+      '  configuration 2 (b.yaml): 1 of 1 false case reached, 1 of 1 location; 0 refuted by no code, 0 in the change',
+      'Run directory: quorum-bench/demo',
+      '',
+    ].join('\n'))
+    // A case's own line is the dry run's.
+    expect(stderr).not.toContain('    f1:')
+  })
+
+  it('says, for each case not reached, what it was shown, and counts a case with no refutation and one refuted in the change apart', async () => {
+    const refuted = (id: string, refutedBy?: object[]): object => ({
+      ...cases.f1,
+      id,
+      ...refutedBy === undefined
+        ? { refutedBy: undefined }
+        : { refutedBy },
+    })
+    writeDemo([
+      cases.t1,
+      cases.f1,
+      // Test files are no related code: the definition of clean is shown, and the refutation is not it.
+      refuted('f2', [
+        { file: 'src/app.test.js', start: 1, end: 2 },
+      ]),
+      refuted('f3'),
+      // The cited file is the change's own, and left to the diff.
+      refuted('f4', [
+        { file: 'src/app.js', start: 1, end: 2 },
+      ]),
+    ])
+    const { code, stdout } = await bench([
+      ...RUN.slice(0, -1),
+      '--dry-run',
+      'demo',
+    ])
+    expect(code).toBe(0)
+    expect(stdout).toContain([
+      'Retrieval recall, with no model, at each configuration\'s budgets:',
+      '  configuration 1 (a.yaml): 1 of 2 false cases reached, 1 of 2 locations; 1 refuted by no code, 1 in the change',
+      '    f1: reached src/lib.js:1-3; shown src/lib.js:1-3, the definition of clean; left out 1 name the change defines',
+      '    f2: not reached; shown src/lib.js:1-3, the definition of clean; left out 1 name the change defines',
+      'Run directory: quorum-bench/demo',
+    ].join('\n'))
+  })
+
+  it('says what a case was shown when nothing was, and why', async () => {
+    // The configuration leaves src/lib.js out, so the definition of clean is no excerpt; the only other name with a definition is path, which the change's own file defines.
+    writeFileSync(join(root, 'a.yaml'), config('m1', 'exclude:\n  - src/lib.js\n'))
+    const { code, stdout } = await bench([
+      ...RUN.slice(0, -1),
+      '--dry-run',
+      'demo',
+    ])
+    expect(code).toBe(0)
+    expect(stdout).toContain([
+      'Retrieval recall, with no model, at each configuration\'s budgets:',
+      '  configuration 1 (a.yaml): 0 of 1 false case reached, 0 of 1 location; 0 refuted by no code, 0 in the change',
+      '    f1: not reached; shown nothing (1 name the change defines)',
+      'Run directory: quorum-bench/demo',
+    ].join('\n'))
+  })
+
+  it('says, for a case that was shown something, what the rules left out beside it', async () => {
+    // The change's own file defines path, so the rules leave that name to the diff and show only the definition of clean.
+    const { code, stdout } = await bench([
+      ...RUN.slice(0, -1),
+      '--dry-run',
+      'demo',
+    ])
+    expect(code).toBe(0)
+    expect(stdout).toContain('    f1: reached src/lib.js:1-3; shown src/lib.js:1-3, the definition of clean; left out 1 name the change defines\n')
+  })
+
+  it('prints no retrieval line for a selection that holds no false case with a refutation, nor for --report-only', async () => {
+    const only = await bench([
+      ...RUN.slice(0, -1),
+      '--dry-run',
+      '--case',
+      't1',
+      'demo',
+    ])
+    expect(only.code).toBe(0)
+    expect(only.stdout).not.toContain('Retrieval recall')
+    expect((await bench(RUN)).code).toBe(0)
+    const report = await bench([
+      'bench',
+      '-c',
+      'a.yaml',
+      '--report-only',
+      'demo',
+    ])
+    expect(report.code).toBe(0)
+    expect(report.stderr).toContain('Judgments: 6 planned, 6 recorded, 0 to run, at most 1 at a time\n')
+    expect(report.stderr).not.toContain('Retrieval recall')
   })
 
   it('names the reference of several configurations, and the panel of each', async () => {
@@ -466,6 +599,8 @@ describe('quorum bench --clones, a run', () => {
       'Arms: off, off again, on',
       'Trials: 1',
       'Judgments: 6 planned, 0 recorded, 6 to run, at most 1 at a time',
+      'Retrieval recall, with no model, at each configuration\'s budgets:',
+      '  configuration 1 (a.yaml): 1 of 1 false case reached, 1 of 1 location; 0 refuted by no code, 0 in the change',
       'Run directory: quorum-bench/demo',
       '[1/6] ',
     ].join('\n'))).toBe(true)
@@ -532,6 +667,56 @@ describe('quorum bench --clones, a run', () => {
       expect(again.toSorted()).toEqual(off.toSorted())
       expect(on.filter(body => off.includes(body))).toHaveLength(1)
     }
+  })
+
+  it('reports on against off, retrieval recall and the discards that quote related code, from the records of a run', async () => {
+    const quoted = 'return name.replaceAll(\'..\', \'\')'
+    // The panel keeps every finding it reads as it is and discards each whose vote holds related code, the lens that checks elsewhere quoting a row of it.
+    const models = {
+      m1: {
+        decide: ({ system, user }: { readonly system: string, readonly user: string }) => user.includes('<untrusted-related-code-')
+          ? {
+              keep: false,
+              reasoning: system.includes('Do existing checks elsewhere')
+                ? `The code holds ${quoted}, which cleans the name.`
+                : 'The code shows a check.',
+            }
+          : { keep: true, reasoning: 'r' },
+      },
+    }
+    const { code, stdout } = await bench(RUN, { models })
+    expect(code).toBe(0)
+    const report = stdout.split('\n')
+    expect(report).toContainEqual(expect.stringMatching(/^- 1, on against off, true findings: -100\.0 points \[-100\.0, \+\d+\.\d\]; 1 lost, 0 gained, 0 tied; p = 1\.0000, mid-p 0\.5000$/))
+    expect(report).toContainEqual(expect.stringMatching(/^- 1, on against off, false findings: -100\.0 points \[-100\.0, \+\d+\.\d\]; 1 cleared, 0 newly kept, 0 tied; p = 1\.0000, mid-p 0\.5000$/))
+    expect(report).toContainEqual(expect.stringMatching(/^- 1, on against off, false findings, given related code: -100\.0 points \[-100\.0, \+\d+\.\d\]; 1 cleared, 0 newly kept, 0 tied; p = 1\.0000, mid-p 0\.5000$/))
+    expect(stdout).toContain('\n## Related code\n\nThe related code was picked by the rules ')
+    expect(report).toContain('- 1, retrieval recall: 1 of 1 false case, 1 of 1 location; 0 refuted by no code, 0 in the change')
+    expect(report).toContain('- 1, given related code: 2 of 2 cases, 1 true and 1 false')
+    expect(report).toContain('- 1, discards that quote related code: 2 of 4 discards by a vote that was shown related code')
+    // report.json holds each of those as a number, and none of the reasoning the stub wrote.
+    const json = readFileSync(join(out(), 'report.json'), 'utf8')
+    expect(JSON.parse(json)).toMatchObject({
+      relatedRules: expect.stringMatching(/^[0-9a-f]{64}$/),
+      configurations: [
+        {
+          relatedCode: {
+            retrieval: {
+              eligible: 1,
+              reached: 1,
+              locations: 1,
+              reachedLocations: 1,
+              noCode: 0,
+              inChange: 0,
+            },
+            given: { cases: 2, trueCases: 1, falseCases: 1 },
+            discards: { flagged: 4, quoting: 2 },
+          },
+        },
+      ],
+    })
+    expect(json).not.toContain('which cleans the name')
+    expect(json).not.toContain(quoted)
   })
 
   it('keeps run.json\'s kind right after its format', async () => {

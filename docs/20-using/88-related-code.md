@@ -1,6 +1,6 @@
 # Related code
 
-A vote reads a finding's claim, the code the harness read around the cited line and the diff section of the cited file. A diff holds only the code a change touches, and whether a sink is reachable, or whether a check elsewhere already neutralizes it, often rests on code the change leaves alone: the definition of a function it calls, or the callers of the function it sits in. **Related code** gives the votes of the lenses that ask for it those excerpts, picked by rules of code from the finding's cited row and read from the repository at a commit quorum resolves. It is off unless you turn it on. This page says what it is and why it is off, how to turn it on, which commit it reads, what the rules read, the files it never reads, how comments are treated, the bounds, what a person sees, and what it cannot do.
+A vote reads a finding's claim, the code the harness read around the cited line and the diff section of the cited file. A diff holds only the code a change touches, and whether a sink is reachable, or whether a check elsewhere already neutralizes it, often rests on code the change leaves alone: the definition of a function it calls, or the callers of the function it sits in. **Related code** gives the votes of the lenses that ask for it those excerpts, picked by rules of code from the finding's cited row and read from the repository at a commit quorum resolves. It is off unless you turn it on. This page says what it is and why it is off, how to turn it on, which commit it reads, what the rules read, the files it never reads, how comments are treated, the bounds, what a person sees, how it is measured, and what it cannot do.
 
 ## What related code is, and why it is off
 
@@ -16,7 +16,7 @@ Each excerpt is a few rows of code with its file and its lines, at most 1536 byt
 - **Never the finder, never a system message.** Related code is untrusted text at the trust level `repository`, the trust of a `{ repository }` document: whoever writes the read commit writes it. It is data in a vote's user message and nothing else.
 - **A result records no code.** It records each excerpt's path, lines, kind, name and size, and counts of what was dropped: [Related code](../95-reference/20-json-result.md#related-code).
 
-**Why it is off.** More text before a vote is not better by itself: an excerpt can sway a vote toward a true finding or away from it, and the code it shows is picked by rules whose starting values have not been tuned on a labelled set of findings. No measurement has yet shown that it makes the panel drop more false findings without dropping true ones, so related code is an opt-in, unmeasured, and every number below is a starting value that a later release may change. The rules, the language table and the gates are versioned together (`meta.relatedCode.rules`), so two results picked by other rules are never compared.
+**Why it is off.** More text before a vote is not better by itself: an excerpt can sway a vote toward a true finding or away from it, and the code it shows is picked by rules whose starting values come from measurements on quorum's own TypeScript, and no labelled set of findings has tuned them. No measurement has yet shown that it makes the panel drop more false findings without dropping true ones ([The measurement](#the-measurement)), so related code is an opt-in, unmeasured, and every number below is a starting value that a later release may change. The rules, the language table and the gates are versioned together (`meta.relatedCode.rules`), so two results picked by other rules are never compared.
 
 ## Turning it on
 
@@ -188,6 +188,23 @@ The other places say it as follows:
 - **The summary on stderr** has one line, after the reports line and before the gaps: `related code: 3 of 4 findings, 7 excerpts`. A review whose related code is off (a diff, or no commit yet) writes none, since its warning said so; a review that opened a reader writes its totals in every report, this line among them, even when no lens of its profiles asks, as `0 of 0 findings, 0 excerpts`: [The summary](./10-cli.md#the-summary).
 - **The Markdown summary** ends a finding's head with its excerpts in code spans, `` · related code: `src/lib/paths.ts:9-31`, `src/api/routes.ts:118-125` ``, nothing for a finding given none, and has a `#### Related code` block after the documents read, one item, the totals without the words its heading says and the commit in a code span: ``- read at `0c41d7e`, the merge base: 3 of 4 findings given some; 7 excerpts, 9412 bytes; ...``. The budget keeps the block whole. A finding's line comment and the SARIF log say none of it: [Reports for GitHub](./80-reports.md#related-code-in-the-reports).
 - **`quorum report`** writes them from a saved result, through the same reporters, in every format and under `--view public`, which keeps the excerpts' places, the counts and each vote's count, and never whether a vote's reasoning quotes a row of an excerpt: [`quorum report`](./10-cli.md#quorum-report).
+
+## The measurement
+
+The panel suite measures it: each case is judged in three arms, `off`, `off again` and `on`, the same finding with the panel as it is, again, and with related code read from the case's clone at its read commit ([Panel suites](./70-bench.md#panel-suites)). A report sets `on` against `off` on every case and on the common subset, the cases whose votes were given an excerpt, and says, apart, how often the related code reached the code that refutes a false finding, which cases were given some, and how many discards quote it ([Reading a panel report](./70-bench.md#reading-a-panel-report)).
+
+**The gate for turning it on by default** is stated before the run, for each configuration, and every part must hold:
+
+- **False kept falls:** the paired interval of `on` against `off` for the false findings excludes 0.
+- **True kept holds within 10 points:** the lower bound of the paired interval of `on` against `off` for the true findings is above -10, on every case and on the common subset.
+- **No configuration falls past that margin,** whatever the others do.
+- **The noise floor is below the effect:** `off again` against `off` puts the panel's own noise lower than what `on` moved.
+
+**Why it stays off until the suite is larger.** Showing that a change loses nothing, within a margin of 10 points, takes 150 to 170 true findings, and the first suite holds 30 true ones and 23 false ones. By the computation it was planned with, it can show a halving of false keeps, but not a cut of 30%, and it sees a loss of 20 points of true findings only 40% to 57% of the time. So a run of it can support keeping related code off, or growing the suite, and cannot support turning it on by default, which waits for 150 to 170 true findings. A 15-point margin would take about 75, sooner and weaker, and is not the gate. Until then related code is an opt-in the docs call unmeasured, and a decision to turn it on names the profiles it covers: the suite's cases are `security`'s, so `code-review`'s `real` and `performance`'s `hot` stay unmeasured, as their profiles are.
+
+**Retrieval recall may read as optimistic on the findings suite.** The rules ship at their starting values, written from measurements on quorum's own TypeScript, the repository that suite's false cases come from. The dry run that shows each case reached or not and what it was shown ([Tuning the rules](./70-bench.md#tuning-the-rules)) checked them on those false cases before the first `on` run and changed nothing, so no case of the suite set a rule and the rules are untuned. The report says to read the recall on that suite as optimistic, and on another suite that no case of it set the rules. A change of a rule is another version, whose `on` records are never mixed with an earlier one's.
+
+**The discards that quote related code** answer a question the measurement leaves open: whether a discard rests on a row the vote was shown. They are counted, never printed, and a refutation that must name the row it relies on is a design left for later, a phase of its own only if `on` against `off` loses true findings.
 
 ## What it cannot do
 
