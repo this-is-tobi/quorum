@@ -1,18 +1,23 @@
+import { createHash } from 'node:crypto'
 import type { Hunk } from './diff.ts'
 import type { Language } from './languages.ts'
-import type { Finding, LeftOutFile, RelatedDropped, RelatedHit, RelatedNone, ReviewSource } from './types.ts'
+import type { Finding, LeftOutFile, RelatedDropped, RelatedExcerpt, RelatedHit, RelatedNone, ReviewSource } from './types.ts'
 import { diffSections, holds, hunksOf, sectionFor } from './diff.ts'
-import { sectionNames } from './flags.ts'
-import { blanked, definedName, headerName, indentOf, isImportRow, languageOf, MAX_ROW_LENGTH, MIN_NAME_LENGTH, startsComment } from './languages.ts'
-import { nameRule } from './skips.ts'
+import { addressedIn, hiddenIn, sectionNames } from './flags.ts'
+import { blanked, commentRows, definedName, headerName, indentOf, isImportRow, languageOf, LANGUAGES, MAX_ROW_LENGTH, MIN_NAME_LENGTH, startsComment } from './languages.ts'
+import { showHidden } from './sanitize.ts'
+import { credentialIn } from './secrets.ts'
+import { isBinary, isLfsPointer, LOCKFILES, MINIFIED_SUFFIXES, nameRule, TEST_DIRECTORIES, TEST_NAME_PREFIXES, TEST_NAME_SUFFIXES, VENDORED_DIRECTORIES } from './skips.ts'
+import { tokenBound, utf8Length } from './tokens.ts'
+import { plural } from './words.ts'
 
 /**
  * Related code: the excerpts of the repository's code outside the diff that code picks from a finding's
  * cited row, for the votes of the lenses that ask. This module holds the rules' starting values, the gates
  * of the files it may read and the rules that select, as pure functions of a path, a source, a diff's rows
  * and the hits of a lookup: the cited row and its names, the function around it, and the definitions and
- * callers chosen from what a lookup found. It reads no file and runs no git; the excerpts the rules make
- * come with the modules that need them.
+ * callers chosen from what a lookup found, and the excerpts made from the files of the ones chosen. It reads no
+ * file and runs no git: the bytes of the files come in as a map, which the reader fills.
  *
  * @see ../../docs/95-reference/40-architecture.md for where it sits in the layers.
  */
@@ -326,11 +331,14 @@ export function changeDefines(sections: ReadonlyMap<string, string>, review: 'pa
   }
 }
 
+/** A row whose first word is `end`, which closes a block in a language of `end` closers. */
+const END_ROW = /^end\b/
+
 /** Whether a row only closes what an earlier row opened (or, with a lone `{`, opens what the header above it named): the climb passes over it. */
 function passesOver(row: string, language: Language): boolean {
   const text = row.trimStart()
   return text.startsWith('}') || text.startsWith(')') || text.startsWith(']') || text.startsWith('{')
-    || (language.closer === 'end' && /^end\b/.test(text))
+    || (language.closer === 'end' && END_ROW.test(text))
 }
 
 /**
@@ -610,3 +618,392 @@ export function selectRelated(scope: RelatedScope, asked: ReturnType<typeof look
     dropped,
   }
 }
+
+/** One excerpt as a voter reads it: what a result records of it, its text and the code rows the text holds. */
+export interface ShownExcerpt extends RelatedExcerpt {
+  /** The header, then each code row numbered and one marker for each run of comment rows: what a vote's block holds. */
+  readonly text: string
+  /** The code rows the text sends, each as the file holds it and less its line end, for the check of a reasoning that quotes one. */
+  readonly rows: readonly string[]
+}
+
+/** What the excerpts of a finding's candidates came to: the ones to send and the counts of those that were not. */
+export interface Made {
+  readonly excerpts: readonly ShownExcerpt[]
+  /** The excerpts of files read as no source: binary, no UTF-8, an LFS pointer, a minified or generated row, a comment read as code, a file or a line that is not there. */
+  readonly notSource: number
+  /** The excerpts held whole, by what held them. */
+  readonly held: {
+    readonly credential: number
+    readonly hidden: number
+    readonly addressed: number
+  }
+}
+
+/** A file read as source: its rows, each less its line end, and which of them are comment rows. */
+interface SourceFile {
+  readonly rows: readonly string[]
+  readonly comments: readonly boolean[]
+  readonly language: Language
+}
+
+const BOM = String.fromCharCode(0xFEFF)
+/** Strict UTF-8, its byte-order mark kept in the text so that one rule drops it. */
+const STRICT_UTF8 = new TextDecoder('utf-8', {
+  fatal: true,
+  ignoreBOM: true,
+})
+
+/** The rows of a file's text: split at line feeds, a last line feed ending no row, a carriage return dropped from the end of each. */
+function rowsOf(text: string): string[] {
+  const rows = (text.startsWith(BOM)
+    ? text.slice(BOM.length)
+    : text).split('\n')
+  if (rows.at(-1) === '') rows.pop()
+  return rows.map(row => row.endsWith('\r')
+    ? row.slice(0, -1)
+    : row)
+}
+
+/** A file's bytes read as source, or none when they are no source: no language of the table, a NUL among the first bytes, an LFS pointer or text that is no strict UTF-8. */
+function sourceOf(path: string, bytes: Uint8Array | undefined): SourceFile | undefined {
+  const language = languageOf(path)
+  if (bytes === undefined || language === undefined || isBinary(bytes) || isLfsPointer(bytes)) return undefined
+  let text: string
+  try {
+    text = STRICT_UTF8.decode(bytes)
+  } catch {
+    return undefined
+  }
+  const rows = rowsOf(text)
+  return {
+    rows,
+    comments: commentRows(rows, language),
+    language,
+  }
+}
+
+/**
+ * The last row of the definition that starts at `at`: the rows that follow it deeper than its own, up to the row at its indentation that
+ * closes it (a `}` of a bracket language, an `end` word of an `end` one, which is the last row), a row that closes a signature or a
+ * literal the definition's row opened (`)` and `]`) or opens the body its signature names (a lone `{`), and at most `definitionRows`
+ * rows after the first. The next statement ends it, so a dedent ends a Python body; blank rows end nothing.
+ */
+function definitionEnd(file: SourceFile, at: number): number {
+  const { rows, language } = file
+  const base = indentOf(rows[at] as string)
+  let last = at
+  for (let next = at + 1; next <= at + RELATED_VALUES.definitionRows && next < rows.length; next++) {
+    const row = rows[next] as string
+    if (row.trim() === '') continue
+    const text = row.trimStart()
+    if (indentOf(row) > base) {
+      last = next
+    } else if (language.closer === 'bracket' && text.startsWith('}')) {
+      return next
+    } else if (language.closer === 'end' && END_ROW.test(text)) {
+      return next
+    } else if (text.startsWith(')') || text.startsWith(']') || text.startsWith('{')) {
+      last = next
+    } else {
+      break
+    }
+  }
+  return last
+}
+
+/** What an excerpt sends of rows `first` to `last`: its text, the code rows with their lines in the file, and the comment rows left out. */
+interface Written {
+  readonly text: string
+  readonly sent: readonly { readonly line: number, readonly row: string }[]
+  readonly commentLines: number
+}
+
+/** The excerpt's header: the path (its hidden characters shown), the lines, what the excerpt is of and whether it was cut. */
+function headerOf(candidate: Candidate, start: number, end: number, cut: boolean): string {
+  const of = candidate.kind === 'definition'
+    ? 'the definition of'
+    : 'a caller of'
+  const cutAt = cut
+    ? `, cut at ${RELATED_VALUES.excerptBytes} bytes`
+    : ''
+  return `${showHidden(candidate.path)}:${start}-${end}, ${of} ${candidate.name}${cutAt}`
+}
+
+/** The text of rows `first` to `last` (each an index, the last included): the header, each code row as `<line>: <row>` and each run of comment rows as one marker. */
+function written(candidate: Candidate, file: SourceFile, first: number, last: number, cut: boolean): Written {
+  const lines: string[] = []
+  const sent: { line: number, row: string }[] = []
+  let run = 0
+  let commentLines = 0
+  const endRun = (): void => {
+    if (run > 0) lines.push(`(${plural(run, 'comment line')} left out)`)
+    run = 0
+  }
+  for (let at = first; at <= last; at++) {
+    const row = file.rows[at] as string
+    if (file.comments[at] === true) {
+      run++
+      commentLines++
+      continue
+    }
+    endRun()
+    lines.push(`${at + 1}: ${row}`)
+    sent.push({ line: at + 1, row })
+  }
+  endRun()
+  return {
+    text: [
+      headerOf(candidate, first + 1, last + 1, cut),
+      ...lines,
+    ].join('\n'),
+    sent,
+    commentLines,
+  }
+}
+
+/** The rows an excerpt keeps, as the first and the last of them (indices), whether it was cut, and what they come to. */
+interface Fit {
+  readonly first: number
+  readonly end: number
+  readonly cut: boolean
+  readonly made: Written
+}
+
+/** The text of rows `first` to `end` under the header that says it was cut, when it holds `excerptBytes` bytes or fewer. */
+function cutText(candidate: Candidate, file: SourceFile, first: number, end: number): Written | undefined {
+  const made = written(candidate, file, first, end, true)
+  return utf8Length(made.text) <= RELATED_VALUES.excerptBytes
+    ? made
+    : undefined
+}
+
+/** A definition's cut: its first rows, from its own row down, the most that fit, ending at the last code row kept (so no marker ends it). */
+function cutDefinition(candidate: Candidate, file: SourceFile, first: number, last: number): Fit | undefined {
+  for (let end = last - 1; end >= first; end--) {
+    if (file.comments[end] === true) continue
+    const made = cutText(candidate, file, first, end)
+    if (made !== undefined) {
+      return {
+        first,
+        end,
+        cut: true,
+        made,
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * A caller's cut: its call row (`at`), then the row after it, then the rows above it from the nearest outward, each kept whole while it fits
+ * with the header, so the cut never loses the call. A row after the call that does not fit is left out and the rows above are still tried;
+ * the rows above stop at the first that does not fit. Both ends are code rows (a comment row beside the call adds nothing), and the comment
+ * rows between the rows kept stand behind their markers. None when the call row alone does not fit with the header.
+ */
+function cutCaller(candidate: Candidate, file: SourceFile, at: number, first: number, last: number): Fit | undefined {
+  let kept = cutText(candidate, file, at, at)
+  if (kept === undefined) return undefined
+  let start = at
+  let end = at
+  if (at + 1 <= last && file.comments[at + 1] !== true) {
+    const after = cutText(candidate, file, at, at + 1)
+    if (after !== undefined) {
+      kept = after
+      end = at + 1
+    }
+  }
+  for (let above = at - 1; above >= first; above--) {
+    if (file.comments[above] === true) continue
+    const grown = cutText(candidate, file, above, end)
+    if (grown === undefined) break
+    kept = grown
+    start = above
+  }
+  return {
+    first: start,
+    end,
+    cut: true,
+    made: kept,
+  }
+}
+
+/**
+ * The text of rows `first` to `last` when it holds `excerptBytes` bytes or fewer; else the cut that says so in its header: a definition's first
+ * rows, or the rows around a caller's call (`at`). None when the header and the one row the cut starts from do not fit.
+ */
+function fittedText(candidate: Candidate, file: SourceFile, at: number, first: number, last: number): Fit | undefined {
+  const whole = written(candidate, file, first, last, false)
+  if (utf8Length(whole.text) <= RELATED_VALUES.excerptBytes) {
+    return {
+      first,
+      end: last,
+      cut: false,
+      made: whole,
+    }
+  }
+  return candidate.kind === 'definition'
+    ? cutDefinition(candidate, file, first, last)
+    : cutCaller(candidate, file, at, first, last)
+}
+
+/** What holds an excerpt whole, in this order: a credential in its text, a hidden character in a code row (read with its line in the file), text addressed to a reviewer in its text. */
+function heldBy({ text, sent }: Written): keyof Made['held'] | undefined {
+  if (credentialIn(text) !== undefined) return 'credential'
+  if (sent.some(({ line, row }) => hiddenIn(row, line).length > 0)) return 'hidden'
+  return addressedIn(text).length > 0
+    ? 'addressed'
+    : undefined
+}
+
+/**
+ * The excerpt of one candidate and what held it, or none when its file's rows are no source. A definition spans from its row to its end
+ * (`definitionEnd`), a caller from `callerRowsAbove` rows above the call to `callerRowsAfter` after it, clipped to the file. Its anchor row
+ * (the definition's or the call's) read as a comment row by the scanner over the whole file means the hit took a comment for code, and a code
+ * row of the span over `rowBytes` bytes means a minified or generated file: both are no source.
+ */
+function excerptOf(candidate: Candidate, file: SourceFile): { readonly excerpt: ShownExcerpt, readonly heldBy: keyof Made['held'] | undefined } | undefined {
+  const at = candidate.line - 1
+  if (at < 0 || at >= file.rows.length || file.comments[at] === true) return undefined
+  const first = candidate.kind === 'definition'
+    ? at
+    : Math.max(0, at - RELATED_VALUES.callerRowsAbove)
+  const last = candidate.kind === 'definition'
+    ? definitionEnd(file, at)
+    : Math.min(file.rows.length - 1, at + RELATED_VALUES.callerRowsAfter)
+  for (let each = first; each <= last; each++) {
+    if (file.comments[each] !== true && utf8Length(file.rows[each] as string) > RELATED_VALUES.rowBytes) return undefined
+  }
+  const fit = fittedText(candidate, file, at, first, last)
+  if (fit === undefined) return undefined
+  const { text, sent, commentLines } = fit.made
+  return {
+    excerpt: {
+      file: candidate.path,
+      start: fit.first + 1,
+      end: fit.end + 1,
+      kind: candidate.kind,
+      name: candidate.name,
+      bytes: utf8Length(text),
+      ...commentLines === 0
+        ? {}
+        : { commentLines },
+      ...fit.cut
+        ? { cut: true as const }
+        : {},
+      text,
+      rows: sent.map(({ row }) => row),
+    },
+    heldBy: heldBy(fit.made),
+  }
+}
+
+/**
+ * The excerpts of a finding's candidates, in their order, from the bytes of their files. Each is read as source (a file with a NUL among its
+ * first bytes, one that is no strict UTF-8, an LFS pointer, one of no language of the table, or a candidate whose file or line is not there is
+ * counted as `notSource`), cut to its rows, left without its comment rows behind one marker for each run of them, and held whole, never sent
+ * and counted by kind, when its text holds a credential, a hidden character or text addressed to a reviewer. A dropped excerpt is not replaced
+ * by another: the next candidate is its own, so a planted decoy cannot choose what survives. The rows come without their line end, so a CRLF
+ * file's carriage return is gone and one inside a row is a hidden character.
+ */
+export function excerptsOf(candidates: readonly Candidate[], blobs: ReadonlyMap<string, Uint8Array>): Made {
+  const files = new Map<string, SourceFile | undefined>()
+  const excerpts: ShownExcerpt[] = []
+  const held = {
+    credential: 0,
+    hidden: 0,
+    addressed: 0,
+  }
+  let notSource = 0
+  for (const candidate of candidates) {
+    if (!files.has(candidate.path)) files.set(candidate.path, sourceOf(candidate.path, blobs.get(candidate.path)))
+    const file = files.get(candidate.path)
+    const made = file === undefined
+      ? undefined
+      : excerptOf(candidate, file)
+    if (made === undefined) notSource++
+    else if (made.heldBy === undefined) excerpts.push(made.excerpt)
+    else held[made.heldBy]++
+  }
+  return {
+    excerpts,
+    notSource,
+    held,
+  }
+}
+
+/** What separates the excerpts of a block. */
+const EXCERPT_SEPARATOR = '\n\n'
+
+/** The block of the first `count` excerpts: their texts, a blank line between them. */
+export function blockText(excerpts: readonly ShownExcerpt[], count: number): string {
+  return excerpts.slice(0, count).map(excerpt => excerpt.text).join(EXCERPT_SEPARATOR)
+}
+
+/**
+ * How many of the first excerpts a budget holds: the largest `k` whose block, `blockText(excerpts, k)`, has a `tokenBound` of at most
+ * `budget`. The bound is a sum over the characters, so it is each text's bound and the separators', and it grows with each excerpt.
+ */
+export function fitted(excerpts: readonly ShownExcerpt[], budget: number): number {
+  const separator = tokenBound(EXCERPT_SEPARATOR)
+  let bound = 0
+  let count = 0
+  for (const excerpt of excerpts) {
+    bound += tokenBound(excerpt.text) + (count === 0
+      ? 0
+      : separator)
+    if (bound > budget) break
+    count++
+  }
+  return count
+}
+
+/** A text with each run of white space as one space, and none at either end. */
+function collapsed(text: string): string {
+  return text.replaceAll(/\s+/g, ' ').trim()
+}
+
+const HAS_LETTER = /\p{L}/u
+
+/**
+ * Whether a reasoning quotes a row of the code it was shown: its text, white space runs collapsed, holds a code row of one of the first `count`
+ * excerpts, trimmed and collapsed, of at least `quotedRowChars` characters and with a letter. A header and a marker are no code row, so
+ * quoting one counts for nothing, and neither does a short row or one of symbols and digits.
+ */
+export function quotesShown(reasoning: string, excerpts: readonly ShownExcerpt[], count: number): boolean {
+  const said = collapsed(reasoning)
+  return excerpts.slice(0, count).some(excerpt => excerpt.rows.some((row) => {
+    const quoted = collapsed(row)
+    return [...quoted].length >= RELATED_VALUES.quotedRowChars && HAS_LETTER.test(quoted) && said.includes(quoted)
+  }))
+}
+
+/** A value as the version reads it: a pattern as its source and flags, a set as its members in code-unit order, anything else as it is. */
+function versionData(_key: string, value: unknown): unknown {
+  if (value instanceof RegExp) return [value.source, value.flags]
+  if (value instanceof Set) return [...value as Set<string>].toSorted()
+  return value
+}
+
+/**
+ * The version of a set of rules: the SHA-256, in hex, of their starting values, the language table, the names of the files that instruct an
+ * agent and the default skips the gates apply, written as data. Changing any one changes it, so a result and a bench run name the rules they
+ * were made under, and records of two rule sets never meet. A language's patterns read as their source and flags, its keywords sorted.
+ */
+export function rulesVersionOf(values: Readonly<Record<keyof typeof RELATED_VALUES, number>>, languages: readonly Language[]): string {
+  const rules = [
+    values,
+    languages,
+    INSTRUCTION_FILES,
+    VENDORED_DIRECTORIES,
+    LOCKFILES,
+    MINIFIED_SUFFIXES,
+    TEST_NAME_SUFFIXES,
+    TEST_NAME_PREFIXES,
+    TEST_DIRECTORIES,
+  ]
+  return createHash('sha256').update(JSON.stringify(rules, versionData)).digest('hex')
+}
+
+/** The version of the rules as they ship, their starting values and the table: every result and every panel record of related code names it. */
+export const RELATED_RULES_VERSION: string = rulesVersionOf(RELATED_VALUES, LANGUAGES)
