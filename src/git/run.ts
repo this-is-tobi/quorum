@@ -104,6 +104,11 @@ const SET_BY_QUORUM: Readonly<Record<string, string>> = Object.freeze({
   GIT_ALLOW_PROTOCOL: '',
 })
 
+/** What a name to look up must be: an identifier of 3 to 64 characters, so it can never read as an option, a pathspec or a pattern. */
+export const GREP_NAME = /^[A-Z_$][\w$]{2,63}$/i
+/** The most names one `grep` looks up. */
+export const MAX_GREP_NAMES = 16
+
 const ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const ID_OF: Readonly<Record<ObjectFormat, RegExp>> = { sha1: /^[0-9a-f]{40}$/, sha256: /^[0-9a-f]{64}$/ }
 /** The id of the empty tree in each object format, which `hash-object -t tree --stdin` of nothing prints: git's answer is checked against it. */
@@ -185,6 +190,7 @@ export type GitOperation
     | { readonly op: 'filter-config', readonly top: string }
     | { readonly op: 'untracked', readonly top: string }
     | { readonly op: 'list-tree', readonly top: string, readonly commit: string }
+    | { readonly op: 'grep', readonly top: string, readonly commit: string, readonly names: readonly string[] }
     | { readonly op: 'read-objects', readonly top: string }
 
 /** The git subcommand each operation runs, as a `GitError` names it. */
@@ -204,6 +210,7 @@ const SUBCOMMAND: Readonly<Record<GitOperation['op'], string>> = {
   'filter-config': 'config',
   untracked: 'ls-files',
   'list-tree': 'ls-tree',
+  grep: 'grep',
   'read-objects': 'cat-file',
 }
 
@@ -216,6 +223,13 @@ export function checkedId(value: string): string {
 /** Whether `value` is a revision quorum passes git: not empty, not an option, with no NUL (which no argument can hold). */
 function isRevision(value: string): boolean {
   return value !== '' && !value.startsWith('-') && !value.includes('\0')
+}
+
+/** The names of a `grep` as they go into a vector: 1 to `MAX_GREP_NAMES`, each once and each an identifier, else a `RangeError` that does not repeat them. */
+function checkedNames(names: readonly string[]): readonly string[] {
+  if (names.length < 1 || names.length > MAX_GREP_NAMES || new Set(names).size !== names.length) throw new RangeError(`the names to look up must be 1 to ${MAX_GREP_NAMES}, each once`)
+  if (!names.every(name => GREP_NAME.test(name))) throw new RangeError('a name to look up must be an identifier of 3 to 64 characters')
+  return names
 }
 
 /** The vector of a command run inside the top level: `-C <top>` after the pins, which git reads as one argument whatever it holds. */
@@ -267,6 +281,24 @@ export function gitArgs(operation: GitOperation): string[] {
       return inTop(operation.top, 'ls-files', '-z', '--others', '--exclude-standard')
     case 'list-tree':
       return inTop(operation.top, 'ls-tree', '-r', '-z', '--long', '--full-tree', checkedId(operation.commit))
+    case 'grep':
+      return inTop(
+        operation.top,
+        `--attr-source=${checkedId(operation.commit)}`,
+        'grep',
+        '-I',
+        '-F',
+        '-w',
+        '-n',
+        '-z',
+        '--no-column',
+        '--no-color',
+        '--no-textconv',
+        '--no-recurse-submodules',
+        ...checkedNames(operation.names).flatMap(name => ['-e', name]),
+        operation.commit,
+        '--',
+      )
     case 'read-objects':
       return inTop(operation.top, 'cat-file', '--batch', '--buffer')
   }
@@ -330,6 +362,10 @@ export function joined(chunks: readonly Uint8Array[], size: number): Uint8Array 
  * - The `DIFF_PINS`, `core.quotePath` and `diff.suppressBlankEmpty`: a hostile `diff.algorithm`,
  *   `diff.context`, `diff.renames`, `core.abbrev`, `diff.orderFile` and the like changed the bytes of a diff.
  * - `--` after every diff: a tracked file named after a commit id made `git diff <id> <id>` fatal.
+ * - `--attr-source=<commit>`, `--no-recurse-submodules`, `--no-column` and `--no-color` on a `grep`: the working tree's
+ *   `.gitattributes` decided what a grep of a commit read as binary, so an uncommitted `* binary` hid every file;
+ *   `submodule.recurse` read a gitlink's files as the commit's; `grep.column` and `color.grep` added a column and
+ *   escape codes to each record.
  * - `GIT_NO_LAZY_FETCH` and an empty `GIT_ALLOW_PROTOCOL`: a partial clone fetched a missing blob; each alone
  *   stops it, and the allowlist holds on every release.
  * - `safe.bareRepository=explicit`: a bare repository committed in the tree was refused from inside it.
@@ -495,7 +531,7 @@ function overflow(operation: GitOperation['op']): GitError {
 }
 
 /** The `GitError` of an operation that exited cleanly and printed what quorum cannot read. */
-function unreadable(operation: GitOperation['op']): GitError {
+export function unreadable(operation: GitOperation['op']): GitError {
   const name = SUBCOMMAND[operation]
   return new GitError(`git ${name} printed something quorum cannot read`, name, 0)
 }

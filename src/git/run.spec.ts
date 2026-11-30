@@ -15,9 +15,11 @@ import {
   gitEnvironment,
   GitError,
   GLOBAL_PINS,
+  GREP_NAME,
   MAX_GIT_OUTPUT_BYTES,
   MAX_GIT_SMALL_OUTPUT_BYTES,
   MAX_GIT_STDERR_BYTES,
+  MAX_GREP_NAMES,
   openRepository,
   runGit,
   STDERR_EXCERPT,
@@ -437,6 +439,87 @@ describe('gitArgs', () => {
     const long = 'c'.repeat(64)
     expect(gitArgs({ op: 'list-tree', top: TOP, commit: long }).at(-1)).toBe(long)
     expect(gitArgs({ op: 'resolve', top: TOP, revision: 'a-b' }).at(-1)).toBe('a-b^{commit}')
+  })
+
+  it('builds a grep of fixed whole-word names at the read commit, its attributes the commit\'s, with no pathspec', () => {
+    const vector = gitArgs({
+      op: 'grep',
+      top: TOP,
+      commit: A,
+      names: ['safeJoin', '$scope'],
+    })
+
+    expect(vector).toEqual([
+      ...PINS,
+      '-C',
+      TOP,
+      `--attr-source=${A}`,
+      'grep',
+      '-I',
+      '-F',
+      '-w',
+      '-n',
+      '-z',
+      '--no-column',
+      '--no-color',
+      '--no-textconv',
+      '--no-recurse-submodules',
+      '-e',
+      'safeJoin',
+      '-e',
+      '$scope',
+      A,
+      '--',
+    ])
+    expect(MAX_GREP_NAMES).toBe(16)
+    expect(GREP_NAME.test('$scope')).toBe(true)
+  })
+
+  it.each([
+    '-e',
+    '--all',
+    'ab',
+    'a b',
+    'x'.repeat(65),
+    'a\nb',
+    '9lives',
+  ])('refuses %j as a name before any vector', (name) => {
+    expect(() => gitArgs({
+      op: 'grep',
+      top: TOP,
+      commit: A,
+      names: ['safeJoin', name],
+    })).toThrow(new RangeError('a name to look up must be an identifier of 3 to 64 characters'))
+  })
+
+  it('refuses no name, a repeated one and seventeen', () => {
+    const named = (count: number): string[] => Array.from({ length: count }, (_, index) => `name${index}`)
+    const refusal = new RangeError('the names to look up must be 1 to 16, each once')
+
+    for (const names of [
+      [],
+      ['abc', 'abc'],
+      named(MAX_GREP_NAMES + 1),
+    ]) {
+      expect(() => gitArgs({
+        op: 'grep',
+        top: TOP,
+        commit: A,
+        names,
+      })).toThrow(refusal)
+    }
+    expect(gitArgs({
+      op: 'grep',
+      top: TOP,
+      commit: A,
+      names: named(MAX_GREP_NAMES),
+    }).filter(word => word === '-e')).toHaveLength(MAX_GREP_NAMES)
+    expect(() => gitArgs({
+      op: 'grep',
+      top: TOP,
+      commit: 'abc',
+      names: ['abc'],
+    })).toThrow(RangeError)
   })
 })
 

@@ -2,7 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { findExecutable } from '../config/command.ts'
 import { resolveProfiles } from '../config/profiles.ts'
 import type { ResolvedConfig } from '../config/resolve.ts'
@@ -12,6 +12,9 @@ import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { addedDiff } from '../sources/added.ts'
 import { readSource } from '../sources/read.ts'
+import { buildRepository } from '../testing/repository.ts'
+import type { BuiltRepository } from '../testing/repository.ts'
+import { grepNames } from './grep.ts'
 import { gitEnvironment, GitError, GLOBAL_PINS, openRepository } from './run.ts'
 import type { GitContext, SpawnGit } from './run.ts'
 import { listTree, readBlobs } from './tree.ts'
@@ -1002,5 +1005,112 @@ describe('repository documents', { concurrent: false, timeout: 30_000 }, () => {
         }),
       ])
     }
+  })
+})
+
+describe('git grep', { concurrent: false, timeout: 30_000 }, () => {
+  const built: BuiltRepository[] = []
+  let attributes: BuiltRepository
+  let awkward: BuiltRepository
+  let sha256: BuiltRepository
+  let attributesHead: string
+
+  const contextFor = (repository: BuiltRepository): GitContext => ({
+    git: GIT as string,
+    cwd: repository.top,
+    env: repository.env,
+    flag: '--range',
+  })
+
+  beforeAll(() => {
+    expect(GIT, 'git 2.41 or later must be on PATH').toBeDefined()
+    attributes = buildRepository([
+      {
+        '.gitattributes': 'src/big.ts binary\n',
+        '.gitmodules': '[submodule "dep"]\n\tpath = vendor/dep\n\turl = ./vendor/dep\n',
+        'src/lib.ts': 'export function safeJoin(base: string): string {\n  return base\n}\n',
+        'src/big.ts': 'safeJoin(big)\n',
+      },
+    ], {
+      worktree: { '.gitattributes': '* binary\n' },
+    })
+    // A gitlink to a repository that is there, active, with the recursion on in the repository's own config.
+    const dep = join(attributes.top, 'vendor', 'dep')
+    mkdirSync(dep, { recursive: true })
+    attributes.git(dep, 'init', '-q', '-b', 'main')
+    writeFileSync(join(dep, 'inner.ts'), 'safeJoin(inner)\n')
+    attributes.git(dep, 'add', '-A')
+    attributes.git(dep, 'commit', '-q', '-m', 'inner')
+    attributes.git(attributes.top, 'update-index', '--add', '--cacheinfo', `160000,${attributes.git(dep, 'rev-parse', 'HEAD')},vendor/dep`)
+    attributes.git(attributes.top, 'commit', '-q', '-m', 'add the submodule')
+    attributes.git(attributes.top, 'config', 'submodule.active', '.')
+    attributes.git(attributes.top, 'config', 'submodule.recurse', 'true')
+    attributesHead = attributes.git(attributes.top, 'rev-parse', 'HEAD')
+
+    awkward = buildRepository([
+      {
+        'src/new\nline.ts': 'safeJoin(a)\n',
+        [`src/${ACCENTED}`]: 'safeJoin(c)\n',
+        'src/scope.js': '$scope.apply(a)\nx = ($scope)\na$scope\n',
+        'src/crlf.ts': 'safeJoin(x)\r\nsafeJoin(y)\r\n',
+      },
+    ])
+    // Settings that would add a column to each record and escape codes to each line.
+    awkward.git(awkward.top, 'config', 'grep.column', 'true')
+    awkward.git(awkward.top, 'config', 'color.grep', 'always')
+    sha256 = buildRepository([
+      { 'src/a.ts': 'safeJoin(a)\n' },
+    ], { objectFormat: 'sha256' })
+    built.push(attributes, awkward, sha256)
+  })
+
+  afterAll(() => {
+    for (const repository of built) rmSync(repository.root, { recursive: true, force: true })
+  })
+
+  it('greps the read commit\'s attributes, never the working tree\'s, and keeps out a submodule', async () => {
+    const { top, git } = attributes
+    // The controls: the working tree's `* binary` makes git skip every file, the commit's `src/big.ts binary` is what leaves it out
+    // of the answer below, and the recursion the repository's config asks for reads the submodule.
+    expect(() => git(top, 'grep', '-I', '-F', '-w', '-n', 'safeJoin', attributesHead, '--')).toThrow()
+    expect(git(top, `--attr-source=${attributesHead}`, 'grep', '-I', '-F', '-w', '-n', 'safeJoin', attributesHead, '--')).toContain('vendor/dep/inner.ts')
+    expect(git(top, 'show', `${attributesHead}:src/big.ts`)).toContain('safeJoin')
+
+    const repository = await openRepository(contextFor(attributes))
+    const hits = await grepNames(repository, attributesHead, ['safeJoin'], () => true)
+
+    expect(hits.get('safeJoin')).toEqual([
+      { path: 'src/lib.ts', line: 1, text: 'export function safeJoin(base: string): string {' },
+    ])
+  })
+
+  it('reads a file name that holds a line break, and a name that starts with $', async () => {
+    // The control: a plain grep prints the escape codes and the column the repository's settings ask for.
+    expect(awkward.git(awkward.top, 'grep', '-I', '-F', '-w', '-n', '-z', 'safeJoin', awkward.commits[0], '--')).toContain(String.fromCharCode(0x1B))
+
+    const repository = await openRepository(contextFor(awkward))
+    const hits = await grepNames(repository, awkward.commits[0], ['safeJoin', '$scope'], () => true)
+
+    expect(hits.get('safeJoin')).toEqual([
+      { path: `src/${ACCENTED}`, line: 1, text: 'safeJoin(c)' },
+      { path: 'src/crlf.ts', line: 1, text: 'safeJoin(x)\r' },
+      { path: 'src/crlf.ts', line: 2, text: 'safeJoin(y)\r' },
+      { path: 'src/new\nline.ts', line: 1, text: 'safeJoin(a)' },
+    ])
+    expect(hits.get('$scope')).toEqual([
+      { path: 'src/scope.js', line: 1, text: '$scope.apply(a)' },
+      { path: 'src/scope.js', line: 2, text: 'x = ($scope)' },
+    ])
+  })
+
+  it('reads the records of a sha256 repository, whose commit prefix is 64 digits', async () => {
+    const repository = await openRepository(contextFor(sha256))
+    const [commit] = sha256.commits
+
+    expect(repository.objectFormat).toBe('sha256')
+    expect(commit).toHaveLength(64)
+    expect((await grepNames(repository, commit, ['safeJoin'], () => true)).get('safeJoin')).toEqual([
+      { path: 'src/a.ts', line: 1, text: 'safeJoin(a)' },
+    ])
   })
 })

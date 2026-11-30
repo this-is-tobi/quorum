@@ -4,12 +4,10 @@
  * ids hold), and clones of it over `file://`, which no network reaches. The caller removes `root`.
  */
 
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { findExecutable } from '../config/command.ts'
+import { buildRepository } from './repository.ts'
 
 /** A repository to clone: its two commits, the environment a reader of a clone runs in, and the real git. */
 export interface Origin {
@@ -18,9 +16,9 @@ export interface Origin {
   /** The environment a context holds: what a reader of a clone of the origin would pass. */
   readonly env: Record<string, string>
   readonly commits: {
-    /** The commit `add the reader`, which holds `src/app.js`, `src/lib.js` and `src/app.test.js`. */
+    /** The root commit, which holds `src/app.js`, `src/lib.js` and `src/app.test.js`. */
     readonly root: string
-    /** The commit `serve the request's file`, which edits `src/app.js` and adds `src/link.js`, a link to `lib.js`. */
+    /** The child commit, which edits `src/app.js` and adds `src/link.js`, a link to `lib.js`. */
     readonly child: string
   }
   /** Runs the real git in `cwd` as the builder of a repository would, and returns its trimmed stdout. */
@@ -67,56 +65,25 @@ const text = (lines: readonly string[]): string => `${lines.join('\n')}\n`
  * from may.
  */
 export function buildOrigin(): Origin {
-  const git = findExecutable('git', process.env, process.platform)
-  if (git === undefined) throw new Error('the clone specs run the real git, and none was found on PATH')
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'quorum-origin-')))
-  mkdirSync(join(root, 'home'))
-  const env = {
-    PATH: process.env.PATH ?? '',
-    HOME: join(root, 'home'),
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_CONFIG_NOSYSTEM: '1',
-  }
-  const building = {
-    ...env,
-    GIT_AUTHOR_NAME: 'Quorum Test',
-    GIT_AUTHOR_EMAIL: 'test@example.com',
-    GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z',
-    GIT_COMMITTER_NAME: 'Quorum Test',
-    GIT_COMMITTER_EMAIL: 'test@example.com',
-    GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z',
-  }
-  const run = (cwd: string, ...args: string[]): string => execFileSync(git, args, {
-    cwd,
-    env: building,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim()
-
-  const origin = join(root, 'origin')
-  mkdirSync(join(origin, 'src'), { recursive: true })
-  run(origin, 'init', '-q', '-b', 'main')
-  run(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
-  run(origin, 'config', 'uploadpack.allowFilter', 'true')
-  const commit = (message: string): string => {
-    run(origin, 'add', '-A')
-    run(origin, 'commit', '-q', '-m', message)
-    return run(origin, 'rev-parse', 'HEAD')
-  }
-
-  writeFileSync(join(origin, 'src', 'app.js'), text(APP_ROOT))
-  writeFileSync(join(origin, 'src', 'lib.js'), text(LIB))
-  writeFileSync(join(origin, 'src', 'app.test.js'), text(APP_TEST))
-  const first = commit('add the reader')
-  writeFileSync(join(origin, 'src', 'app.js'), text(APP_CHILD))
-  symlinkSync('lib.js', join(origin, 'src', 'link.js'))
-  const second = commit('serve the request\'s file')
+  const built = buildRepository([
+    {
+      'src/app.js': text(APP_ROOT),
+      'src/lib.js': text(LIB),
+      'src/app.test.js': text(APP_TEST),
+    },
+    {
+      'src/app.js': text(APP_CHILD),
+      'src/link.js': { link: 'lib.js' },
+    },
+  ])
+  built.git(built.top, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+  built.git(built.top, 'config', 'uploadpack.allowFilter', 'true')
 
   return {
-    root,
-    env,
-    commits: { root: first, child: second },
-    git: run,
+    root: built.root,
+    env: built.env,
+    commits: { root: built.commits[0], child: built.commits[1] },
+    git: built.git,
     cloneInto: (clones, name, options = {}) => {
       const directory = join(clones, 'github.com', 'example', name)
       mkdirSync(dirname(directory), { recursive: true })
@@ -134,7 +101,7 @@ export function buildOrigin(): Origin {
               options.filter,
             ],
       ]
-      run(root, 'clone', '-q', ...flags, pathToFileURL(origin).href, directory)
+      built.git(built.root, 'clone', '-q', ...flags, pathToFileURL(built.top).href, directory)
       return directory
     },
   }
