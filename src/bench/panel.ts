@@ -19,19 +19,16 @@ import { repositoryPathProblem } from '../core/documents.ts'
 import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { PROFILE_ID_PATTERN } from '../core/profile.ts'
+import { relatedCommit } from '../core/related.ts'
 import { RULE_ID } from '../core/rules.ts'
 import type { GivenFinding, LeftOutFile, Quorum, ReviewSource } from '../core/types.ts'
+import { configurationLabel } from './records.ts'
 import { commitSchema, idSchema, isDay, loadPatchSuite, locationSchema, MAX_CASES, MAX_FILE, MAX_PATCH_TOTAL_BYTES, MAX_REPO, MAX_TRIALS, readSuiteData, repeatedIds, sha256, textOf, textSchema } from './suite.ts'
 import type { CasePath, Location, Suite, SuiteData } from './suite.ts'
 
-/** What a judgment is made under: `off` is the panel as it is today, and `off again` the same requests again, which measures the panel's own noise. A later arm is appended. */
-export const ARMS = ['off', 'off-again'] as const
-export type Arm = typeof ARMS[number]
-/** Each arm as every line writes it. */
-export const ARM_WORDS: Readonly<Record<Arm, string>> = {
-  off: 'off',
-  'off-again': 'off again',
-}
+/** The arms a judgment is made under, which a record of a judgment names: `records.ts` holds them, so that it need not import this module, which imports it for `configurationLabel`. */
+export { ARM_WORDS, ARMS } from './records.ts'
+export type { Arm } from './records.ts'
 
 /** The most characters of a finding's category: a finder's own cap. */
 const MAX_CATEGORY = 80
@@ -132,18 +129,6 @@ export function cloneDirectory(clones: string, repo: string): string {
   const place = clonePlace(repo)
   if (place === undefined) throw new RangeError('repo must be an https:// URL of a repository: https://<host>/<owner>/<name>')
   return join(clones, place.host, place.owner, place.name)
-}
-
-/** The commit a review reads its documents and a file's lines from: a range's base, a path review's commit; none for any other source. */
-export function readCommitOf(source: ReviewSource): string | undefined {
-  switch (source.kind) {
-    case 'range':
-      return source.mergeBase
-    case 'paths':
-      return source.commit
-    default:
-      return undefined
-  }
 }
 
 /** The finding a case holds, as `Quorum.judge` takes it: its claim is the summary, and its rule is the finding's, when it cites one. */
@@ -318,9 +303,9 @@ export class CaseMissingError extends Error {
  */
 export type CaseReader = (suiteCase: PanelCase, signal?: AbortSignal) => Promise<CaseChange>
 
-/** A configuration as the validation sees it: the name of its file, none for the usual resolution, and the quorum and the `send` its estimate runs under. */
+/** A configuration as the validation sees it: the path of its file as given, none for the usual resolution, and the quorum and the `send` its estimate runs under. */
 export interface PanelConfiguration {
-  readonly name?: string
+  readonly path?: string
   readonly quorum: Pick<Quorum, 'estimate' | 'budgets'>
   readonly send?: readonly string[]
 }
@@ -388,7 +373,7 @@ function findingIssues(finding: CaseFinding, change: CaseChange, at: (...segment
 
 /** The issues the refutations of a case have against the read commit's files: each a regular file, holding its lines. */
 function refutationIssues(suiteCase: PanelCase, change: CaseChange, at: (...segments: PropertyKey[]) => string): ConfigIssue[] {
-  const short = (readCommitOf(change.source) ?? suiteCase.commit).slice(0, 7)
+  const short = (relatedCommit(change.source) ?? suiteCase.commit).slice(0, 7)
   const issues: ConfigIssue[] = []
   for (const [position, { file, end }] of (suiteCase.refutedBy ?? []).entries()) {
     const held = change.lines.get(file)
@@ -413,11 +398,9 @@ function refutationIssues(suiteCase: PanelCase, change: CaseChange, at: (...segm
  */
 function configurationIssues(finding: CaseFinding, change: CaseChange | undefined, configurations: readonly PanelConfiguration[], at: (...segments: PropertyKey[]) => string): ConfigIssue[] {
   const issues: ConfigIssue[] = []
-  for (const [position, { name, quorum, send }] of configurations.entries()) {
-    // The label a progress line gives it: its number, and its file's name when it has one.
-    const label = name === undefined
-      ? `configuration ${position + 1}`
-      : `configuration ${position + 1} (${name})`
+  for (const [position, { path, quorum, send }] of configurations.entries()) {
+    // The label a progress line gives it.
+    const label = configurationLabel(position, path)
     if (!Object.hasOwn(quorum.budgets, finding.profile)) {
       issues.push({
         path: at('finding', 'profile'),

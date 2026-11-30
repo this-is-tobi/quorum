@@ -9,12 +9,13 @@
 
 import { lstat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import { CaseMissingError, cloneDirectory, readCommitOf } from '../bench/panel.ts'
+import { CaseMissingError, cloneDirectory } from '../bench/panel.ts'
 import type { CaseReader, Fetch, PanelCase } from '../bench/panel.ts'
 import { codeSuffix, errorCode } from '../config/load.ts'
 import type { Env } from '../config/env.ts'
 import { MAX_DIFF_BYTES } from '../core/diff.ts'
 import { ConfigError } from '../core/errors.ts'
+import { relatedCommit } from '../core/related.ts'
 import type { ObjectFormat } from '../core/types.ts'
 import type { Repository } from '../git/run.ts'
 import { listTree, readBlobs } from '../git/tree.ts'
@@ -173,7 +174,7 @@ export function openClones(clones: string, context: ClonesContext): CaseReader {
       diff: read.diff,
       source: read.source,
       leftOut: read.leftOut,
-      lines: await refutationLines(repository, suiteCase, readCommitOf(read.source)),
+      lines: await refutationLines(repository, suiteCase, relatedCommit(read.source) ?? undefined),
     }
   }
 }

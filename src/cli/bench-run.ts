@@ -1,13 +1,18 @@
 /**
  * What the two runs of `quorum bench` share, a patch suite's (`bench.ts`) and a panel suite's (`bench-panel.ts`):
- * the options the flags give, the exit codes, the configurations as loaded and how a line names one, the check
- * that no two resolve alike, the case selection, the run file written as the run needs it, `results.jsonl`
- * opened and closed around a run, and the exit a run's outcome gives. Neither module imports the other.
+ * the options the flags give, the exit codes, the configurations as loaded and how a line names one, the case
+ * selection, the check of a run (the run directory, the fingerprints, the run file and what it says of the run
+ * it resumes), the read of its records, the run file written as the run needs it, `results.jsonl` opened and
+ * closed around a run, the steps a run walks (the warnings, the plan, the dry run, the interrupt, `--report-only`,
+ * the reviews and the reports) and the exit a run's outcome gives. Neither module imports the other.
  */
 
-import { basename } from 'node:path'
+import { resolve } from 'node:path'
+import { fingerprint, newSalt } from '../bench/fingerprint.ts'
+import type { SuiteKind } from '../bench/fingerprint.ts'
+import { RUN_FORMAT } from '../bench/records.ts'
 import type { RunConfiguration, RunFile } from '../bench/records.ts'
-import { createRun, openRecords, writeRunFile } from '../bench/run-dir.ts'
+import { createRun, inspectRunDir, openRecords, readRecords, runDifferences, writeRunFile } from '../bench/run-dir.ts'
 import type { ReadSizes, RecordWriter, RunState } from '../bench/run-dir.ts'
 import type { RunReviewsOutcome } from '../bench/runner.ts'
 import { readEnv } from '../config/env.ts'
@@ -18,7 +23,10 @@ import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { inertLine } from '../core/sanitize.ts'
 import type { Quorum } from '../core/types.ts'
+import { VERSION } from '../core/version.ts'
 import type { CliIO } from './io.ts'
+
+export { configurationLabel } from '../bench/records.ts'
 
 /**
  * The bench's own exit codes (Decision 18), not the review's `EXIT`: `failed` means reviews failed and were
@@ -74,17 +82,6 @@ export function writeLines(stream: CliIO['stderr'], lines: readonly string[]): v
 
 export function nameOf({ path }: RunConfiguration): string {
   return path ?? DEFAULT_CONFIGURATION
-}
-
-/**
- * How a progress line and a warning name the configuration at `index`: its number, then the base name of
- * its file in parentheses, so a reader of four configurations knows which is which. The number stays since
- * two paths can share a base name, and the usual resolution, which has no file, is named by its number alone.
- */
-export function configurationLabel(index: number, path: string | undefined): string {
-  return path === undefined
-    ? `configuration ${index + 1}`
-    : `configuration ${index + 1} (${basename(path)})`
 }
 
 /** The `cases` the flags select, in the suite's order; every `--case` must be the id of one of them. */
@@ -170,6 +167,79 @@ export interface RunTarget {
   readonly runFile: RunFile
 }
 
+/** A run once checked: what `writeRun` needs of it, and the run directory as the plan names it, `--out` as given or the default. */
+export interface RunCheck extends RunTarget {
+  readonly directory: string
+}
+
+/**
+ * Check what a run of `suite` depends on once its configurations are `loaded`, and write nothing: the run directory
+ * (`--out`, else `quorum-bench/<suite name>`) and that `--report-only` has a run to report, the fingerprints of the
+ * configurations in the form of the suite's `kind`, keyed with the salt of the run being resumed, else a new one,
+ * that no two are alike (an issue in `words` for each that is), the run file this run holds, and, for a run being
+ * resumed, what `runDifferences` says of it. The run file of a panel suite holds its `kind`; a patch suite's, none.
+ *
+ * @throws ConfigError for each problem of the run directory, the duplicates and the differences
+ */
+export async function checkRun(io: CliIO, options: BenchOptions, suite: { readonly name: string, readonly reviewHash: string, readonly scoringHash: string }, loaded: readonly LoadedConfiguration[], kind: SuiteKind, words?: DuplicateWords): Promise<RunCheck> {
+  const directory = options.out ?? `quorum-bench/${suite.name}`
+  const out = resolve(io.cwd, directory)
+  const state = await inspectRunDir(out)
+  if (options.reportOnly && state.kind !== 'run') throw usageIssue('--out', 'holds no run, so --report-only has nothing to report')
+  const salt = state.kind === 'run'
+    ? state.run.salt
+    : newSalt()
+  const configurations = loaded.map(({ path, config }): RunConfiguration => ({
+    path: path ?? null,
+    fingerprint: fingerprint(config, salt, kind),
+  }))
+  const duplicates = duplicateIssues(configurations, words)
+  if (duplicates.length > 0) throw new ConfigError(duplicates)
+  const runFile: RunFile = {
+    format: RUN_FORMAT,
+    ...kind === 'panel'
+      ? { kind }
+      : {},
+    quorum: VERSION,
+    suite: {
+      name: suite.name,
+      reviewHash: suite.reviewHash,
+      scoringHash: suite.scoringHash,
+      firstScoringHash: state.kind === 'run'
+        ? state.run.suite.firstScoringHash
+        : suite.scoringHash,
+    },
+    salt,
+    configurations,
+  }
+  if (state.kind === 'run') {
+    const differences = runDifferences(state.run, runFile)
+    if (differences.length > 0) throw new ConfigError(differences)
+  }
+  return { directory, out, state, runFile }
+}
+
+/** What a record of the run being resumed that names no case of the suite is refused with. */
+export const UNKNOWN_CASE = 'names a case the suite does not have'
+
+/**
+ * Read the records of the run being resumed, a review's or a judgment's as `read.parse` reads them, and hand each to
+ * `read.keep`, which scores it and returns undefined, or returns the problem with a record that names a case the suite
+ * does not have (`UNKNOWN_CASE`). A line that names a configuration the run does not have refuses the run directory
+ * first. A last line a killed run cut short is not read, and `read.torn` is written as a warning. What the read found of
+ * the file (where its valid lines end and how long it was) is returned, for `openRecords` to check. A new run holds nothing.
+ */
+export async function readRunScores<R extends { readonly fingerprint: string, readonly case: string }>(io: CliIO, run: RunCheck, read: { readonly parse: (line: string) => R | undefined, readonly keep: (record: R) => string | undefined, readonly torn: string }): Promise<ReadSizes> {
+  const { out, state, runFile } = run
+  if (state.kind !== 'run') return { validBytes: 0, bytes: 0 }
+  const known = new Set(runFile.configurations.map(({ fingerprint }) => fingerprint))
+  const found = await readRecords(out, record => known.has(record.fingerprint)
+    ? read.keep(record)
+    : 'names a configuration this run does not have', read.parse)
+  if (found.torn) writeLines(io.stderr, [read.torn])
+  return { validBytes: found.validBytes, bytes: found.bytes }
+}
+
 /**
  * Write `run.json` as the run needs it: a new run is made, with its directory; a run being resumed whose
  * recorded scoring hash is not the suite's now is written again with that scoring hash alone changed, so
@@ -222,4 +292,36 @@ export function outcomeExit(io: CliIO, outcome: RunReviewsOutcome, maxRunTokens:
   return outcome.failed > 0
     ? BENCH_EXIT.failed
     : BENCH_EXIT.ok
+}
+
+/**
+ * The steps a run of either kind walks once it is checked and its records are read, in this order: the `warnings` on
+ * stderr, the `plan` (on stdout for `--dry-run`, else on stderr) and, for a dry run, the `dryRun` line and exit 0 with
+ * nothing run or written; the interrupt, which leaves the run directory as it was; `--report-only`, which writes
+ * `run.json` as the run needs it (see `writeRun`), the reports and exits 0; then the run's own `refuse`, which throws
+ * what it refuses before anything is written, `execute`, which runs the planned `noun`s (reviews or judgments), the
+ * reports and the exit the outcome gives (see `outcomeExit`).
+ */
+export async function runSteps(io: CliIO, options: BenchOptions, steps: { readonly run: RunCheck, readonly warnings: readonly string[], readonly plan: readonly string[], readonly dryRun: string, readonly noun: 'review' | 'judgment', readonly refuse?: () => void, readonly execute: () => Promise<RunReviewsOutcome>, readonly reports: () => Promise<void> }): Promise<number> {
+  const { run, warnings, plan, dryRun, noun, refuse, execute, reports } = steps
+  writeLines(io.stderr, warnings)
+  writeLines(options.dryRun ? io.stdout : io.stderr, plan)
+  if (options.dryRun) {
+    writeLines(io.stdout, [dryRun])
+    return BENCH_EXIT.ok
+  }
+  if (io.signal?.aborted) {
+    io.stderr.write('interrupted\n')
+    return BENCH_EXIT.interrupted
+  }
+
+  if (options.reportOnly) {
+    await writeRun(run)
+    await reports()
+    return BENCH_EXIT.ok
+  }
+  refuse?.()
+  const outcome = await execute()
+  await reports()
+  return outcomeExit(io, outcome, options.maxRunTokens, noun)
 }
