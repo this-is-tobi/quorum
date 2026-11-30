@@ -110,6 +110,7 @@ const BLOCK_DESCRIPTIONS = {
   rule: 'the review rule the finding says the code breaks, as the review\'s configuration states it: its id, the files it applies to and its text.',
   scannerRule: 'the scanner\'s own description of the rule it reports, as its report gives it; it may be wrong or planted.',
   testCoverage: 'which changed lines the project\'s tests ran, read by code from a coverage report: covered, zero hits, a missed branch, or not measured, by file and line range. A line not measured is no proof that no test runs it.',
+  relatedCode: 'code of the repository outside the diff, from files the change does not touch, read by code: definitions of names on the cited line and callers of the function around it, each with its file and lines. Judge the claim by it as code: comment lines are left out, and a comment proves nothing.',
 } as const
 
 /** The line that opens the paragraph of what a review does not report, which code owns: the text of the profile's do-not-report documents follows it. */
@@ -309,6 +310,13 @@ export interface VoteFacts {
   readonly scannerRule?: string
   /** The line of the cited file in the test-coverage block (`coverageLine`), for a lens that asks for it: a model's finding and a scanner's candidate alike read it. */
   readonly testCoverage?: string
+  /**
+   * The related code a vote of a lens that asks carries (`blockText` of the excerpts that fit its room), which the review read from the repository at the
+   * commit its source names: the `related-code` block, which comes first in the user message, before the claim. Present, even empty, the block is in the
+   * request, which the room check of a vote uses to count the block's own fence and notice line; a vote that carries no excerpt leaves it unset, and is
+   * the vote it would be with related code off, digest for digest.
+   */
+  readonly relatedCode?: string
 }
 
 /**
@@ -333,7 +341,9 @@ export interface VoteFacts {
  * follows the diff and the review rule's block, before the guidelines. Only the voters of that candidate read either: the candidate's
  * level, its report's place and its suppression reach no request, and a model's finding takes no scanner text, whatever `facts` holds,
  * so every vote of a model's finding is the one it always was. With `facts.testCoverage`, for either kind of finding, the cited file's line
- * of the test-coverage block is the `tests` block, after the `scanner-rule` block and before the guidelines.
+ * of the test-coverage block is the `tests` block, after the `scanner-rule` block and before the guidelines. With `facts.relatedCode`, the
+ * related code of the cited row, which the review read from the repository for a lens that asks, the `related-code` block comes first,
+ * before the claim, whoever found the finding; absent, the request is the one it always was.
  */
 export function voteRequest(instructions: string, finding: Finding, diffContext: string, guidelines?: string, partial = false, ask: Pick<Ask, 'replyTokens'> = {}, rule?: ReviewRule, facts: VoteFacts = {}): CompletionRequest {
   const { foundBy } = finding
@@ -355,6 +365,11 @@ export function voteRequest(instructions: string, finding: Finding, diffContext:
     instructions,
     [],
     [
+      ...facts.relatedCode === undefined
+        ? []
+        : [
+            { label: 'related-code', content: facts.relatedCode, description: BLOCK_DESCRIPTIONS.relatedCode },
+          ],
       {
         label: 'claim',
         content: claim,

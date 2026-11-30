@@ -21,7 +21,7 @@ const OPEN_PART_ISSUE = 'holds a {{ that opens no placeholder: write \\{{ for a 
 /**
  * Every problem that keeps a profile from running, all at once. Each field is checked by shape
  * first, because an untyped caller can hand over anything and a `TypeError` is no report: the
- * profile itself, the id, the lenses (and each lens, its `testCoverage` too), the policy, both prompts, `failOn`, `gating`, `requireRule`, `changedLinesOnly`, `testCoverage`, `maxFindings` and
+ * profile itself, the id, the lenses (and each lens, its `testCoverage` and its `relatedCode` too), the policy, both prompts, `failOn`, `gating`, `requireRule`, `changedLinesOnly`, `testCoverage`, `maxFindings` and
  * the documents (`guidelines`, `doNotReport`, `rules` and `documents`, which are cleaned as a review sends them and refused
  * over their caps, too deep to clean or, for the rules, a repeated id: see `profileDocumentIssues`). What follows the shape
  * is the policy for the lens count and both templates, so a library caller gets the checks a config file gets, and a typo
@@ -148,6 +148,7 @@ function lensIssues(lenses: unknown, root: string): ConfigIssue[] {
     if (typeof lens.question !== 'string') issues.push({ path: `${path}.question`, message: 'must be a string' })
     else if (lens.question.trim() === '') issues.push({ path: `${path}.question`, message: 'must not be empty' })
     if (lens.testCoverage !== undefined && typeof lens.testCoverage !== 'boolean') issues.push({ path: `${path}.testCoverage`, message: 'must be true or false' })
+    if (lens.relatedCode !== undefined && typeof lens.relatedCode !== 'boolean') issues.push({ path: `${path}.relatedCode`, message: 'must be true or false' })
   })
   return issues
 }

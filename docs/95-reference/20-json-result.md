@@ -37,6 +37,7 @@ Each list keeps the order in which the finder listed its findings, the first pro
 | `totalVotes` | number | The votes asked for, one per lens, failed ones included |
 | `confidence` | `"high"`, `"medium"` or `"low"` | The highest level the kept votes reach. A discarded or unreviewed verdict reached none: the JSON leaves the key out, and in the object `review` resolves with, the key is there with the value `undefined` |
 | `votes` | vote[] | One per lens, in the profile's lens order |
+| `relatedCode` | object | Only for a verdict of a profile that has a lens that asks for related code, in a review given a reader of the repository's code: what the finding's voters were given of it, and what the rules dropped: [Related code](#related-code). Last in the verdict, the public view's too. The key is absent for every other verdict, so a review with related code off writes the verdicts it always wrote |
 
 Cleaned means stripped of control, format and other invisible characters, with whitespace collapsed to single spaces. A value cut at its cap ends with `…`. A trailing carriage return is removed from each evidence line.
 
@@ -48,6 +49,8 @@ Cleaned means stripped of control, format and other invisible characters, with w
 | `vote` | object or `null` | `keep`, a boolean, then `reasoning`, a string; `null` when the vote failed |
 | `error` | string or `null` | `null`, or why the vote failed: the message of the error, such as `default: HTTP 503: "model is loading"`, or the text of anything else the provider threw |
 | `failure` | object or `null` | `null` for a vote that was cast; else `kind`, what the vote failed with: a provider's kind (`http`, `network`, `timeout`, `refusal`, `truncated`, `no-answer`, for a reply that ended with no answer, and the rest: [`ProviderError`](../20-using/30-providers.md#providererror)), `token-cap`, `review-deadline` or `interrupted` for a vote the review's token cap, its deadline or its interrupt stopped, `provider-down` for a vote never sent because its provider was found down (three of its calls in a row failed for a reason of its own), `unusable-reply` for a reply the panel could not read, or `unknown`; `status`, an `http` failure's HTTP status, when the provider stated one; and `noAnswer`, what a `truncated` or `no-answer` vote's reply lacked, when its failure said it: `reply` (its answer was cut off at the limit), `thinking` (its reasoning used the limit, or it held only reasoning), `window` (the server's window ended it) or `empty` (it held nothing) |
+| `relatedCode` | number | Only for a vote of a lens that asks for related code, in a review that reads some, whose request was built: how many of the finding's excerpts the request carried, the first ones, `0` when it carried none, as when the lens's voter has no room for the first or the finding has none. The key is absent for every other vote, and for a vote the review stopped before it built its request. The public view keeps it |
+| `quotesRelatedCode` | `true` | Only on a cast vote whose request carried an excerpt, when its reasoning, white space collapsed, holds a code row of an excerpt the request carried, trimmed and collapsed, of at least 16 characters and with a letter: a file's header line and a marker of left-out comment lines are no code row. A fact about the reasoning, which the public view withholds, so it holds none. Absent, never `false`, otherwise: the benchmark counts the discards that quote the code they were given |
 
 A failed vote counts as a reject. Its `failure` holds only what the code read, never a word of the server's or the model's, and it is what the CLI's `--allow-incomplete` reads to tell a vote that failed in passing from one a pull request can cause: [Exit codes](../20-using/10-cli.md#exit-codes). The reports write it as words beside a finding's votes: [How a failed vote reads](../20-using/80-reports.md#how-a-failed-vote-reads).
 
@@ -71,6 +74,7 @@ A failed vote counts as a reject. Its `failure` holds only what the code read, n
 | `concurrency` | object | Only when the review made a call: what each provider's lane did, one entry per provider id, keyed by it: [The lanes](#the-lanes) |
 | `reused` | object | Only when the review was given a state directory (`--state`, or a `store` in the library), even when nothing was reused: `research`, the research calls, and `votes`, the votes, that the store answered instead of a provider, whole numbers of at least 0, counted from the `call` events that say `reused`: [Saved state](../20-using/20-configuration.md#saved-state). A call the store answered spends nothing and adds nothing to `usage` |
 | `judged` | object | Only in a result of `Quorum.judge`, which judges the findings it is given and runs no research: `findings`, how many it was given, a whole number of at least 0, each judged by its profile's panel, so it is the number of verdicts in `kept`, `discarded` and `unreviewed` of the full result. It comes after `concurrency` and `reused`, and the public view keeps it as it is, the count included: the view withholds a discarded given finding, as it withholds a finder's discarded finding ([The public view](#the-public-view)), so `findings` can be more than the verdicts the view lists. A review's result never holds it: [A judgment](./30-library-api.md#judge) |
+| `relatedCode` | object | Only when the review was given a reader of the repository's code, and as `{ "status": "off", "reason" }` when the quorum's `relatedCode` is on and the source names no commit to read it at: what the review read of that code and what it dropped, summed over its findings: [Related code](#related-code). Last in `meta`, after `judged`, and the public view keeps it as it is |
 
 A usage count is valid when it is a finite number of at least 0. A failed call's usage counts too, when its reply reported valid counts, as a reply refused or cut off at its token limit does. `meta.usage`, `meta.calls`, each profile's `stages` and each `invalidFindings`, `invalidRules` and `awayFromChange` are counted from the review's own events, so `meta` and the events cannot disagree.
 
@@ -522,6 +526,37 @@ A served `model` is the server's own text, so quorum cleans it as it does a find
 
 `readResult` refuses a `served` of nine entries, a served `model` of more than 100 characters, a `calls` or a `servedOthers` of `served` that is no whole number of at least 1, a role's count that is no whole number of at least 0, a `failed` key that is none of the kinds above, and a field that is none of these.
 
+### Related code
+
+`relatedCode` is present only with related code on: a review given a reader of the repository's code ([`review`](./30-library-api.md#review)'s `relatedCode`), where a lens of a profile asks for it. A review with it off writes no `relatedCode` anywhere, and every field above is as it was. The record says what each finding's voters were given and what was dropped, as paths, lines, kinds, names and counts: the code itself is never in a result, and is read again from the repository at `meta.relatedCode.commit`.
+
+A verdict's `relatedCode` holds, in this order:
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `excerpts` | excerpt[] | The excerpts the finding's votes could carry, in the order they come: the definitions of the names on the cited row, in the names' order, then the callers of the function around it, ranked by locality. A vote carries the first ones that fit its room (`votes[].relatedCode`) |
+| `dropped` | object | What the rules left out, each a whole number of at least 0, in this order: `leftToDiff`, the names whose definition the change itself holds, which the diff shows; `tooCommon`, the names and the function with more than 20 definitions or call sites, or too many hits for the lookup to hold; `member`, the member names (after `.`, `->` or `::`) defined more than once; `moreNames`, the names of the cited row past the 8 looked up; `noFunction`, `true` when no function was found around the cited row, so no caller was looked up, and absent otherwise; `pastCap`, the excerpts past a finding's 4 definitions and 3 callers; `notSource`, the excerpts of a file read as no source (a NUL byte, no UTF-8, a pointer to a large file, a row of over 1000 bytes, a comment read as code, a line that is not there); `held`, the excerpts held back whole, since their text holds a credential, a hidden character or text addressed to a reviewer; `overRoom`, the excerpts a vote of a lens that asks did not carry, the finding's excerpts less the fewest that a vote that built its request carried; `unreadable`, the lookups and reads git failed, 0 or 1 |
+| `none` | string | Why the rules read nothing for the finding, absent when they read something: `no-row`, a scanner's file-level candidate, which cites no row, or a line no hunk shows of the new file; `cited-file`, the cited file is one related code does not read (a language it does not know, a vendored, minified, lock, test or secret file, or a file of instructions for an agent); `review-cap`, the files its excerpts need pass what is left of the review's 32 MiB of files (a file is read once, and a later finding whose files fit what is left is read); `stopped`, the review's deadline or its interrupt came first |
+
+An excerpt holds, in this order: `file`, its path in the repository, `start` and `end`, its first and last line from 1, `kind`, `definition` or `caller`, `name`, the name it defines or the function it calls, at most 64 characters, `bytes`, the UTF-8 bytes of its text, its header included, `commentLines`, the comment lines it leaves out, absent when none, and `cut`, `true` when it was cut at its 1536 bytes, absent otherwise.
+
+`meta.relatedCode` is one of two records, told by `status`. `"on"` holds, in this order:
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `status` | `"on"` | The review read related code |
+| `commit` | string | The full id of the commit it was read at: the source's merge base, `head` or `commit` |
+| `rules` | string | The SHA-256, in hexadecimal, of the rules' starting values, the language table and the gates of the files read: two results with another `rules` were picked by other rules, and are not compared |
+| `findings` | number | The verdicts that have a `relatedCode`: those of the profiles with a lens that asks |
+| `given` | number | Of them, the verdicts a vote carried an excerpt to |
+| `excerpts`, `bytes`, `commentLines` | number | The excerpts the verdicts record, their bytes and the comment lines they leave out |
+| `dropped` | object | The verdicts' counts of `leftToDiff`, `tooCommon`, `member`, `moreNames`, `pastCap`, `notSource`, `overRoom` and `unreadable`, summed, with `noFunction` the verdicts that have it and then one count of the verdicts with each `none`: `noRow`, `citedFile`, `reviewCap` and `stopped`. The held excerpts are in `held` |
+| `held` | object | The excerpts held back whole, by what held them: `credential`, `hidden` (a hidden character) and `addressed` (text addressed to a reviewer), summed over the findings |
+
+`"off"` holds `status` and `reason`: `diff`, a diff names no commit to read code at, or `no-commit-yet`, the local changes of a repository that has no commit yet. It is written when the quorum's `relatedCode` is on, which asks for related code, and the source has none to give.
+
+The public view keeps all of it as it is, a verdict's record copied, but for `quotesRelatedCode`, which speaks of the reasoning the view withholds.
+
 ## Incomplete reasons
 
 | Reason | Recorded when | `detail` |
@@ -554,7 +589,7 @@ Each gap makes the review incomplete, as an unreviewed finding does: the CLI exi
 | Where | In the public view |
 | --- | --- |
 | `meta.view` | `"public"`, right after `version`. A full result has no `view` |
-| A vote | Three fields, in this order: `angle`, `keep`, a boolean, `null` when the vote failed, and `failure`, as in [A vote](#a-vote). There is no `vote`, no `reasoning` and no `error` |
+| A vote | Three fields, in this order: `angle`, `keep`, a boolean, `null` when the vote failed, and `failure`, as in [A vote](#a-vote), then `relatedCode` when the vote has one, a count. There is no `vote`, no `reasoning`, no `error` and no `quotesRelatedCode`, which speaks of the reasoning |
 | `discarded` | Only the discarded verdicts a scanner found (`foundBy.kind` is `scanner`), in the result's order, each with its votes as the view keeps them. The finder's discarded findings are withheld: a finding the panel rejected is a probe the author can read back, where a scanner's issue is no such secret, since the scan ran on the author's code and its report is the author's to read. `[]` when the review read no report. `publicViewSchema` refuses a discarded verdict the finder found |
 | `meta.profiles.<id>.discarded` | The number of findings of the profile that were discarded, after `gating`, the scanner's included: the finder's withheld ones are that count less the list's |
 | `meta.profiles.<id>.providers` | Absent: no provider and no model is named |
@@ -566,11 +601,13 @@ Each gap makes the review incomplete, as an unreviewed finding does: the CLI exi
 | `meta.adaptations` | Kept as it is: a provider's id and code words, nothing a server or a model wrote |
 | `meta.reused` | Kept as it is, when the review has one: two counts |
 | `meta.judged` | Kept as it is, when the result is a judgment's: one count, after `concurrency` |
+| A verdict's `relatedCode` | Kept, copied: paths, lines, kinds, names and counts, never code. Last in the verdict |
+| `meta.relatedCode` | Kept as it is, when the review has one, last in `meta`: [Related code](#related-code) |
 | `meta.profiles.<id>.recovery` | Kept as it is, when the profile has one: four counts |
 | `meta.profiles.<id>.stages` | Kept as it is, after `invalidRules`: the time of each stage that ended, as `meta.durationMs` is kept |
 | An incomplete entry | `profile`, `reason`, then `file` when it has one, and no `detail`: a report describes a gap by its reason, in fixed words |
 
-Everything else is as in the full result: the findings with their evidence and the id of the rule each cites, the profiles' policy, `failOn`, `gating`, `invalidFindings`, `rules`, `invalidRules`, `awayFromChange`, `testCoverage`, `asksNothing` and coverage, a finding's `testCoverage`, the files left out, a held file's name, reason and rule included, and the flags with their details. `meta` is written in this order: `version`, `view`, `startedAt`, `durationMs`, `source`, `profiles`, `incomplete`, `leftOut`, `flags`, `context`, `adaptations`, then `reused` when the review has one, `concurrency` when it made a call and `judged` in a judgment's result; a profile in this one: `policy`, `failOn`, `gating`, `discarded`, `invalidFindings`, `rules`, `invalidRules`, `awayFromChange` when the profile reviews changed lines only, `testCoverage` when the profile reads test coverage, `stages`, `asksNothing` when the profile asked nothing, `coverage`.
+Everything else is as in the full result: the findings with their evidence and the id of the rule each cites, the profiles' policy, `failOn`, `gating`, `invalidFindings`, `rules`, `invalidRules`, `awayFromChange`, `testCoverage`, `asksNothing` and coverage, a finding's `testCoverage`, the files left out, a held file's name, reason and rule included, and the flags with their details. `meta` is written in this order: `version`, `view`, `startedAt`, `durationMs`, `source`, `profiles`, `incomplete`, `leftOut`, `flags`, `context`, `adaptations`, then `reused` when the review has one, `concurrency` when it made a call, `judged` in a judgment's result and `relatedCode` when the review has one; a profile in this one: `policy`, `failOn`, `gating`, `discarded`, `invalidFindings`, `rules`, `invalidRules`, `awayFromChange` when the profile reviews changed lines only, `testCoverage` when the profile reads test coverage, `stages`, `asksNothing` when the profile asked nothing, `coverage`.
 
 ```json
 {

@@ -27,6 +27,7 @@ import { COMMIT_ID, MAX_DOCUMENT_PATH, SHA256 } from './documents.ts'
 import { NO_ANSWERS, PROVIDER_ERROR_KINDS } from './errors.ts'
 import { SKIP_RULES, sourceIssues } from './inputs.ts'
 import { FAIL_ON_LEVELS, PROFILE_ID_PATTERN } from './profile.ts'
+import { RELATED_VALUES } from './related.ts'
 import { RULE_ID } from './rules.ts'
 import { SECRET_RULES } from './secrets.ts'
 import { FINGERPRINT_PATTERN } from './stages/research.ts'
@@ -81,12 +82,15 @@ const lensVote = z.strictObject({
   vote: vote.nullable(),
   error: z.string().nullable(),
   failure: voteFailure.nullable(),
+  relatedCode: count.optional(),
+  quotesRelatedCode: z.literal(true).optional(),
 })
-/** A vote as the public view keeps it: no reasoning and no error. */
+/** A vote as the public view keeps it: no reasoning and no error, and so no word of whether its reasoning quotes related code. */
 const publicVote = z.strictObject({
   angle: z.string(),
   keep: z.boolean().nullable(),
   failure: voteFailure.nullable(),
+  relatedCode: count.optional(),
 })
 /** What proposed a finding: the model's finder, or a scanner's report, whose texts are within the caps the harness keeps. */
 const foundBy = z.discriminatedUnion('kind', [
@@ -110,6 +114,76 @@ const lineTestCoverage = z.enum([
   'zero',
   'not-measured',
 ])
+/** One excerpt of related code as a result records it: the file, the lines, the kind, the name and the counts, never the code. */
+const relatedExcerpt = z.strictObject({
+  file: z.string(),
+  start: z.int().min(1),
+  end: z.int().min(1),
+  kind: z.enum(['definition', 'caller']),
+  name: z.string().max(RELATED_VALUES.nameMax),
+  bytes: count,
+  commentLines: z.int().min(1).optional(),
+  cut: z.literal(true).optional(),
+})
+/** What a finding was given of the repository's code beyond the diff, and what was dropped (`RelatedCode`). */
+const relatedCode = z.strictObject({
+  excerpts: z.array(relatedExcerpt),
+  dropped: z.strictObject({
+    leftToDiff: count,
+    tooCommon: count,
+    member: count,
+    moreNames: count,
+    noFunction: z.literal(true).optional(),
+    pastCap: count,
+    notSource: count,
+    held: count,
+    overRoom: count,
+    unreadable: count,
+  }),
+  none: z.enum([
+    'no-row',
+    'cited-file',
+    'review-cap',
+    'stopped',
+  ]).optional(),
+})
+/** What a review records of its related code: what was read and dropped, summed over its findings, or why it read none (`RelatedCodeMeta`). */
+const relatedCodeMeta = z.discriminatedUnion('status', [
+  z.strictObject({
+    status: z.literal('on'),
+    commit: z.string().regex(COMMIT_ID),
+    rules: z.string().regex(SHA256),
+    findings: count,
+    given: count,
+    excerpts: count,
+    bytes: count,
+    commentLines: count,
+    dropped: z.strictObject({
+      leftToDiff: count,
+      tooCommon: count,
+      member: count,
+      moreNames: count,
+      noFunction: count,
+      pastCap: count,
+      notSource: count,
+      overRoom: count,
+      unreadable: count,
+      noRow: count,
+      citedFile: count,
+      reviewCap: count,
+      stopped: count,
+    }),
+    held: z.strictObject({
+      credential: count,
+      hidden: count,
+      addressed: count,
+    }),
+  }),
+  z.strictObject({
+    status: z.literal('off'),
+    reason: z.enum(['diff', 'no-commit-yet']),
+  }),
+])
 /** A verdict whose votes are `votes`: one shape for the full result and the public view. */
 function verdictOf<Votes extends z.ZodType>(votes: Votes) {
   return z.strictObject({
@@ -131,6 +205,7 @@ function verdictOf<Votes extends z.ZodType>(votes: Votes) {
     totalVotes: count,
     confidence: confidence.optional(),
     votes: z.array(votes),
+    relatedCode: relatedCode.optional(),
   })
 }
 const providerRef = z.strictObject({
@@ -767,6 +842,7 @@ export const resultSchema = z.strictObject({
     reused: reused.optional(),
     concurrency: concurrency.optional(),
     judged: judged.optional(),
+    relatedCode: relatedCodeMeta.optional(),
   }),
 }).superRefine(checkResult)
 
@@ -811,5 +887,6 @@ export const publicViewSchema = z.strictObject({
     reused: reused.optional(),
     concurrency: concurrency.optional(),
     judged: judged.optional(),
+    relatedCode: relatedCodeMeta.optional(),
   }),
 }).superRefine(checkResult).superRefine(checkDiscarded)

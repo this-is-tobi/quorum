@@ -7,7 +7,8 @@
  * - **a vote's reasoning and its error:** the reasoning is a model's text about the author's code, and the
  *   error quotes a server; either shows which wording moved a voter, an oracle to tune the next push by. A vote
  *   keeps its lens, whether it kept the finding (`null` when it failed) and what it failed with, which are
- *   words and numbers quorum wrote;
+ *   words and numbers quorum wrote, and how many excerpts of related code its request carried, a count (never whether its reasoning quotes
+ *   one, which speaks of the reasoning the view withholds);
  * - **the discarded findings the finder reported:** a finding the panel rejected is a probe the author can read back, and the text
  *   of each is the finder's. The view lists none of them and counts them per profile, in `meta.profiles.<id>.discarded`. A
  *   discarded finding a scanner's report gave is no such secret: the scan ran on the author's code and its report is the author's to
@@ -31,7 +32,8 @@
  * - **each gap's detail:** a detail quotes a file name, a finder's text or a server's, so the view keeps the
  *   profile, the reason and the file, and a reporter writes the reason's fixed words (`GAP_WORDS`).
  *
- * Everything else stays: the findings with their evidence and the id of the review rule each cites, the files left out, a held file's name, reason and
+ * Everything else stays: the findings with their evidence and the id of the review rule each cites, what related code each was given and dropped and
+ * what the review read of it (paths, lines, kinds, names and counts, never code), the files left out, a held file's name, reason and
  * rule included, each profile's counts of its rules and of the citations refused, the flags with their details, which quorum's code writes, and the documents the review read as policy
  * and the scanner reports it read (`meta.context`), each a hash, a path, a commit, a cleaned scanner name and counts and never a text or a report's file name. `meta.view` says it is the
  * public view, so no reader mistakes it for the full result.
@@ -66,12 +68,16 @@ export function isPublicView(input: QuorumResult | PublicView): input is PublicV
 function publicVote(lensVote: LensVote): PublicVote {
   const cast = ownData(lensVote, 'vote')
   const keep = ownData(cast, 'keep')
+  const related = ownData(lensVote, 'relatedCode')
   return {
     angle: lensVote.angle,
     keep: typeof keep === 'boolean'
       ? keep
       : null,
     failure: structuredClone(lensVote.failure ?? null),
+    ...typeof related === 'number'
+      ? { relatedCode: related }
+      : {},
   }
 }
 
@@ -84,6 +90,11 @@ function publicVerdict(verdict: Verdict): PublicVerdict {
     votes: Array.isArray(votes)
       ? votes.map(publicVote)
       : [],
+    ...verdict.relatedCode === undefined
+      ? {}
+      : {
+          relatedCode: structuredClone(verdict.relatedCode),
+        },
   }
 }
 
@@ -178,6 +189,11 @@ function publicMeta(result: QuorumResult): PublicMeta {
       ? {}
       : {
           judged: { ...meta.judged },
+        },
+    ...meta.relatedCode === undefined
+      ? {}
+      : {
+          relatedCode: structuredClone(meta.relatedCode),
         },
   }
 }
