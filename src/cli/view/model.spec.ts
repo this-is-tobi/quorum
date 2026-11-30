@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { IncompleteReason, QuorumEvent } from '../../core/types.ts'
+import type { IncompleteReason, QuorumEvent, RelatedStart } from '../../core/types.ts'
 import { longReview, providerDown, replay, slowResearch, streamedReview, twoProfiles } from '../../testing/events.ts'
 import { BUCKET_MS, BUCKETS, DEFAULT_FACTS, fold, stageEnd, stageStart, stageTime, startState } from './model.ts'
 import type { ViewState } from './model.ts'
@@ -966,6 +966,73 @@ describe('fold', () => {
       { kind: 'timeout' },
     ])
     expect(state.causes.get('provider-down')).toEqual([stalled])
+  })
+
+  it('counts the findings each profile that asks for related code was given some for, from its related-code events', () => {
+    /** The start of a review of `profiles` whose related code is `relatedCode`. */
+    const startOf = (profiles: string[], relatedCode: RelatedStart): QuorumEvent => ({
+      type: 'run:start',
+      profiles,
+      providers: Object.fromEntries(profiles.map(id => [
+        id,
+        {
+          research: API,
+          lenses: { reachability: API },
+        },
+      ])),
+      relatedCode,
+    })
+    const on = (lenses: Record<string, string[]>): RelatedStart => ({
+      status: 'on',
+      commit: 'a'.repeat(40),
+      basis: 'merge-base',
+      lenses,
+    })
+    const run = startOf(['security', 'best-practices'], on({
+      security: ['reachability', 'defenses'],
+    }))
+    const looked = (profile: string, findingId: string, excerpts: number, changes: Partial<Extract<QuorumEvent, { type: 'related-code' }>> = {}): [number, QuorumEvent] => [
+      1,
+      {
+        type: 'related-code',
+        profile,
+        findingId,
+        file: 'src/api/files.ts',
+        line: 42,
+        excerpts,
+        bytes: 0,
+        commentLines: 0,
+        held: { credential: 0, hidden: 0, addressed: 0 },
+        durationMs: 1,
+        ...changes,
+      },
+    ]
+    // A profile with a lens that asks has its count from the start of the review; the one that asks nothing has none.
+    const first = folded([0, run])
+    expect(first.profiles.get('security')?.related).toEqual({ given: 0, findings: 0 })
+    expect(first.profiles.get('best-practices')?.related).toBeUndefined()
+    // A finding counts once worked out, given some when an excerpt was picked for it, and a lookup git failed counts as one that was given none.
+    const state = folded([0, run], looked('security', 'a', 2), looked('security', 'b', 0, { none: 'cited-file' }), looked('security', 'c', 0, { failed: true }), looked('security', 'd', 1))
+    expect(state.profiles.get('security')?.related).toEqual({ given: 2, findings: 4 })
+    expect(state.profiles.get('best-practices')?.related).toBeUndefined()
+    // A review with related code off, or whose run:start names none that asks, keeps no count; and a new run starts it again.
+    expect(folded([
+      0,
+      started(['security']),
+    ]).profiles.get('security')?.related).toBeUndefined()
+    expect(folded([
+      0,
+      startOf(['security'], { status: 'off', reason: 'diff' }),
+    ]).profiles.get('security')?.related).toBeUndefined()
+    expect(fold(state, run, 5).profiles.get('security')?.related).toEqual({ given: 0, findings: 0 })
+    // An id that is the name of an inherited property is no profile that asks.
+    const odd = folded([
+      0,
+      startOf(['constructor', 'toString'], on({})),
+    ])
+    expect([
+      ...odd.profiles.values(),
+    ].map(profile => profile.related)).toEqual([undefined, undefined])
   })
 
   it('prefixes when several profiles run, and starts a fresh state at each run:start of one writer', () => {

@@ -18,6 +18,37 @@ const LEVELS: LineLevel[] = [
   'error',
 ]
 
+/** The `run:start` event of a review of `security` whose related code is `relatedCode`: on at a commit, or off. */
+function started(relatedCode?: Extract<QuorumEvent, { type: 'run:start' }>['relatedCode']): QuorumEvent {
+  return {
+    type: 'run:start',
+    profiles: ['security'],
+    providers: {},
+    ...relatedCode === undefined
+      ? {}
+      : { relatedCode },
+  }
+}
+
+/** The `related-code` event of the finding at `file:42`, which git failed the lookup of when `failed`. */
+function looked(file: string, failed: boolean): QuorumEvent {
+  return {
+    type: 'related-code',
+    profile: 'security',
+    findingId: 'f',
+    file,
+    line: 42,
+    excerpts: 0,
+    bytes: 0,
+    commentLines: 0,
+    held: { credential: 0, hidden: 0, addressed: 0 },
+    durationMs: 3,
+    ...failed
+      ? { failed: true as const }
+      : {},
+  }
+}
+
 describe('jsonWriter', () => {
   it('writes each event as one line that JSON.parse reads back, its hidden characters escaped', () => {
     const lines: string[] = []
@@ -139,5 +170,59 @@ describe('jsonWriter', () => {
     await none.close()
     none.restore()
     expect(quiet).toEqual(['a warning line<U+001B>', 'a error line<U+001B>'])
+  })
+})
+
+describe('quietWriter', () => {
+  it('writes the two related-code warnings in the quiet mode, and no other line of the review\'s events', () => {
+    const quiet: string[] = []
+    const none = quietWriter(line => quiet.push(line))
+    none.begin(DEFAULT_FACTS)
+    // A review of a diff that was asked for related code reads none: the one line a person who chose the quiet mode still needs, before any call.
+    none.sink(started({ status: 'off', reason: 'diff' }))
+    // What a review that reads some says before its first call is no warning, so the quiet mode keeps it back.
+    none.sink(started({
+      status: 'on',
+      commit: 'a'.repeat(40),
+      basis: 'merge-base',
+      lenses: {
+        security: ['reachability'],
+      },
+    }))
+    none.sink(started())
+    none.sink(looked('src/api/files.ts', false))
+    none.sink(looked('src/api/files.ts', true))
+    // A name the repository wrote cannot act on a terminal.
+    none.sink(looked(`src/${ESC}[2J${OVERRIDE}.ts`, true))
+    none.sink(started({ status: 'off', reason: 'no-commit-yet' }))
+    none.sink({
+      type: 'run:end',
+      kept: 1,
+      discarded: 0,
+      unreviewed: 0,
+      incomplete: 0,
+      durationMs: 1,
+    })
+    expect(quiet).toEqual([
+      'warning: related code: off for this review, since a diff names no commit to read it at',
+      'warning: related code: the lookup of src/api/files.ts:42 failed, so its finding goes without related code',
+      // A name that holds a control character is quoted, as a finding's head quotes it, its escape written as the JSON text of one.
+      `warning: related code: the lookup of "src/${String.fromCharCode(0x5C)}u001b[2J<U+202E>.ts":42 failed, so its finding goes without related code`,
+      'warning: related code: off for this review, since the repository has no commit yet to read it at',
+    ])
+    for (const line of quiet) expect(line).not.toMatch(ANY_HIDDEN)
+  })
+
+  it('writes a failed lookup\'s warning without the finding\'s file and line under the public view', () => {
+    const quiet: string[] = []
+    const none = quietWriter(line => quiet.push(line), 'public')
+    none.sink(started({ status: 'off', reason: 'diff' }))
+    none.sink(looked('src/api/files.ts', true))
+    none.sink(looked('src/api/files.ts', false))
+    expect(quiet).toEqual([
+      'warning: related code: off for this review, since a diff names no commit to read it at',
+      'warning: related code: a lookup failed, so its finding goes without related code',
+    ])
+    expect(quiet.join('\n')).not.toContain('src/api/files.ts')
   })
 })

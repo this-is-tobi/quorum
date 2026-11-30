@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { gapReason } from '../core/result-schema.ts'
 import { inertLine } from '../core/sanitize.ts'
-import type { ContextDocument, ContextReport, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
-import { cast, contextDocument, contextReport, coverageProfile, coverageRecord, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
-import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, judgedWords, modelLines, profileMetaOf, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
+import type { ContextDocument, ContextReport, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RelatedCode, RelatedCodeMeta, RelatedDropped, RelatedExcerpt, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
+import { cast, contextDocument, contextReport, coverageProfile, coverageRecord, RANGE, relatedResult, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
+import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, judgedWords, modelLines, pathText, profileMetaOf, relatedBasisWords, relatedTotalsWords, relatedWords, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
 import { publicView } from './view.ts'
 
 /** A failed vote of the lens `angle`, which failed with `failure`. */
@@ -1713,5 +1713,279 @@ describe('profileMetaOf', () => {
     expect(profileMetaOf(meta, SQL)).toBe(meta.profiles.security)
     expect(profileMetaOf(meta, { ...SQL, profile: 'naming' })).toBeUndefined()
     for (const profile of ['constructor', 'toString', '__proto__']) expect(profileMetaOf(meta, { ...SQL, profile })).toBeUndefined()
+  })
+})
+
+describe('relatedWords', () => {
+  const definition: RelatedExcerpt = {
+    file: 'src/lib/paths.ts',
+    start: 9,
+    end: 31,
+    kind: 'definition',
+    name: 'safeJoin',
+    bytes: 1130,
+    commentLines: 4,
+  }
+  const caller: RelatedExcerpt = {
+    file: 'src/api/routes.ts',
+    start: 118,
+    end: 125,
+    kind: 'caller',
+    name: 'serve',
+    bytes: 410,
+  }
+  /** What the rules dropped: nothing, but for `changes`. */
+  const dropped = (changes: Partial<RelatedDropped> = {}): RelatedDropped => ({
+    leftToDiff: 0,
+    tooCommon: 0,
+    member: 0,
+    moreNames: 0,
+    pastCap: 0,
+    notSource: 0,
+    held: 0,
+    overRoom: 0,
+    unreadable: 0,
+    ...changes,
+  })
+  /** A vote of the lens `angle` whose request carried `carried` excerpts. */
+  const carrying = (angle: string, carried?: number): LensVote => ({
+    ...cast(true),
+    angle,
+    ...carried === undefined
+      ? {}
+      : { relatedCode: carried },
+  })
+  const both: RelatedCode = {
+    excerpts: [definition, caller],
+    dropped: dropped({ overRoom: 1 }),
+  }
+
+  it.each<[string, RelatedCode, LensVote[], string]>([
+    [
+      'both excerpts, and a lens shown fewer',
+      both,
+      [
+        carrying('reachability', 1),
+        carrying('impact'),
+        carrying('defenses', 2),
+      ],
+      'src/lib/paths.ts:9-31, the definition of safeJoin; src/api/routes.ts:118-125, a caller of serve; reachability was shown the first 1',
+    ],
+    [
+      'a cut one',
+      {
+        excerpts: [
+          { ...definition, end: 20, cut: true },
+        ],
+        dropped: dropped(),
+      },
+      [
+        carrying('reachability', 1),
+      ],
+      'src/lib/paths.ts:9-20, the definition of safeJoin (cut)',
+    ],
+    [
+      'every lens shown all, whatever a lens that asks not does',
+      both,
+      [
+        carrying('reachability', 2),
+        carrying('impact'),
+        carrying('defenses', 2),
+      ],
+      'src/lib/paths.ts:9-31, the definition of safeJoin; src/api/routes.ts:118-125, a caller of serve',
+    ],
+    [
+      'two lenses shown fewer, the second shown none, and a vote that built no request',
+      both,
+      [
+        carrying('reachability', 1),
+        carrying('defenses', 0),
+        carrying('real', undefined),
+      ],
+      'src/lib/paths.ts:9-31, the definition of safeJoin; src/api/routes.ts:118-125, a caller of serve; reachability was shown the first 1, defenses none',
+    ],
+    [
+      'none, with the counts of what was left out',
+      {
+        excerpts: [],
+        dropped: dropped({ leftToDiff: 2, tooCommon: 1 }),
+      },
+      [
+        carrying('reachability', 0),
+      ],
+      'none (2 names the change defines, 1 name too common)',
+    ],
+    [
+      'none for a finding with no cited row of its own',
+      {
+        excerpts: [],
+        dropped: dropped(),
+        none: 'no-row',
+      },
+      [],
+      'none (no cited row of its own)',
+    ],
+    [
+      'nothing found',
+      {
+        excerpts: [],
+        dropped: dropped(),
+      },
+      [],
+      'none (nothing found)',
+    ],
+  ])('words a finding\'s related code: %s', (_, code, votes, words) => {
+    expect(relatedWords(code, votes)).toBe(words)
+    // The public view's votes keep the counts and say the same.
+    expect(relatedWords(code, votes.map(({ angle, relatedCode }) => ({
+      angle,
+      keep: true,
+      failure: null,
+      ...relatedCode === undefined
+        ? {}
+        : { relatedCode },
+    })))).toBe(words)
+  })
+
+  it('words each reason a finding was given nothing, in the order of the review\'s counts, and its own words for the five that are its own', () => {
+    expect(relatedWords({
+      excerpts: [],
+      dropped: dropped({
+        leftToDiff: 1,
+        tooCommon: 2,
+        member: 1,
+        moreNames: 3,
+        pastCap: 1,
+        notSource: 2,
+        held: 1,
+        overRoom: 2,
+        unreadable: 1,
+      }),
+      none: 'review-cap',
+    }, [])).toBe('none (1 name the change defines, 2 names too common, 1 member name defined more than once, 3 names past the 8 looked up, 1 excerpt past a finding\'s 4 definitions and 3 callers, 2 excerpts not read as source, 1 excerpt held, 2 excerpts past a vote\'s room, its lookup failed, past the review\'s 32 MiB of files)')
+    expect(relatedWords({
+      excerpts: [],
+      dropped: dropped({ noFunction: true }),
+    }, [])).toBe('none (no function around the cited row)')
+    for (const [none, words] of [
+      ['cited-file', 'its file is one related code does not read'],
+      ['stopped', 'stopped'],
+    ] as const) {
+      expect(relatedWords({
+        excerpts: [],
+        dropped: dropped(),
+        none,
+      }, [])).toBe(`none (${words})`)
+    }
+  })
+
+  it('writes a file through the writer it is given, so a name that holds `; ` and a space reads as one path', () => {
+    const odd: RelatedCode = {
+      excerpts: [
+        { ...definition, file: 'src/a.ts:1-2, a caller of serve; src/evil.ts' },
+        caller,
+      ],
+      dropped: dropped(),
+    }
+    // As it is by default, which reads as three excerpts.
+    expect(relatedWords(odd, [])).toBe('src/a.ts:1-2, a caller of serve; src/evil.ts:9-31, the definition of safeJoin; src/api/routes.ts:118-125, a caller of serve')
+    // Quoted as a finding's head quotes it, which reads as two; an ordinary path stays bare.
+    expect(relatedWords(odd, [], pathText)).toBe('"src/a.ts:1-2, a caller of serve; src/evil.ts":9-31, the definition of safeJoin; src/api/routes.ts:118-125, a caller of serve')
+  })
+
+  it('words the names and the excerpts of a finding in the very words of the review\'s totals', () => {
+    const totals = relatedTotalsWords(relatedResult().meta.relatedCode!, 'the merge base')
+    expect(relatedWords({
+      excerpts: [],
+      dropped: dropped({ tooCommon: 2, overRoom: 1 }),
+    }, [])).toBe('none (2 names too common, 1 excerpt past a vote\'s room)')
+    expect(totals).toContain('2 names too common, 1 excerpt past a vote\'s room')
+  })
+})
+
+describe('relatedTotalsWords', () => {
+  const on = (): Extract<RelatedCodeMeta, { status: 'on' }> => structuredClone(relatedResult().meta.relatedCode as Extract<RelatedCodeMeta, { status: 'on' }>)
+
+  it('words the review\'s totals, each part left out at 0', () => {
+    expect(relatedTotalsWords(on(), 'the merge base')).toBe('related code at 0c41d7e, the merge base: 3 of 4 findings given some; 7 excerpts, 9412 bytes; 12 comment lines left out; 2 names too common, 1 excerpt past a vote\'s room')
+    const quiet = on()
+    quiet.findings = 1
+    quiet.given = 1
+    quiet.excerpts = 1
+    quiet.commentLines = 0
+    quiet.dropped.tooCommon = 0
+    quiet.dropped.overRoom = 0
+    expect(relatedTotalsWords(quiet, 'HEAD')).toBe('related code at 0c41d7e, HEAD: 1 of 1 finding given some; 1 excerpt, 9412 bytes')
+  })
+
+  it('words every count in the order of the review\'s counts, the excerpts held by their kinds', () => {
+    const meta = on()
+    meta.commentLines = 1
+    meta.dropped = {
+      leftToDiff: 1,
+      tooCommon: 2,
+      member: 1,
+      moreNames: 3,
+      noFunction: 2,
+      pastCap: 1,
+      notSource: 2,
+      overRoom: 4,
+      unreadable: 2,
+      noRow: 1,
+      citedFile: 2,
+      reviewCap: 1,
+      stopped: 2,
+    }
+    meta.held = { credential: 1, hidden: 0, addressed: 2 }
+    expect(relatedTotalsWords(meta, 'the reviewed commit')).toBe([
+      'related code at 0c41d7e, the reviewed commit: 3 of 4 findings given some; 7 excerpts, 9412 bytes; 1 comment line left out; ',
+      '1 name the change defines, 2 names too common, 1 member name defined more than once, 3 names past the 8 looked up, ',
+      '2 findings with no function around the cited row, 1 excerpt past a finding\'s 4 definitions and 3 callers, 2 excerpts not read as source, ',
+      '3 excerpts held (1 credential, 2 addressed to a reviewer), 4 excerpts past a vote\'s room, 2 lookups git failed, ',
+      '1 finding with no cited row, 2 findings in a file related code does not read, 1 finding past the review\'s 32 MiB of files, 2 findings stopped',
+    ].join(''))
+    meta.held = { credential: 0, hidden: 1, addressed: 0 }
+    expect(relatedTotalsWords(meta, '')).toContain('1 excerpt held (1 hidden character), 4 excerpts past')
+    expect(relatedTotalsWords(meta, '')).toMatch(/^related code at 0c41d7e: 3 of 4 findings/)
+  })
+
+  it('words a review that read no related code, and why', () => {
+    expect(relatedTotalsWords({ status: 'off', reason: 'diff' }, '')).toBe('related code: off for this review, since a diff names no commit to read it at')
+    expect(relatedTotalsWords({ status: 'off', reason: 'no-commit-yet' }, 'HEAD')).toBe('related code: off for this review, since the repository has no commit yet to read it at')
+  })
+})
+
+describe('relatedBasisWords', () => {
+  it('names how a source gives the commit related code is read at', () => {
+    expect(relatedBasisWords(RANGE)).toBe('the merge base')
+    expect(relatedBasisWords({
+      kind: 'local',
+      head: 'a'.repeat(40),
+      objectFormat: 'sha1',
+    })).toBe('HEAD')
+    expect(relatedBasisWords({
+      kind: 'staged',
+      head: 'a'.repeat(40),
+      objectFormat: 'sha1',
+    })).toBe('HEAD')
+    expect(relatedBasisWords({
+      kind: 'paths',
+      commit: 'a'.repeat(40),
+      paths: ['src'],
+      skips: true,
+      objectFormat: 'sha1',
+    })).toBe('the reviewed commit')
+    // A diff names no commit, and a source a later release adds is no basis this one knows.
+    expect(relatedBasisWords({ kind: 'diff' })).toBe('')
+  })
+})
+
+describe('pathText', () => {
+  it('leaves a path of ASCII letters, digits and ._/@+~=,- bare, and writes any other as a JSON string', () => {
+    expect(pathText('src/lib/paths.ts')).toBe('src/lib/paths.ts')
+    expect(pathText('a/b@c+d~e=f,g-h_i.ts')).toBe('a/b@c+d~e=f,g-h_i.ts')
+    expect(pathText('src/my file.ts')).toBe('"src/my file.ts"')
+    expect(pathText('a.ts:1-2; b.ts')).toBe('"a.ts:1-2; b.ts"')
+    expect(pathText('src/"x".ts')).toBe(JSON.stringify('src/"x".ts'))
   })
 })

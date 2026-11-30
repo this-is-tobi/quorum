@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { HIDDEN_CLASS } from '../../core/sanitize.ts'
-import type { QuorumEvent } from '../../core/types.ts'
+import type { QuorumEvent, RelatedStart } from '../../core/types.ts'
 import { interrupted, longReview, replay, twoProfiles } from '../../testing/events.ts'
 import type { Timed } from '../../testing/events.ts'
 import { timeLeft } from './eta.ts'
@@ -516,6 +516,116 @@ describe('frameLines', () => {
     expect(lines[1]).toBe('security  panel    █░░░░░░░░░░░░░░░░░░░  1/18 votes · 0 kept')
     expect(lines[2]).toMatch(/^calls {5}api 4 at once {3}f1 1m28s {3}f1 1m28s {3}f2 1m28s {3}f2 3s {3}\+13 to go$/)
     expect(lines.at(-2)).toBe('time      about 7m left for votes')
+  })
+
+  it('counts a panel\'s findings given related code on its row', () => {
+    const relatedCode: RelatedStart = {
+      status: 'on',
+      commit: 'a'.repeat(40),
+      basis: 'merge-base',
+      lenses: {
+        security: ['reachability'],
+      },
+    }
+    const [, ...rest] = started(['security', 'best-practices'], 1)
+    const panel = (profile: string, votes: number): [number, QuorumEvent] => [
+      0,
+      {
+        type: 'stage:start',
+        profile,
+        stage: 'panel',
+        votes,
+      },
+    ]
+    /** The related code of `count` findings of `security`, the first `given` of them given an excerpt. */
+    const looked = (count: number, given: number): Array<[number, QuorumEvent]> => Array.from({ length: count }, (_, index): [number, QuorumEvent] => [
+      1,
+      {
+        type: 'related-code',
+        profile: 'security',
+        findingId: `f${index}`,
+        file: 'src/api/files.ts',
+        line: 42,
+        excerpts: index < given
+          ? 2
+          : 0,
+        bytes: 0,
+        commentLines: 0,
+        held: { credential: 0, hidden: 0, addressed: 0 },
+        durationMs: 1,
+      },
+    ])
+    const voted = (profile: string, count: number): Array<[number, QuorumEvent]> => Array.from({ length: count }, (_, index): [number, QuorumEvent] => [
+      2,
+      {
+        type: 'vote',
+        profile,
+        findingId: `f${index}`,
+        lens: 'reachability',
+        keep: true,
+      },
+    ])
+    const kept = (profile: string, count: number): Array<[number, QuorumEvent]> => Array.from({ length: count }, (_, index): [number, QuorumEvent] => [
+      2,
+      {
+        type: 'verdict',
+        profile,
+        findingId: `f${index}`,
+        keptVotes: 3,
+        totalVotes: 3,
+        confidence: 'high',
+        status: 'kept',
+      },
+    ])
+    const events: Array<[number, QuorumEvent]> = [
+      [
+        0,
+        {
+          type: 'run:start',
+          profiles: ['security', 'best-practices'],
+          providers: {
+            security: {
+              research: API,
+              lenses: { reachability: API },
+            },
+            'best-practices': {
+              research: API,
+              lenses: { reachability: API },
+            },
+          },
+          relatedCode,
+        },
+      ],
+      ...rest,
+      panel('security', 30),
+      panel('best-practices', 30),
+      ...looked(6, 4),
+      ...voted('security', 12),
+      ...voted('best-practices', 12),
+      ...kept('security', 3),
+      ...kept('best-practices', 3),
+    ]
+    const at = (columns: number, view: FrameOptions['view'] = 'full', glyphs = UNICODE_GLYPHS): string[] => frameLines(stateOf(events), 3000, {
+      columns,
+      rows: 24,
+      glyphs,
+      color: false,
+      view,
+      timeLeft: { kind: 'none' },
+    })
+    // The count is the findings an excerpt was picked for of those worked out, on the row of a profile with a lens that asks; the other profile's row is as it was.
+    expect(at(100)[1]).toBe('security  panel    ████████░░░░░░░░░░░░  12/30 votes · 3 kept · related code 4/6')
+    expect(at(100)[2]).toBe('best-pra… panel    ████████░░░░░░░░░░░░  12/30 votes · 3 kept')
+    // At 80 columns the row is 80 wide with a bar of 20 cells, which the cut would take the count's end from: the bar gives up a cell, and the count stays whole.
+    expect(at(80)[1]).toBe('security  panel    ███████░░░░░░░░░░░░  12/30 votes · 3 kept · related code 4/6')
+    expect(at(80)[2]).toBe('best-pra… panel    ████████░░░░░░░░░░░░  12/30 votes · 3 kept')
+    // The glyphs of the terminal write its dot, and the public view says the same: a count holds no word of the repository.
+    expect(at(100, 'public', ASCII_GLYPHS)[1]).toBe('security  panel    ########------------  12/30 votes - 3 kept - related code 4/6')
+    // In a narrower terminal the bar is what goes first, down to a cell for each column left, and no row is wider than the terminal less one column.
+    expect(at(70)[1]).toMatch(/^security {2}panel {4}[█░]{9} {2}12\/30 votes · 3 kept · related code 4\/6$/)
+    for (const columns of [41, 50, 60, 70]) {
+      for (const line of at(columns)) expect(widthOf(line)).toBeLessThan(columns)
+    }
   })
 
   it('draws ASCII glyphs from the ASCII set, each one column', () => {

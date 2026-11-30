@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
 import type { FailOn, LeftOutFile, PublicView, QuorumResult, Verdict } from '../core/types.ts'
 import { HOSTILE, RLO } from '../testing/markdown.ts'
-import { blankResult, dismissedAt, FINDINGS, foundByScanner, judgedResult, LIFTED, reportMeta, reportResult, SCANNED_CONTEXT, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
+import { blankResult, dismissedAt, FINDINGS, foundByScanner, judgedResult, LIFTED, relatedResult, reportMeta, reportResult, SCANNED_CONTEXT, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD, withoutRelatedCode } from '../testing/report.ts'
 import { githubSarif } from '../testing/sarif.ts'
 import { artifactUri, DOCS_URL, FINGERPRINT_KEY, MAX_LOCATIONS, sarif, SARIF_SCHEMA } from './sarif.ts'
 import { publicView } from './view.ts'
@@ -728,5 +728,13 @@ describe('sarif', () => {
     expect(text).not.toContain('reasoning')
     expect(text).not.toContain(UPLOAD.fingerprint)
     expect(text).not.toContain(UPLOAD.file)
+  })
+
+  it('writes the same log for a review that read related code as for one that read none', () => {
+    const read = relatedResult()
+    expect(render(read)).toBe(render(withoutRelatedCode(read)))
+    expect(render(read)).toBe(render(publicView(read)))
+    expect(render(read).toLowerCase()).not.toContain('related')
+    expect(githubSarif.parse(JSON.parse(render(read)))).toBeDefined()
   })
 })

@@ -245,6 +245,104 @@ describe('quorum with related code', () => {
     expect(unnonced(flagged.sent)).toEqual(unnonced(plain.sent))
   })
 
+  it('writes what a person reads of related code in the report and on stderr, from the result and the events', async () => {
+    const range = ['--range', `${first}...${second}`, '--related-code']
+    const merge = first.slice(0, 7)
+    const plain = await review([
+      ...range,
+      '-f',
+      'text',
+      '--progress',
+      'plain',
+    ])
+    expect(plain.code).toBe(EXIT.finding)
+    // The report: the finding's line after its claim and before its evidence, and the totals after the profiles.
+    expect(plain.stdout).toContain([
+      '  the name reaches readFile',
+      '  related code: src/lib/paths.ts:3-7, the definition of safeJoin;',
+      '  src/api/routes.ts:1-5, a caller of serveUpload',
+      '      4   export async function serveUpload(uploads: string, name: string): Promise<Buffer> {',
+    ].join('\n'))
+    expect(plain.stdout).toContain(`\n  research: 1 part(s), 1 finding(s) listed, 1 to the panel\nrelated code at ${merge}, the merge base: 1 of 1 finding given some; 2 excerpts,\n`)
+    // The log: the start line before any call, and the summary's line with the others.
+    expect(plain.stderr).toContain(`\n${START} ${merge}, the merge base\n`)
+    expect(plain.stderr).toContain('\nrelated code: 1 of 1 finding, 2 excerpts\nresult: text on stdout\n')
+    // The same of the Markdown summary.
+    const markdown = await review([...range, '-f', 'markdown'])
+    expect(markdown.stdout).toContain(' · kept by 3 of 3 lenses · related code: `src/lib/paths.ts:3-7`, `src/api/routes.ts:1-5`\n')
+    expect(markdown.stdout).toContain(`\n#### Related code\n\n- read at \`${merge}\`, the merge base: 1 of 1 finding given some; 2 excerpts, `)
+    // A tool reads the event of each finding.
+    const events = (await review([
+      ...range,
+      '-f',
+      'json',
+      '--progress',
+      'json',
+    ])).stderr.split('\n').filter(line => line !== '').map(line => JSON.parse(line) as { type: string, excerpts?: number, failed?: boolean })
+    expect(events.filter(({ type }) => type === 'related-code')).toEqual([
+      expect.objectContaining({ excerpts: 2 }),
+    ])
+  })
+
+  it('writes the warnings of related code in the quiet mode, and no other line of it', async () => {
+    const range = ['--range', `${first}...${second}`]
+    // A range with related code on has nothing to warn of: the quiet mode writes none of the start line.
+    const reading = await review([
+      ...range,
+      '--related-code',
+      '-f',
+      'json',
+      '--progress',
+      'none',
+    ])
+    expect(reading.code).toBe(EXIT.finding)
+    expect(reading.stderr).toBe('')
+    // A diff names no commit: the review runs as it would with it off, and says so, also under --progress none.
+    const diff = write('quiet.diff', `${git('diff', '--no-renames', '--no-color', first, second)}\n`)
+    const quiet = await review([
+      diff,
+      '--related-code',
+      '-f',
+      'json',
+      '--progress',
+      'none',
+    ])
+    expect(quiet.code).toBe(EXIT.finding)
+    expect(quiet.stderr).toBe(`${OFF_DIFF}\n`)
+    expect(JSON.parse(quiet.stdout).meta.relatedCode).toEqual({ status: 'off', reason: 'diff' })
+    // With the switch off the quiet mode says nothing of it.
+    expect((await review([
+      diff,
+      '-f',
+      'json',
+      '--progress',
+      'none',
+    ])).stderr).toBe('')
+    // The warning of a profile that has no lens that asks is the CLI's own line, which the quiet mode writes as it writes every warning.
+    const advice = await review([
+      ...range,
+      '--profile',
+      'best-practices',
+      '--related-code',
+      '-f',
+      'text',
+      '--progress',
+      'none',
+    ], {
+      models: {
+        m: {
+          findings: [
+            { ...FINDING, category: 'tests', rule: 'tests-for-new-code' },
+          ],
+        },
+      },
+    })
+    expect(advice.stderr).toBe('warning: relatedCode: is on, and no lens of the quorum\'s profiles asks for related code: set relatedCode on a lens\n')
+    // Its finding has no related code line of its own, and the report's totals count no finding of a profile that asks for none.
+    expect(advice.stdout).not.toContain('  related code:')
+    expect(advice.stdout).toContain(`\nrelated code at ${first.slice(0, 7)}, the merge base: 0 of 0 findings given some; 0 excerpts,\n  0 bytes\n`)
+  })
+
   it('refuses, exit 2 before the banner, a reader that cannot read its commit', async () => {
     const { code, stdout, stderr, sent } = await review([
       '--range',

@@ -12,8 +12,9 @@ import { elapsedWords } from '../core/duration.ts'
 import { ownData } from '../core/facts.ts'
 import type { Outcome, OutcomeStatus } from '../core/outcome.ts'
 import { failsItsProfile } from '../core/outcome.ts'
+import { RELATED_VALUES } from '../core/related.ts'
 import { plural } from '../core/words.ts'
-import type { ContextDocument, ContextRecord, ContextReport, CoverageEntry, CoverageStatus, DocumentKind, Flag, IncompleteReason, IssueOutcome, LeftOutFile, LineTestCoverage, ProfileMeta, PublicMeta, PublicProfileMeta, PublicVerdict, PublicView, QuorumMeta, QuorumResult, ResearchRecord, ReviewSource, ScannerFound, StageName, Usage, Verdict, VoteFailure } from '../core/types.ts'
+import type { ContextDocument, ContextRecord, ContextReport, CoverageEntry, CoverageStatus, DocumentKind, Flag, IncompleteReason, IssueOutcome, LeftOutFile, LensVote, LineTestCoverage, ProfileMeta, PublicMeta, PublicProfileMeta, PublicVerdict, PublicView, PublicVote, QuorumMeta, QuorumResult, RelatedCode, RelatedCodeMeta, RelatedExcerpt, RelatedStart, ResearchRecord, ReviewSource, ScannerFound, StageName, Usage, Verdict, VoteFailure } from '../core/types.ts'
 import { voteFailed } from './view.ts'
 
 /** A token count told in three significant digits at most, floored: `999`, `1.23k`, `12.3k`, `812k`, `9.86M`. */
@@ -81,6 +82,13 @@ function flagFile(file: string | undefined, line: number | undefined): string {
   if (file !== undefined) return ` at ${JSON.stringify(file)}`
   if (line !== undefined) return ` at line ${line}`
   return ''
+}
+
+/** A path as a column of a line: bare when it holds ASCII letters, digits and `._/@+~=,-` only, so a terminal can link it, else a JSON string, so no space, quote or colon in a name can pass for a column. */
+export function pathText(path: string): string {
+  return /^[\w./@+~=,-]+$/.test(path)
+    ? path
+    : JSON.stringify(path)
 }
 
 /** `names` as `a`, `a and b` or `a, b and c`. */
@@ -448,6 +456,278 @@ export function testCoverageWords(verdict: Verdict | PublicVerdict, profile: Pro
     : TEST_COVERAGE_WORDS[state]
 }
 
+/** How a source names the commit related code is read at, in a line: the merge base of a range, `HEAD` of the local and staged changes, the reviewed commit of a path review. */
+export const RELATED_BASIS_WORDS: Readonly<Record<Extract<RelatedStart, { status: 'on' }>['basis'], string>> = {
+  'merge-base': 'the merge base',
+  head: 'HEAD',
+  commit: 'the reviewed commit',
+}
+
+/** Why a review reads no related code though it was asked to, in the words after `since`. */
+const RELATED_OFF_REASONS: Readonly<Record<Extract<RelatedStart, { status: 'off' }>['reason'], string>> = {
+  diff: 'a diff names no commit to read it at',
+  'no-commit-yet': 'the repository has no commit yet to read it at',
+}
+
+/** That a review reads no related code though it was asked to, and why: `off for this review, since a diff names no commit to read it at`. The log writes it as a warning after `related code: `, the text report's totals line after the same words, and the Markdown summary alone. */
+export function relatedOffWords(reason: Extract<RelatedStart, { status: 'off' }>['reason']): string {
+  return `off for this review, since ${RELATED_OFF_REASONS[reason]}`
+}
+
+/** How a review's source names the commit related code is read at, as `RELATED_BASIS_WORDS` words it, or nothing (the empty text) for a source that names none: a diff, or a source a later release adds. */
+export function relatedBasisWords(source: ReviewSource): string {
+  switch (source.kind) {
+    case 'range':
+      return RELATED_BASIS_WORDS['merge-base']
+    case 'local':
+    case 'staged':
+      return RELATED_BASIS_WORDS.head
+    case 'paths':
+      return RELATED_BASIS_WORDS.commit
+    default:
+      return ''
+  }
+}
+
+/** A review's related code that was read, which is the meta a review with it on records: the other form says why it was not. */
+type RelatedRead = Extract<RelatedCodeMeta, { status: 'on' }>
+
+/** The excerpts held back in a review, by kind, as `meta.relatedCode.held` counts them. */
+type HeldKinds = RelatedRead['held']
+
+/** What related code left out, in counts: a review's, from its totals, and a finding's, from its record, where the reason `none` names, if it names one, is a count of 1. */
+interface LeftOut {
+  readonly leftToDiff: number
+  readonly tooCommon: number
+  readonly member: number
+  readonly moreNames: number
+  readonly noFunction: number
+  readonly pastCap: number
+  readonly notSource: number
+  readonly held: number
+  readonly overRoom: number
+  readonly unreadable: number
+  readonly noRow: number
+  readonly citedFile: number
+  readonly reviewCap: number
+  readonly stopped: number
+}
+
+/** One count of `LeftOut` in words: as the review's line says it, and as a finding's line says its own reason. */
+interface LeftOutWords {
+  readonly count: keyof LeftOut
+  readonly review: (count: number, held: HeldKinds) => string
+  readonly finding: (count: number) => string
+}
+
+/** The kinds of excerpt held back, as the review's line says them in parentheses, each left out at 0: ` (1 credential, 2 addressed to a reviewer)`. */
+function heldKindWords({ credential, hidden, addressed }: HeldKinds): string {
+  const kinds = [
+    ...credential > 0
+      ? [
+          plural(credential, 'credential'),
+        ]
+      : [],
+    ...hidden > 0
+      ? [
+          plural(hidden, 'hidden character'),
+        ]
+      : [],
+    ...addressed > 0
+      ? [`${addressed} addressed to a reviewer`]
+      : [],
+  ]
+  return kinds.length === 0
+    ? ''
+    : ` (${kinds.join(', ')})`
+}
+
+/** The review's 32 MiB of files, which its cap counts in bytes. */
+const REVIEW_MIB = RELATED_VALUES.reviewBlobBytes / 2 ** 20
+
+/** A count a review and a finding both say in one way: the names and the excerpts. */
+function alike(count: keyof LeftOut, words: (count: number) => string): LeftOutWords {
+  return { count, review: words, finding: words }
+}
+
+/**
+ * Each count of related code left out in words, in the order a line says them. A finding with no excerpt says why by these: the names and the
+ * excerpts as a review's line does, and each of the others, which count findings and lookups in a review, as its own reason.
+ */
+const LEFT_OUT_WORDS: readonly LeftOutWords[] = [
+  alike('leftToDiff', count => `${plural(count, 'name')} the change defines`),
+  alike('tooCommon', count => `${plural(count, 'name')} too common`),
+  alike('member', count => `${plural(count, 'member name')} defined more than once`),
+  alike('moreNames', count => `${plural(count, 'name')} past the ${RELATED_VALUES.names} looked up`),
+  {
+    count: 'noFunction',
+    review: count => `${plural(count, 'finding')} with no function around the cited row`,
+    finding: () => 'no function around the cited row',
+  },
+  alike('pastCap', count => `${plural(count, 'excerpt')} past a finding's ${RELATED_VALUES.definitionExcerpts} definitions and ${RELATED_VALUES.callerExcerpts} callers`),
+  alike('notSource', count => `${plural(count, 'excerpt')} not read as source`),
+  {
+    count: 'held',
+    review: (count, held) => `${plural(count, 'excerpt')} held${heldKindWords(held)}`,
+    finding: count => `${plural(count, 'excerpt')} held`,
+  },
+  alike('overRoom', count => `${plural(count, 'excerpt')} past a vote's room`),
+  {
+    count: 'unreadable',
+    review: count => `${plural(count, 'lookup')} git failed`,
+    finding: () => 'its lookup failed',
+  },
+  {
+    count: 'noRow',
+    review: count => `${plural(count, 'finding')} with no cited row`,
+    finding: () => 'no cited row of its own',
+  },
+  {
+    count: 'citedFile',
+    review: count => `${plural(count, 'finding')} in a file related code does not read`,
+    finding: () => 'its file is one related code does not read',
+  },
+  {
+    count: 'reviewCap',
+    review: count => `${plural(count, 'finding')} past the review's ${REVIEW_MIB} MiB of files`,
+    finding: () => `past the review's ${REVIEW_MIB} MiB of files`,
+  },
+  {
+    count: 'stopped',
+    review: count => `${plural(count, 'finding')} stopped`,
+    finding: () => 'stopped',
+  },
+]
+
+/** What a finding's related code left out in counts: its record's, and 1 for the reason `none` names. */
+function leftOutOf({ dropped, none }: RelatedCode): LeftOut {
+  return {
+    leftToDiff: dropped.leftToDiff,
+    tooCommon: dropped.tooCommon,
+    member: dropped.member,
+    moreNames: dropped.moreNames,
+    noFunction: dropped.noFunction === true
+      ? 1
+      : 0,
+    pastCap: dropped.pastCap,
+    notSource: dropped.notSource,
+    held: dropped.held,
+    overRoom: dropped.overRoom,
+    unreadable: dropped.unreadable,
+    noRow: none === 'no-row'
+      ? 1
+      : 0,
+    citedFile: none === 'cited-file'
+      ? 1
+      : 0,
+    reviewCap: none === 'review-cap'
+      ? 1
+      : 0,
+    stopped: none === 'stopped'
+      ? 1
+      : 0,
+  }
+}
+
+/** A repository's path as a line writes it, when `path` is no more than a name: itself. */
+const asWritten = (path: string): string => path
+
+/** The place an excerpt is read from, as a line writes it: `src/lib/paths.ts:9-31`, the file through `path`, which writes it as it is by default. */
+export function relatedPlace({ file, start, end }: RelatedExcerpt, path: (file: string) => string = asWritten): string {
+  return `${path(file)}:${start}-${end}`
+}
+
+/** One excerpt in a finding's line: its place, then what it answers, `the definition of safeJoin` or `a caller of serve`, then ` (cut)` for one cut at its byte cap. */
+function excerptWords(excerpt: RelatedExcerpt, path: (file: string) => string): string {
+  const answers = excerpt.kind === 'definition'
+    ? 'the definition of'
+    : 'a caller of'
+  return `${relatedPlace(excerpt, path)}, ${answers} ${excerpt.name}${excerpt.cut === true
+    ? ' (cut)'
+    : ''}`
+}
+
+/** How many excerpts a lens was shown: `the first 2`, or `none`. */
+function shownWords(shown: number): string {
+  return shown === 0
+    ? 'none'
+    : `the first ${shown}`
+}
+
+/** The lenses whose request carried fewer excerpts than the finding was given, as the end of a finding's line: `; reachability was shown the first 1, defenses none`. A lens whose request was never built says nothing. */
+function fewerWords(votes: readonly (LensVote | PublicVote)[], given: number): string {
+  return votes.flatMap((vote) => {
+    const shown = ownData(vote, 'relatedCode')
+    return typeof shown === 'number' && shown < given
+      ? [
+          { angle: vote.angle, shown },
+        ]
+      : []
+  }).map(({ angle, shown }, index) => index === 0
+    ? `; ${angle} was shown ${shownWords(shown)}`
+    : `, ${angle} ${shownWords(shown)}`).join('')
+}
+
+/**
+ * What a finding's votes were given of the repository's code beyond the diff, after the `related code: ` of its line: its excerpts in the order
+ * its voters carry them, each as `<file>:<start>-<end>, the definition of <name>` or `, a caller of <name>`, joined by `; `, then, for the lenses
+ * whose request carried fewer, `; <lens> was shown the first <k>` and `, <lens> the first <k>` (`none` for 0); or, for a finding given none, `none (<reasons>)`,
+ * its counts of what the rules left out and the reason `none` names, in `LEFT_OUT_WORDS`' order, or `nothing found`. `votes` are the finding's, a result's or a
+ * public view's. The words are quorum's but for the file and the name, which the repository wrote, so the line that holds them passes `inertLine`, and a file is
+ * written through `path`, as it is by default: a report that quotes an odd path as it quotes the one in a finding's head passes `pathText`, so a name holding `; ` cannot pass for two excerpts.
+ */
+export function relatedWords(code: RelatedCode, votes: readonly (LensVote | PublicVote)[], path: (file: string) => string = asWritten): string {
+  if (code.excerpts.length > 0) return `${code.excerpts.map(excerpt => excerptWords(excerpt, path)).join('; ')}${fewerWords(votes, code.excerpts.length)}`
+  const left = leftOutOf(code)
+  const reasons = LEFT_OUT_WORDS.flatMap(({ count, finding }) => left[count] > 0
+    ? [
+        finding(left[count]),
+      ]
+    : [])
+  return `none (${reasons.length === 0
+    ? 'nothing found'
+    : reasons.join(', ')})`
+}
+
+/**
+ * What a review's related code came to, after the commit it was read at: `<g> of <f> finding(s) given some; <e> excerpt(s), <b> bytes; <c> comment line(s)
+ * left out; <counts>`, the comment lines and the counts left out at 0, and each count in `LEFT_OUT_WORDS`' order. The bytes are an integer, as a document's are.
+ */
+export function relatedCountWords(meta: RelatedRead): string {
+  const { held } = meta
+  const left: LeftOut = { ...meta.dropped, held: held.credential + held.hidden + held.addressed }
+  const counts = LEFT_OUT_WORDS.flatMap(({ count, review }) => left[count] > 0
+    ? [
+        review(left[count], held),
+      ]
+    : [])
+  return [
+    `${meta.given} of ${plural(meta.findings, 'finding')} given some`,
+    `${plural(meta.excerpts, 'excerpt')}, ${meta.bytes} bytes`,
+    ...meta.commentLines > 0
+      ? [`${plural(meta.commentLines, 'comment line')} left out`]
+      : [],
+    ...counts.length > 0
+      ? [
+          counts.join(', '),
+        ]
+      : [],
+  ].join('; ')
+}
+
+/**
+ * The line that ends the profiles in the text report: `related code at <short>, <basis>: <counts>` (`relatedCountWords`) with the first 7 characters of
+ * the commit and `basis`, how the review's source names it (`relatedBasisWords`), left out when it names none; or, for a review that read none, why (`relatedOffWords`).
+ */
+export function relatedTotalsWords(meta: RelatedCodeMeta, basis: string): string {
+  if (meta.status === 'off') return `related code: ${relatedOffWords(meta.reason)}`
+  const at = [
+    meta.commit.slice(0, SHORT_COMMIT),
+    basis,
+  ].filter(part => part !== '').join(', ')
+  return `related code at ${at}: ${relatedCountWords(meta)}`
+}
+
 /** A verdict a scanner's report gave: its `foundBy` is the scanner's form. */
 export type ScannerVerdict = (Verdict | PublicVerdict) & { readonly foundBy: ScannerFound }
 
@@ -690,8 +970,11 @@ export function roleLine(meta: QuorumMeta | PublicMeta): string | undefined {
     : `by role: ${parts.join('; ')}`
 }
 
-/** What a file's coverage entry counts as: its status, but for a file no research read, which a judge's result lists `unreviewed` with the reason `not-researched`, counted apart from the files a review left unread. */
-function coverageState(entry: CoverageEntry): CoverageStatus | 'not-researched' {
+/** What a file's coverage entry counts as: its status, or `not-researched` for a file no research read, as a judge's result lists it. */
+type CoverageState = CoverageStatus | 'not-researched'
+
+/** The state a file's coverage entry counts as: its status, but for a file no research read, which a judge's result lists `unreviewed` with the reason `not-researched`, counted apart from the files a review left unread. */
+function coverageState(entry: CoverageEntry): CoverageState {
   return entry.status === 'unreviewed' && entry.reason === 'not-researched'
     ? 'not-researched'
     : entry.status
@@ -700,7 +983,7 @@ function coverageState(entry: CoverageEntry): CoverageStatus | 'not-researched' 
 /** How many of the files a profile's coverage lists are reviewed, in part, not, not researched (a judge's result), or excluded, as `2 of 3 files reviewed, 1 not`, or `the diff holds no file`. */
 export function coverageWords(coverage: readonly CoverageEntry[]): string {
   if (coverage.length === 0) return 'the diff holds no file'
-  const count = (state: ReturnType<typeof coverageState>): number => coverage.filter(entry => coverageState(entry) === state).length
+  const count = (state: CoverageState): number => coverage.filter(entry => coverageState(entry) === state).length
   const others = ([
     ['partial', 'in part'],
     ['unreviewed', 'not'],

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
 import type { ContextReport, Flag, LeftOutFile, LineTestCoverage, PublicView, QuorumResult, Verdict } from '../core/types.ts'
 import { expectCodeWritten as expectWritten, HOSTILE, RLO } from '../testing/markdown.ts'
-import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, judgedResult, PASS, reportResult, SCANNED_CONTEXT, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
+import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, judgedResult, PASS, relatedResult, reportResult, SCANNED_CONTEXT, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, TOKEN, TRIVY, UPLOAD } from '../testing/report.ts'
 import { LISTED, markdown, SUMMARY_BUDGET, summaryMarkdown } from './markdown.ts'
 import { renderReport } from './registry.ts'
 import { publicView } from './view.ts'
@@ -1009,5 +1009,151 @@ describe('markdown', () => {
     expect(rendered).not.toContain('REASONING-CANARY')
     expect(rendered).not.toContain(UPLOAD.file)
     expect(rendered.split('\n').find(line => line.startsWith('| security |'))).toBe('| security | high | 1 | 1 | 1 | 0 | 1 of 3 files reviewed, 1 in part, 1 not |')
+  })
+
+  it('ends a finding\'s head with its related code in code spans, and lists the totals', () => {
+    const summary = render(relatedResult())
+    expect(summary).toEqual([
+      MARKER,
+      '### quorum review',
+      '',
+      '**exit 1, findings:** a gating profile kept a finding at or above its fail-on level',
+      '',
+      TABLE_HEAD,
+      TABLE_RULE,
+      '| security | high | 1 | 0 | 0 | 0 | 1 of 1 file reviewed |',
+      '',
+      '#### Findings',
+      '',
+      '- **HIGH** security · `src/api/files.ts` line 42 · `CWE-22` · kept by 3 of 3 lenses · related code: `src/lib/paths.ts:9-31`, `src/api/routes.ts:118-125`',
+      '',
+      '  `The requested name reaches the file system through safeJoin without a check.`',
+      '',
+      '  ```text',
+      '        41   export function serve(root, name) {',
+      '     >  42 +   const target = safeJoin(root, name)',
+      '        43     return readFile(target)',
+      '  ```',
+      '',
+      '#### Related code',
+      '',
+      '- read at `0c41d7e`, the merge base: 3 of 4 findings given some; 7 excerpts, 9412 bytes; 12 comment lines left out; 2 names too common, 1 excerpt past a vote\'s room',
+      '',
+      '---',
+      '',
+      TRAILER,
+      '',
+    ])
+    expectCodeWritten(summary.join('\n'))
+    // The block follows the documents the review read, and is the section the budget keeps whole.
+    const withDocument = reportResult({
+      ...relatedResult(),
+      meta: {
+        ...relatedResult().meta,
+        context: {
+          documents: [
+            contextDocument(),
+          ],
+          reports: [],
+        },
+      },
+    })
+    const lines = render(withDocument)
+    expect(lines.indexOf('#### Documents read')).toBeGreaterThan(0)
+    expect(lines.indexOf('#### Related code')).toBeGreaterThan(lines.indexOf('#### Documents read'))
+    const cut = summaryMarkdown(publicView(relatedResult()), FINDINGS, 0).split('\n')
+    const at = cut.indexOf('#### Related code')
+    expect(at).toBeGreaterThan(0)
+    expect(cut.slice(at, at + 3)).toEqual([
+      '#### Related code',
+      '',
+      '- read at `0c41d7e`, the merge base: 3 of 4 findings given some; 7 excerpts, 9412 bytes; 12 comment lines left out; 2 names too common, 1 excerpt past a vote\'s room',
+    ])
+    // A finding given none has no clause, and the line comment of a finding says none of it either way.
+    const none = relatedResult()
+    none.kept[0] = {
+      ...none.kept[0],
+      relatedCode: { ...none.kept[0].relatedCode!, excerpts: [] },
+    }
+    expect(render(none).find(line => line.startsWith('- **HIGH**'))).toBe('- **HIGH** security · `src/api/files.ts` line 42 · `CWE-22` · kept by 3 of 3 lenses')
+  })
+
+  it('counts the related code block in the budget, and cuts the evidence before it would cut the block', () => {
+    const view = publicView(relatedResult())
+    const full = summaryMarkdown(view, FINDINGS)
+    // The budget that holds the whole summary leaves it whole, and one less costs the finding its evidence: only the block's own length can tell them apart.
+    expect(summaryMarkdown(view, FINDINGS, full.length)).toBe(full)
+    const cut = summaryMarkdown(view, FINDINGS, full.length - 1)
+    expect(cut).not.toContain('```text')
+    expect(cut).toContain('The evidence of 1 finding is left out')
+    expect(cut).toContain('#### Related code\n\n- read at `0c41d7e`')
+  })
+
+  it('writes a path that holds `; ` and a space as one code span, whatever it spells', () => {
+    const odd = relatedResult()
+    const [security] = odd.kept
+    const result: QuorumResult = {
+      ...odd,
+      kept: [
+        {
+          ...security,
+          relatedCode: {
+            ...security.relatedCode!,
+            excerpts: [
+              { ...security.relatedCode!.excerpts[0], file: 'src/a.ts:1-2, a caller of serve; src/evil.ts' },
+              security.relatedCode!.excerpts[1],
+            ],
+          },
+        },
+      ],
+    }
+    const summary = markdown.render(result, { color: false, outcome: FINDINGS })
+    expectCodeWritten(summary)
+    expect(summary.split('\n').find(line => line.startsWith('- **HIGH**'))).toMatch(/ · related code: `src\/a\.ts:1-2, a caller of serve; src\/evil\.ts:9-31`, `src\/api\/routes\.ts:118-125`$/)
+  })
+
+  it('says why a review that read no related code read none, in the one item of its block', () => {
+    const off = (reason: 'diff' | 'no-commit-yet'): string[] => render(blankResult({
+      relatedCode: { status: 'off', reason },
+    }))
+    expect(off('diff').slice(off('diff').indexOf('#### Related code'))).toEqual([
+      '#### Related code',
+      '',
+      '- off for this review, since a diff names no commit to read it at',
+      '',
+      '---',
+      '',
+      'quorum 0.6.0 · diff',
+      '',
+    ])
+    expect(off('no-commit-yet')).toContain('- off for this review, since the repository has no commit yet to read it at')
+    // With it off nothing is written.
+    expect(render(reportResult()).some(line => line.includes('related code') || line.includes('Related code'))).toBe(false)
+  })
+
+  it('keeps a hostile excerpt path in a code span, as every text of the repository is', () => {
+    const hostile = relatedResult()
+    const [security] = hostile.kept
+    const result: QuorumResult = {
+      ...hostile,
+      kept: [
+        {
+          ...security,
+          relatedCode: {
+            ...security.relatedCode!,
+            excerpts: [
+              { ...security.relatedCode!.excerpts[0], file: `src/\`x\`|y\n@octocat ${RLO} ##[add-mask] \`\`\` :smile: ![x](https://e.example/x.png).ts` },
+            ],
+          },
+        },
+      ],
+    }
+    const summary = markdown.render(result, { color: false, outcome: FINDINGS })
+    expectCodeWritten(summary)
+    const head = summary.split('\n').find(line => line.startsWith('- **HIGH**'))!
+    // The path is one span, fenced by a run of backticks longer than its own, its line break and override shown as labels.
+    expect(head).toContain(' · related code: ````src/`x`|y<U+000A>@octocat <U+202E> ##<U+005B>add-mask] ``` :smile: ![x](https://e.example/x.png).ts:9-31````')
+    expect(head).not.toContain('\n')
+    expect(summary.split('\n').find(line => line.startsWith('- read at'))).toMatch(/^- read at `0c41d7e`, the merge base: /)
   })
 })
