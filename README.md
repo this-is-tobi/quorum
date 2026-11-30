@@ -82,7 +82,7 @@ The report goes to stdout: the text report on a terminal, the JSON result on a p
 - [Rules and guidelines](./docs/20-using/45-rules-and-guidelines.md) *- Guidelines and do-not-report text as files of a config, what each request carries of them, the caps, the cleaner and the cost*
 - [Lenses and policy](./docs/20-using/50-lenses-and-policy.md) *- The panel's questions, the rules that turn kept votes into a confidence, failed votes, and what a level means*
 - [Prompts](./docs/20-using/60-prompts.md) *- The layout of every request, the templates and their variables, the notices, and what is not configurable*
-- [Benchmarks](./docs/20-using/70-bench.md) *- quorum bench: measure configurations on a suite of real bugs, write a suite, resume a run, and read the report and its intervals*
+- [Benchmarks](./docs/20-using/70-bench.md) *- quorum bench: measure configurations on a suite of real bugs, or of findings with known answers judged by the panel alone, write a suite, resume a run, and read the report and its intervals*
 - [Reports for GitHub](./docs/20-using/80-reports.md) *- The summary, the Action's payload and SARIF, each from the public view, quorum report and a GitHub workflow*
 - [Scanner reports](./docs/20-using/85-scanner-reports.md) *- The SARIF logs and SonarQube responses a scan job wrote, read as data: the flags, the paths, what the panel sees, and the gaps*
 - [Test coverage](./docs/20-using/87-test-coverage.md) *- The lcov tracefile a test run wrote: what each changed line's state is, who receives it, and what a coverage report can never say*
