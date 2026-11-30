@@ -484,6 +484,36 @@ describe('resolveConfig', () => {
     })
   })
 
+  it('sets the switch from relatedCode, over which the override wins', () => {
+    const local: ProviderSettings = { preset: 'ollama', model: 'q', contextTokens: 65536 }
+    const switched = (relatedCode?: boolean, override?: boolean): ResolvedConfig => resolveConfig({
+      providers: { local },
+      ...relatedCode === undefined
+        ? {}
+        : { relatedCode },
+    }, {
+      env: {},
+      ...override === undefined
+        ? {}
+        : { relatedCode: override },
+    })
+    expect(switched(true).relatedCode).toBe(true)
+    // The override wins over the config, either way.
+    expect(switched(true, false).relatedCode).toBeUndefined()
+    expect(switched(undefined, true).relatedCode).toBe(true)
+    expect(switched(false, true).relatedCode).toBe(true)
+    // The switch is `true` or absent, never `false`, so a config that is off resolves as it did.
+    for (const config of [
+      switched(),
+      switched(false),
+      switched(undefined, false),
+      switched(true, false),
+    ]) expect(Object.hasOwn(config, 'relatedCode')).toBe(false)
+    expect(Object.keys(switched(true))).toContain('relatedCode')
+    expect(Object.keys(switched())).not.toContain('relatedCode')
+    expect(Object.isFrozen(switched(true))).toBe(true)
+  })
+
   it('checks every defined provider with the builder, and reads the keys of the ones in use only', () => {
     const main: ProviderSettings = { preset: 'ollama', model: 'q', contextTokens: 131072 }
     expect(issuesOf({

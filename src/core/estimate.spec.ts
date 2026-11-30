@@ -1763,7 +1763,7 @@ describe('estimate', () => {
       const both = createQuorum({
         profiles: [
           profile,
-          flagged(securityProfile, 'defenses'),
+          securityProfile,
         ],
       }, {
         profiles: Object.fromEntries([profile, securityProfile].map(each => [
@@ -1778,7 +1778,7 @@ describe('estimate', () => {
         ])),
       }).estimate({ diff: DIFF, relatedCode: true })
       expect(both.profiles['best-practices'].relatedCode).toBeUndefined()
-      expect(both.profiles.security.relatedCode).toEqual({ defenses: WHOLE })
+      expect(both.profiles.security.relatedCode).toEqual({ reachability: WHOLE, defenses: WHOLE })
     })
 
     it('counts no block when the input says false, even with the quorum\'s switch on', () => {

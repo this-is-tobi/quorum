@@ -1036,11 +1036,11 @@ export type ProviderSettings = Record<string, unknown>
  * lens that is sent the cited file's test coverage, which only a profile that reads test coverage sends), the SHA-256 of each prompt, the findings
  * a research request asks for at most, and the reply budgets in tokens (`research` is absent where nothing is stated to size it by, and a vote's is
  * `null` then). `testCoverage` is there only for a profile that reads test coverage (`Profile.testCoverage`), so the record of a profile that reads
- * none is as it was.
+ * none is as it was. A lens that asks for related code says `relatedCode: true`, in the record of a review whose switch is on (`ReviewSettings.relatedCode`) alone.
  */
 export interface ProfileSettings {
   research: string
-  lenses: Record<string, { provider: string, question: string, testCoverage?: true }>
+  lenses: Record<string, { provider: string, question: string, testCoverage?: true, relatedCode?: true }>
   prompts: { research: string, vote: string }
   findings: number
   replyTokens: { research?: number, votes: Record<string, number | null> }
@@ -1057,6 +1057,8 @@ export interface ReviewSettings {
   runtime: RuntimeRecord
   /** What the config's `strict` says: a review refuses, before any call, what would only warn that a key may be exposed. */
   strict: boolean
+  /** `true` while related code is on (the config's `relatedCode`, or the command line's over it), and no field while it is off, so the record of a review that leaves it off is as it was. */
+  relatedCode?: true
   /** The config's `concurrency`, `auto` when it sets none. */
   concurrency: number | 'auto'
   /** The path patterns the config leaves out of every review. */

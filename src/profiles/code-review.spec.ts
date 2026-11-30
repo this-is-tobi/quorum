@@ -11,7 +11,7 @@ describe('codeReviewProfile', () => {
         vote: REFUTATION_VOTE,
       },
       lenses: [
-        { id: 'real', question: 'Does the quoted code, as written, misbehave: is there an input or a sequence of events, shown in the diff or plainly possible, that makes it fail, rather than code that only looks unusual?' },
+        { id: 'real', question: 'Does the quoted code, as written, misbehave: is there an input or a sequence of events, shown in the diff or plainly possible, that makes it fail, rather than code that only looks unusual?', relatedCode: true },
         { id: 'introduced', question: 'Is the defect in what this change adds or alters, rather than in code it leaves as it was?' },
         { id: 'consequential', question: 'Would a maintainer fix it before merging: does it crash, lose or corrupt data, return a wrong result or break a caller, rather than being a matter of style or design?' },
       ],

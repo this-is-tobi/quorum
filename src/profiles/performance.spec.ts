@@ -12,7 +12,7 @@ describe('performanceProfile', () => {
       },
       lenses: [
         { id: 'visible', question: 'Do the changed lines show both halves: the loop, handler or growing structure, and the costly operation inside it? Keep=false when either half is inferred rather than shown.' },
-        { id: 'hot', question: 'Does this run often or on input that can grow: per request, per item or per message, on data a user or the outside world controls? Keep=false for code that runs once or on small fixed input.' },
+        { id: 'hot', question: 'Does this run often or on input that can grow: per request, per item or per message, on data a user or the outside world controls? Keep=false for code that runs once or on small fixed input.', relatedCode: true },
         { id: 'unmitigated', question: 'Is the cost left in place: does no batching, cache, index, limit, pagination or early exit, in the diff or the other blocks, already bound it?' },
       ],
       rules: [

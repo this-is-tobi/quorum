@@ -111,7 +111,8 @@ function incompleteIssues(profiles: readonly ResolvedProfile[], context: unknown
  * anything is sent. `warnings` lists the config's, then the core's. A profile that lists a `{ repository }` document is read from
  * the repository by `readContext`, and the quorum's `review`, `judge` and `estimate` refuse an input whose `context` holds no document
  * (read, or missing while optional) for one of them, at the entry: a program that skips `readContext` never runs a profile without
- * its policy.
+ * its policy. The config's `relatedCode` is the quorum's switch: a review of a source that names a commit to read at, given no reader
+ * (`ReviewOptions.relatedCode`), is refused before any call, so a program that turns it on passes the reader `openRelatedCode` opens.
  *
  * @throws ConfigError listing every issue of the config's check, or else of its resolution and its providers
  *
@@ -147,6 +148,7 @@ export async function fromConfig(config: ConfigInput | ResolvedConfig, options: 
     maxReviewTokens: resolved.maxReviewTokens,
     reviewTimeoutMs: resolved.reviewTimeoutMs,
     exclude: resolved.exclude,
+    relatedCode: resolved.relatedCode,
   }, { profiles: ports, events: options.events })
   const complete = (input: unknown): void => {
     const issues = incompleteIssues(resolved.profiles, isRecord(input)

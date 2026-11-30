@@ -211,6 +211,75 @@ describe('resolveProfiles', () => {
     expect(profileWarnings(unflagged.profile).filter(warning => warning.includes('testCoverage'))).toEqual(['lens-only.lenses.0.testCoverage: has no effect while the profile reads no test coverage'])
   })
 
+  it('gives a profile that extends security its lenses\' flags, and an entry\'s own lenses their own', () => {
+    const asks = (profile: Profile): Array<[string, true | undefined]> => profile.lenses.map(lens => [
+      lens.id,
+      lens.relatedCode === true
+        ? true
+        : undefined,
+    ])
+    const [named, extended, rewritten, reflagged, own, silent, quiet] = resolve({
+      security: {},
+      team: { extends: 'security' },
+      reworded: {
+        extends: 'security',
+        lenses: [
+          { id: 'defenses', question: 'q' },
+        ],
+      },
+      reflagged: {
+        extends: 'security',
+        lenses: [
+          { id: 'defenses', question: 'q', relatedCode: true },
+          { id: 'impact', question: 'q', relatedCode: false },
+        ],
+      },
+      own: {
+        ...TEAM,
+        lenses: [
+          { id: 'grounded', question: 'Is it backed by a stated convention?', relatedCode: true },
+          { id: 'sound', question: 'Is it sound?' },
+        ],
+      },
+      silent: { extends: 'best-practices' },
+      quiet: { extends: 'performance' },
+    }).profiles
+    const flags = [
+      ['reachability', true],
+      ['impact', undefined],
+      ['defenses', true],
+    ]
+    expect(asks(named.profile)).toEqual(flags)
+    expect(asks(extended.profile)).toEqual(flags)
+    expect(extended.base).toBe('security')
+    // The lenses an entry writes replace the base's, each flag as written, and a `false` is no flag.
+    expect(asks(rewritten.profile)).toEqual([
+      ['defenses', undefined],
+    ])
+    expect(asks(reflagged.profile)).toEqual([
+      ['defenses', true],
+      ['impact', undefined],
+    ])
+    expect(Object.hasOwn(reflagged.profile.lenses[1], 'relatedCode')).toBe(false)
+    expect(asks(own.profile)).toEqual([
+      ['grounded', true],
+      ['sound', undefined],
+    ])
+    // A built-in profile's unflagged lenses stay unflagged, the profile's other ones flagged.
+    expect(asks(silent.profile)).toEqual([
+      ['asked', undefined],
+      ['absent', undefined],
+      ['introduced', undefined],
+    ])
+    expect(asks(quiet.profile)).toEqual([
+      ['visible', undefined],
+      ['hot', true],
+      ['unmitigated', undefined],
+    ])
+    // The profile itself holds no flag: the switch is the config's.
+    for (const { profile } of [named, extended, rewritten, own]) expect(Object.hasOwn(profile, 'relatedCode')).toBe(false)
+  })
+
   it('sets the two fields on a profile of its own, and on an entry named after a built-in profile', () => {
     const [team, review] = resolve({
       team: { ...TEAM, maxFindings: 7, changedLinesOnly: true },

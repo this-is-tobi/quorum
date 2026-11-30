@@ -352,8 +352,12 @@ function configured(value: number | undefined, standard: number): SettingValue {
     : { value, origin: 'config' }
 }
 
-/** One profile as the record holds it: its research provider and each lens's by config key, each lens question and prompt as its hash, the budgets the quorum sized its replies by, and `testCoverage: true` for a profile that reads test coverage and for each lens that is sent it. */
-function profileSettings({ profile, research, voters }: ResolvedProfile, budgets: ProfileBudgets): ProfileSettings {
+/**
+ * One profile as the record holds it: its research provider and each lens's by config key, each lens question and prompt as its hash, the budgets the
+ * quorum sized its replies by, `testCoverage: true` for a profile that reads test coverage and for each lens that is sent it, and, while related
+ * code is on (`related`), `relatedCode: true` for each lens that asks for it, so the record of a review that leaves it off is as it was.
+ */
+function profileSettings({ profile, research, voters }: ResolvedProfile, budgets: ProfileBudgets, related: boolean): ProfileSettings {
   const { replyTokens } = budgets.research
   const reads = profile.testCoverage === true
   return {
@@ -366,6 +370,9 @@ function profileSettings({ profile, research, voters }: ResolvedProfile, budgets
         // A lens flag on a profile that reads none is the config's warning, and no lens is sent a line then.
         ...reads && lens.testCoverage === true
           ? { testCoverage: true as const }
+          : {},
+        ...related && lens.relatedCode === true
+          ? { relatedCode: true as const }
           : {},
       },
     ])),
@@ -391,6 +398,7 @@ function profileSettings({ profile, research, voters }: ResolvedProfile, budgets
 
 /**
  * The settings a review of `config` ran under, for a result to record (`ReviewInput.settings`): the runtime, the config's `strict`,
+ * `relatedCode: true`, at the top and on each lens that asks, while related code is on, and no such field while it is off,
  * `concurrency` (`auto` when unset) and `exclude`, the review's bounds each with where it came from, `maxScannerIssues` (the config's or the default), each provider of the config as
  * `providerView` writes it for a result, and each profile it runs. The bounds are those of `facts.bounds` when the review derived
  * them, else the config's or the default: `findingsCap` is the config's `findingsCap`, else its `maxFindings`, else the default.
@@ -400,9 +408,13 @@ function profileSettings({ profile, research, voters }: ResolvedProfile, budgets
  */
 export function reviewSettings(config: ResolvedConfig, facts: SettingsFacts): ReviewSettings {
   const { bounds } = facts
+  const related = config.relatedCode === true
   return {
     runtime: { ...facts.runtime },
     strict: config.strict === true,
+    ...related
+      ? { relatedCode: true as const }
+      : {},
     concurrency: config.concurrency ?? 'auto',
     exclude: [
       ...config.exclude ?? [],
@@ -427,7 +439,7 @@ export function reviewSettings(config: ResolvedConfig, facts: SettingsFacts): Re
     ])),
     profiles: Object.fromEntries(config.profiles.map(resolved => [
       resolved.profile.id,
-      profileSettings(resolved, facts.budgets[resolved.profile.id]),
+      profileSettings(resolved, facts.budgets[resolved.profile.id], related),
     ])),
   }
 }

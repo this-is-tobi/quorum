@@ -1173,6 +1173,99 @@ describe('reviewSettings', () => {
     expect(refuse((profile) => { (profile.lenses.absent as { testCoverage: unknown }).testCoverage = 'yes' })).toBe(false)
   })
 
+  it('records the switch and each lens that asks in the settings record only while on', async () => {
+    const withSwitch = (relatedCode?: boolean): ResolvedConfig => resolvedConfig({
+      providers: { local: provider },
+      ...relatedCode === undefined
+        ? {}
+        : { relatedCode },
+      profiles: {
+        security: {},
+        'code-review': {},
+        'best-practices': {},
+        own: {
+          prompts: { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+          lenses: [
+            { id: 'grounded', question: 'Is it grounded?', relatedCode: true },
+            { id: 'sound', question: 'Is it sound?' },
+          ],
+        },
+      },
+    })
+    const asking = (settings: ReviewSettings): Record<string, string[]> => Object.fromEntries(Object.entries(settings.profiles).map(([id, profile]) => [
+      id,
+      Object.entries(profile.lenses).filter(([, lens]) => lens.relatedCode === true).map(([lens]) => lens),
+    ]))
+
+    const on = await recorded(withSwitch(true))
+    // It follows `strict`, and each lens that asks says so; the profiles and the lenses that do not ask hold no key.
+    expect(Object.keys(on)).toEqual([
+      'runtime',
+      'strict',
+      'relatedCode',
+      'concurrency',
+      'exclude',
+      'partTokens',
+      'maxFindings',
+      'findingsCap',
+      'maxScannerIssues',
+      'maxReviewTokens',
+      'reviewTimeoutMs',
+      'providers',
+      'profiles',
+    ])
+    expect(on.relatedCode).toBe(true)
+    expect(on.profiles.security.lenses.reachability.relatedCode).toBe(true)
+    expect(Object.hasOwn(on.profiles.security.lenses.impact, 'relatedCode')).toBe(false)
+    expect(asking(on)).toEqual({
+      security: ['reachability', 'defenses'],
+      'code-review': ['real'],
+      'best-practices': [],
+      own: ['grounded'],
+    })
+    for (const profile of Object.values(on.profiles)) expect(Object.hasOwn(profile, 'relatedCode')).toBe(false)
+    expect(settingsSchema.safeParse(on).success).toBe(true)
+    expect(JSON.parse(JSON.stringify(on))).toEqual(on)
+
+    // Off, the record is the one it was: no key anywhere, whether the config says false or nothing.
+    const off = await recorded(withSwitch())
+    expect(Object.keys(off)).not.toContain('relatedCode')
+    expect(JSON.stringify(off)).not.toContain('relatedCode')
+    expect(await recorded(withSwitch(false))).toEqual(off)
+    expect(asking(off)).toEqual({
+      security: [],
+      'code-review': [],
+      'best-practices': [],
+      own: [],
+    })
+    expect(settingsSchema.safeParse(off).success).toBe(true)
+    // The two records differ in the switch and the flags alone.
+    const { relatedCode: _switch, ...rest } = on
+    expect({
+      ...rest,
+      profiles: Object.fromEntries(Object.entries(rest.profiles).map(([id, profile]) => [
+        id,
+        {
+          ...profile,
+          lenses: Object.fromEntries(Object.entries(profile.lenses).map(([lens, { relatedCode: _asks, ...kept }]) => [lens, kept])),
+        },
+      ])),
+    }).toEqual(off)
+
+    // The schema takes both fields as true alone, and refuses any other value.
+    const refuse = (change: (settings: ReviewSettings) => void): boolean => {
+      const copy = structuredClone(on)
+      change(copy)
+      return settingsSchema.safeParse(copy).success
+    }
+    expect(refuse((settings) => { (settings as { relatedCode: unknown }).relatedCode = false })).toBe(false)
+    expect(refuse((settings) => { (settings as { relatedCode: unknown }).relatedCode = 'yes' })).toBe(false)
+    expect(refuse((settings) => { (settings.profiles.security.lenses.reachability as { relatedCode: unknown }).relatedCode = false })).toBe(false)
+    expect(refuse((settings) => { (settings.profiles.security.lenses.reachability as { relatedCode: unknown }).relatedCode = 'yes' })).toBe(false)
+    expect(refuse((settings) => { (settings.profiles.security as unknown as { relatedCode: unknown }).relatedCode = true })).toBe(false)
+    expect(refuse((settings) => { delete (settings as { relatedCode?: unknown }).relatedCode })).toBe(true)
+  })
+
   it('records no lens as sent test coverage when its profile reads none, as --print-config prints none', async () => {
     const config = resolvedConfig({
       providers: { local: provider },

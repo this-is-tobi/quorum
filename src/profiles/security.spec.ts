@@ -20,9 +20,9 @@ describe('securityProfile', () => {
       ].join('\n'),
     })
     expect(securityProfile.lenses).toEqual([
-      { id: 'reachability', question: 'Is this sink actually reachable from untrusted input in normal flow - not just syntactically present?' },
+      { id: 'reachability', question: 'Is this sink actually reachable from untrusted input in normal flow - not just syntactically present?', relatedCode: true },
       { id: 'impact', question: 'If reached, is the impact real - not just bad-looking code?' },
-      { id: 'defenses', question: 'Do existing checks elsewhere already neutralize this?' },
+      { id: 'defenses', question: 'Do existing checks elsewhere already neutralize this?', relatedCode: true },
     ])
     expect(securityProfile.policy).toEqual({ high: 'unanimous', medium: 'majority', low: 'off' })
   })
