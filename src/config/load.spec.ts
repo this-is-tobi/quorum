@@ -1068,6 +1068,23 @@ describe('loadConfig', () => {
     })
   })
 
+  it('reads relatedCode from the file, and hands the override to the resolution over it', async () => {
+    const env = { QUORUM_RESEARCH_MODEL: 'm', QUORUM_RESEARCH_CONTEXT_TOKENS: '131072' }
+    file('related.yaml', 'relatedCode: true\n')
+    const named = { cwd: dir, env, configPath: 'related.yaml' }
+    expect((await loadConfig(named)).config.relatedCode).toBe(true)
+    expect((await loadConfig({ ...named, relatedCode: false })).config.relatedCode).toBeUndefined()
+    expect((await loadConfig({ ...named, relatedCode: true })).config.relatedCode).toBe(true)
+    expect((await loadConfig({ cwd: dir, env, relatedCode: true })).config.relatedCode).toBe(true)
+    expect((await loadConfig({ cwd: dir, env })).config.relatedCode).toBeUndefined()
+    file('related-no.yaml', 'relatedCode: yes please\n')
+    await expect(loadConfig({ cwd: dir, env, configPath: 'related-no.yaml' })).rejects.toMatchObject({
+      issues: [
+        { path: 'related-no.yaml: relatedCode', message: 'must be true or false' },
+      ],
+    })
+  })
+
   it('reports a config that Bun cannot build as a syntax error, never by its message', async () => {
     file('built.mjs', `const error = new Error('${SECRET} in the source')\nerror.name = 'BuildMessage'\nthrow error\n`)
     const issues = await loadConfig({ cwd: dir, env: {}, configPath: 'built.mjs' }).then(() => [], (error: unknown) => (error as ConfigError).issues)

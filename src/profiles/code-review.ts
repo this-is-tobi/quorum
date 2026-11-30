@@ -6,7 +6,8 @@ import { REFUTATION_VOTE } from './vote.ts'
  * 20 findings a request and keeps a finding only near a line the change adds or removes. It is data beside `securityProfile`,
  * read by the same registry and the same resolution, and deep-frozen as it is. It lists no review rule, so its research request
  * carries the five fields of `FINDING_FIELDS`, and its do-not-report list reaches the finder alone. No labelled set measures it
- * yet: it is design intent, not measured precision.
+ * yet: it is design intent, not measured precision. Its `real` lens sets `relatedCode`, since whether the quoted code misbehaves rests on
+ * code outside the diff, which a review with related code on gives its votes; the other two lenses set none.
  */
 export const codeReviewProfile: Profile = Object.freeze({
   id: 'code-review',
@@ -18,6 +19,7 @@ export const codeReviewProfile: Profile = Object.freeze({
     Object.freeze({
       id: 'real',
       question: 'Does the quoted code, as written, misbehave: is there an input or a sequence of events, shown in the diff or plainly possible, that makes it fail, rather than code that only looks unusual?',
+      relatedCode: true,
     }),
     Object.freeze({
       id: 'introduced',

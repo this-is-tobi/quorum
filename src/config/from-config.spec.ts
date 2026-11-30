@@ -884,6 +884,46 @@ describe('fromConfig', () => {
     ])
   })
 
+  it('passes the switch to the quorum, which refuses a range given no reader', async () => {
+    const requests: CompletionRequest[] = []
+    const mine = {
+      model: 'm',
+      async complete(request: CompletionRequest): Promise<CompletionResponse> {
+        requests.push(request)
+        return { text: '{"findings":[]}', model: 'm' }
+      },
+    }
+    const commit = 'c'.repeat(40)
+    const source = {
+      kind: 'range',
+      base: commit,
+      mergeBase: commit,
+      head: commit,
+      objectFormat: 'sha1',
+    } as const
+    const asks = {
+      providers: { mine },
+      relatedCode: true,
+    }
+    await expect((await fromConfig(asks, { env: {} })).review({ diff, source })).rejects.toMatchObject({
+      name: 'ConfigError',
+      issues: [
+        { path: 'relatedCode', message: 'is on, and this review was given no reader: pass the one openRelatedCode opens, or turn it off' },
+      ],
+    })
+    expect(requests).toEqual([])
+    // A resolved config's switch reaches the quorum alike.
+    const resolved = resolveConfig(asks, { env: {} })
+    expect(resolved.relatedCode).toBe(true)
+    await expect((await fromConfig(resolved)).review({ diff, source })).rejects.toThrow('relatedCode: is on, and this review was given no reader')
+    expect(requests).toEqual([])
+    // With the switch off, or a diff that names no commit, the review runs as it did.
+    expect((await (await fromConfig({
+      providers: { mine },
+    }, { env: {} })).review({ diff, source })).meta).not.toHaveProperty('relatedCode')
+    expect((await (await fromConfig(asks, { env: {} })).review({ diff })).meta.relatedCode).toEqual({ status: 'off', reason: 'diff' })
+  })
+
   it('lists the config\'s warnings, then the core\'s', async () => {
     const config: ConfigInput = {
       profiles: {

@@ -71,6 +71,7 @@ const FULL: QuorumConfigFile = {
   maxReviewTokens: 500000,
   reviewTimeoutMs: 600000,
   strict: true,
+  relatedCode: true,
   exclude: [
     'package-lock.json',
     '*.min.js',
@@ -123,7 +124,12 @@ const FULL: QuorumConfigFile = {
       changedLinesOnly: true,
       lenses: [
         { id: 'grounded', question: 'Is it backed by a convention?' },
-        { id: 'significant', question: 'Would a maintainer block on it?', provider: 'x-api' },
+        {
+          id: 'significant',
+          question: 'Would a maintainer block on it?',
+          provider: 'x-api',
+          relatedCode: true,
+        },
       ],
       policy: {
         high: { minVotes: 2 },
@@ -432,6 +438,31 @@ describe('configFileSchema', () => {
       type: 'boolean',
       description: 'true gives this lens\'s votes the cited file\'s test coverage, when its profile reads it',
     })
+  })
+
+  it('reads relatedCode at the top and on a lens, and refuses a value that is no boolean', () => {
+    const lens = (fields: Record<string, unknown>): unknown => profile({
+      lenses: [
+        { id: 'real', question: 'Is it real?', ...fields },
+      ],
+    })
+    for (const relatedCode of [true, false]) {
+      expect(issuesOf({ relatedCode })).toEqual([])
+      expect(issuesOf(lens({ relatedCode }))).toEqual([])
+    }
+    expect(issuesOf({ relatedCode: 'yes' })).toEqual([
+      at('relatedCode', 'must be true or false'),
+    ])
+    expect(issuesOf(lens({ relatedCode: 'yes' }))).toEqual([
+      at('profiles.team.lenses.0.relatedCode', 'must be true or false'),
+    ])
+    expect(issuesOf({
+      relatedCode: 'yes',
+      ...lens({ relatedCode: 1 }) as object,
+    })).toEqual([
+      at('relatedCode', 'must be true or false'),
+      at('profiles.team.lenses.0.relatedCode', 'must be true or false'),
+    ])
   })
 
   it('takes a partTokens from 1024', () => {
@@ -2356,6 +2387,34 @@ describe('configJsonSchema', () => {
     })
     expect(node(...profile, 'builtInRules')).toMatchObject({ type: 'boolean' })
     expect(node(...profile, 'requireRule')).toMatchObject({ type: 'boolean' })
+  })
+
+  it('writes both fields into the JSON Schema', () => {
+    const top = {
+      type: 'boolean',
+      description: 'true gives the votes of the lenses that ask the code of the repository outside the diff that a finding\'s cited row names, read at a commit quorum resolves; off when unset',
+    }
+    const lens = {
+      type: 'boolean',
+      description: 'true gives this lens\'s votes related code, when the review reads it',
+    }
+    const lensFields = [
+      'properties',
+      'profiles',
+      'additionalProperties',
+      'properties',
+      'lenses',
+      'items',
+      'properties',
+      'relatedCode',
+    ]
+    expect(node('properties', 'relatedCode')).toEqual(top)
+    expect(node(...lensFields)).toEqual(lens)
+    // The editor reads the committed file, which holds both as the zod schema writes them.
+    const committed = JSON.parse(readFileSync(new URL('../../schema/quorum.schema.json', import.meta.url), 'utf8')) as unknown
+    const read = (...keys: string[]): unknown => keys.reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], committed)
+    expect(read('properties', 'relatedCode')).toEqual(top)
+    expect(read(...lensFields)).toEqual(lens)
   })
 
   it('is what schema/quorum.schema.json holds, byte for byte', () => {

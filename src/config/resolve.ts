@@ -41,6 +41,8 @@ export interface ResolvedConfig {
   readonly reviewTimeoutMs?: number
   /** Present, `true`, when the config's `strict` or `QUORUM_STRICT` is `true`: neither turns the other off. What would only warn that a key may be exposed is then refused before any call. */
   readonly strict?: true
+  /** Present, `true`, when related code is on: the config's `relatedCode`, or the command line's over it. Absent when it is off, so a config that leaves it off resolves as it did before. */
+  readonly relatedCode?: true
   /** The path patterns of the files every review leaves out; absent when the config lists none. */
   readonly exclude?: readonly string[]
   /** The files sent to the models though held as secrets, each the path as the diff writes it; the CLI merges them with `--send`. Absent when the config lists none. */
@@ -457,11 +459,12 @@ function bindRoles(roles: ConfigInput['roles'], names: readonly string[]): { rea
  * input must already have passed a config schema. `options.selection`, when given, names the profiles that
  * run, over `QUORUM_PROFILES`, which is still checked; its ids are checked before anything is resolved.
  * `options.failOn`, when given, sets the fail-on level of the profiles that run, over the config's (see
- * `resolveProfiles`); a profile it names that does not run is an issue.
+ * `resolveProfiles`); a profile it names that does not run is an issue. `options.relatedCode`, when given, is the switch of related code over
+ * the config's `relatedCode`, which no variable sets; it resolves as `relatedCode: true` when on and as no field when off.
  *
  * @throws ConfigError with every issue at once, none of which repeats a value
  */
-export function resolveConfig(input: ConfigInput | ResolvedConfig, options: { readonly env: Env, readonly selection?: ProfileSelection, readonly failOn?: FailOnOverride }): ResolvedConfig {
+export function resolveConfig(input: ConfigInput | ResolvedConfig, options: { readonly env: Env, readonly selection?: ProfileSelection, readonly failOn?: FailOnOverride, readonly relatedCode?: boolean }): ResolvedConfig {
   if (isResolvedConfig(input)) return input
   const { env, selection, failOn } = options
   const layer = readEnv(env)
@@ -512,6 +515,7 @@ export function resolveConfig(input: ConfigInput | ResolvedConfig, options: { re
     : applied.roles.voter
   const elsewhere = derived !== undefined && own(layer.voter, 'preset') === undefined && originOf(applied.providers[derived]) !== originOf(applied.providers[applied.roles.research])
   const strict = own(layer, 'strict') === true || own(input, 'strict') === true
+  const relatedCode = (options.relatedCode ?? own(input, 'relatedCode')) === true
   const checked = checkProviders(applied.providers, inUse, env, elsewhere ? derived : undefined, own(layer, 'claudeCodeCommand'), strict)
 
   const reportedVoter = applied.issues.some(issue => issue.path === VOTER_MODEL)
@@ -565,6 +569,9 @@ export function resolveConfig(input: ConfigInput | ResolvedConfig, options: { re
       : { reviewTimeoutMs },
     ...strict
       ? { strict }
+      : {},
+    ...relatedCode
+      ? { relatedCode }
       : {},
     ...exclude === undefined || exclude.length === 0
       ? {}

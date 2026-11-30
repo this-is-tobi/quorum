@@ -91,8 +91,8 @@ function rulesView({ profile, repository }: ResolvedProfile): unknown[] | undefi
     : listed
 }
 
-/** A profile that runs: the level its kept findings fail the review at (`none` for an advisory profile), its providers, the votes its policy needs, each prompt as its hash, each document as its hash or, for a `{ repository }` entry, its path, and its rules by their ids, with `builtInRules: false` and `requireRule: true` when it sets them, then the `maxFindings` it holds, `changedLinesOnly: true` when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage, the lenses that are sent it, and `unmeasured: true` when the built-in profile it starts from is one no labelled set measures. */
-function profileView(resolved: ResolvedProfile): Record<string, unknown> {
+/** A profile that runs: the level its kept findings fail the review at (`none` for an advisory profile), its providers, the votes its policy needs, each prompt as its hash, each document as its hash or, for a `{ repository }` entry, its path, and its rules by their ids, with `builtInRules: false` and `requireRule: true` when it sets them, then the `maxFindings` it holds, `changedLinesOnly: true` when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage, the lenses that are sent it, `relatedCode: { lenses: [<ids>] }` while related code is on (`related`), the lenses that ask for it, and `unmeasured: true` when the built-in profile it starts from is one no labelled set measures. */
+function profileView(resolved: ResolvedProfile, related: boolean): Record<string, unknown> {
   const { profile, research, voters } = resolved
   return {
     failOn: profile.failOn ?? 'high',
@@ -117,6 +117,11 @@ function profileView(resolved: ResolvedProfile): Record<string, unknown> {
     testCoverage: profile.testCoverage === true
       ? {
           lenses: profile.lenses.filter(lens => lens.testCoverage === true).map(lens => lens.id),
+        }
+      : undefined,
+    relatedCode: related
+      ? {
+          lenses: profile.lenses.filter(lens => lens.relatedCode === true).map(lens => lens.id),
         }
       : undefined,
     unmeasured: resolved.base !== undefined && UNMEASURED.has(resolved.base)
@@ -179,8 +184,8 @@ function budgetWarnings(config: ResolvedConfig, budgets: Readonly<Record<string,
 /**
  * The resolved config as the YAML `--print-config` writes, for a CI log that anyone can read: the file it
  * came from (`null` for none), the providers, the profiles that run, the limits the review applies
- * (`concurrency`, `auto` when unset, `maxFindings`, `findingsCap` and `maxScannerIssues` only when set, `partTokens`, `maxReviewTokens` and `reviewTimeoutMs`, defaults filled in), `strict`, the
- * patterns it excludes, the files it sends though held as secrets, and the warnings. Every value of
+ * (`concurrency`, `auto` when unset, `maxFindings`, `findingsCap` and `maxScannerIssues` only when set, `partTokens`, `maxReviewTokens` and `reviewTimeoutMs`, defaults filled in), `strict`,
+ * `relatedCode: true` only while related code is on, the patterns it excludes, the files it sends though held as secrets, and the warnings. Every value of
  * `headers`, `query` and `extraBody` prints as `[redacted]`, and so does a key that is no safe string (it holds a credential,
  * an e-mail address, the provider's key or a long opaque run), the keys of one map that are none as one `[redacted]` entry, a base URL as its origin, and a prompt as its
  * SHA-256, as does each of a profile's guidelines and do-not-report documents (the hash of its text as read, and a built-in
@@ -188,7 +193,7 @@ function budgetWarnings(config: ResolvedConfig, budgets: Readonly<Record<string,
  * A profile's rules print as their ids, a rules file as the hash of its text and the ids it holds, never a rule's text, then
  * `builtInRules: false` and `requireRule: true` when the profile sets them, then its `maxFindings` when it holds one, `changedLinesOnly: true`
  * when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage (the lenses a review's coverage reports are sent to the
- * votes of) and `unmeasured: true` when it is, or extends, a built-in profile no labelled set measures. A provider's `timeoutMs`, `stallTimeoutMs` and `retries` print when it sets them, a provider object's when it states
+ * votes of), `relatedCode: { lenses: [<ids>] }` while related code is on (the lenses whose votes are given it, `[]` for a profile with none) and `unmeasured: true` when it is, or extends, a built-in profile no labelled set measures. A provider's `timeoutMs`, `stallTimeoutMs` and `retries` print when it sets them, a provider object's when it states
  * them. A `claude-code` provider prints its protocol, command, model, context size, key (redacted), auth mode and args, and no origin:
  * the command and the args are the user's own config. The view is an allowlist, so a field added to the
  * config prints nothing until it is added here on purpose.
@@ -212,7 +217,7 @@ export function printConfig(config: ResolvedConfig, source: string | undefined, 
     ])),
     profiles: Object.fromEntries(config.profiles.map(resolved => [
       resolved.profile.id,
-      profileView(resolved),
+      profileView(resolved, config.relatedCode === true),
     ])),
     budgets: budgets === undefined
       ? undefined
@@ -232,6 +237,9 @@ export function printConfig(config: ResolvedConfig, source: string | undefined, 
     maxReviewTokens: config.maxReviewTokens ?? DEFAULT_MAX_REVIEW_TOKENS,
     reviewTimeoutMs: config.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS,
     strict: config.strict === true,
+    ...config.relatedCode === true
+      ? { relatedCode: true }
+      : {},
     exclude: [
       ...config.exclude ?? [],
     ],

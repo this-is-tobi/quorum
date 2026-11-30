@@ -19,7 +19,8 @@
  * them, defaults filled in, `findingsCap` when the config sets one, so a configuration that sets none keeps the form it had, `exclude` when the config lists a pattern, and `send` when it lists a file. It
  * holds no `maxScannerIssues`, and no profile's `testCoverage` or lens's `testCoverage`: a bench review reads no report (no suite case carries one),
  * so none of the three changes what it sends, and a configuration that names `best-practices` keeps the fingerprint it had before the profile read test
- * coverage. Once a case carries a report, they go in. It
+ * coverage. Once a case carries a report, they go in. It holds no lens's `relatedCode` either: a patch review reads no related code, so the flags of
+ * the built-in profiles and the config's `relatedCode` change nothing it sends, and every patch fingerprint is the one it was. It
  * holds no config-file path, no warning and no provider name, so the same settings under other names are one
  * configuration, and a rotated key keeps a run. A `claude-code` provider's resolved command path is one of its
  * settings, so it is in the form.
@@ -37,7 +38,8 @@
  * profile's `do-not-report` documents (and the key of `documents` when none is left) and `testCoverage`, and each
  * lens's. It holds `kind: panel`, `concurrency`, `maxReviewTokens`, `reviewTimeoutMs`, `exclude` and `send` as the
  * patch form does, and each profile that runs as it resolves otherwise, every lens field but `testCoverage` among
- * them, with each lens's provider written out; so two configurations that differ only in what the finder does are one
+ * them (a lens's `relatedCode` included, so a vote that asks for related code is another panel from one that does not), with each lens's provider
+ * written out; so two configurations that differ only in what the finder does are one
  * configuration for a panel suite. The patch form, and every fingerprint it gives, is as it was.
  */
 
@@ -95,12 +97,16 @@ export function providerIdentity(provider: ResolvedProvider): string {
   return JSON.stringify(form, sortKeys)
 }
 
-/** A profile as the form holds it: less its `testCoverage` and each lens's, which no bench review reads (it passes no report), so the form of a profile that reads test coverage is the one it had before. */
+/**
+ * A profile as the form holds it: less its `testCoverage` and each lens's, which no bench review reads (it passes no report), so the form of a
+ * profile that reads test coverage is the one it had before, and less each lens's `relatedCode`, which a patch review never reads (a patch names
+ * no commit to read related code at), so the form of a built-in profile whose lenses ask for it is the one it had before.
+ */
 function profileForm(profile: Profile): Omit<Profile, 'testCoverage'> {
   const { testCoverage: _read, ...rest } = profile
   return {
     ...rest,
-    lenses: profile.lenses.map(({ testCoverage: _asked, ...lens }) => lens),
+    lenses: profile.lenses.map(({ testCoverage: _asked, relatedCode: _related, ...lens }) => lens),
   }
 }
 

@@ -83,6 +83,41 @@ Its profile reads test coverage too (`testCoverage: true`, [Writing a profile](.
 
 Only the lenses that ask are sent it, and not every voter of the profile. A text sent to every voter lowered kept recall in an ablation of 0.13, from 60% to 40%: a voter judging whether a rule fits, or whether code is new, has no use for it, and its votes stay the ones they were. The line is evidence for one refutation angle, whether the required piece is really missing, which is the angle `absent` takes: a line the block shows as covered refutes the claim that no test runs it. A lens that asks for it is sent it for every finding it votes on, a scanner's candidate or the finder's, and the state of the finding's line is kept in the verdict whatever the lenses read.
 
+### Related code in a lens
+
+A lens sets `relatedCode: true` to be given related code: the excerpts of the repository's code outside the diff that its finding's cited row names, which rules of code pick and no model chooses, read at a commit quorum resolves. The flag is the lens's, and the config's `relatedCode` is the switch that turns the reading on for the whole review ([The config](./20-configuration.md#a-config-file)), off when unset. With the switch off, a review sends, records and prints what it did before, whatever its lenses set, and no warning is earned for a flag while it is off.
+
+Four built-in lenses set it, the ones whose question rests on code the diff does not show:
+
+| Lens | Why it asks |
+| --- | --- |
+| `security`'s `reachability` | Whether the sink is reachable from untrusted input depends on what calls the function around it |
+| `security`'s `defenses` | Whether an existing check already neutralizes the finding is a question about code elsewhere |
+| `code-review`'s `real` | Whether the quoted code misbehaves depends on what the names it uses are defined to do and who calls it |
+| `performance`'s `hot` | Whether the code runs often, or on input that can grow, depends on who calls it |
+
+Every other lens judges from the finding and the diff, and its request is the one it always was: `impact` of `security`; `introduced` and `consequential` of `code-review`; `asked`, `absent` and `introduced` of `best-practices`; `visible` and `unmitigated` of `performance`. `absent` and `unmitigated` speak of "the other blocks" in their questions too, and stay unflagged until a suite has measured the four that ask.
+
+A config sets it on a lens as it sets `testCoverage`:
+
+```yaml
+relatedCode: true
+profiles:
+  security: {}
+  team-security:
+    extends: security
+    lenses:
+    - id: defenses
+      question: Do existing checks elsewhere already neutralize this?
+      relatedCode: true
+```
+
+- **A profile that `extends` a built-in profile inherits its lenses' flags**, so `team: { extends: security }` asks on `reachability` and `defenses` and not on `impact`, and the profile of the same name as a built-in one does as well.
+- **An entry that writes its own `lenses` sets its own.** The entry's lenses replace the base's, each holding the `relatedCode` it states, so `team-security` above asks on `defenses` alone, and a lens that writes `relatedCode: false` is no flag.
+- **A profile has no field of its own for it.** The switch is the config's, so a profile asks as its lenses say.
+
+A `relatedCode` that is no boolean is refused where it is written, `relatedCode: must be true or false` for the switch and `profiles.<id>.lenses.<index>.relatedCode: must be true or false` for a lens. A quorum whose switch is on and whose profiles have no lens that asks warns once, `relatedCode: is on, and no lens of the quorum's profiles asks for related code: set relatedCode on a lens`, and runs as it would without it. `--print-config` prints the switch after `strict`, and under each profile the lenses that ask, `relatedCode: { lenses: [<ids>] }`, while it is on ([Printing the resolved config](./10-cli.md#printing-the-resolved-config)); the settings record of a result holds `relatedCode: true` after `strict` and on each lens that asks, while it is on ([The settings](../95-reference/20-json-result.md#the-settings)).
+
 ## Policy rules
 
 A policy gives one rule for each level, `high`, `medium` and `low`, and each rule resolves to the number of kept votes the level needs, its threshold, once the lens count `n` is known:

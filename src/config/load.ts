@@ -536,15 +536,21 @@ export async function readNamedConfig(options: { readonly cwd?: string, readonly
  * it, resolved as `resolveConfig` resolves them. `options.env` defaults to `process.env`. `options.selection`
  * names the profiles that run, over `QUORUM_PROFILES`, as `resolveConfig` reads it, and `options.failOn`
  * sets the fail-on level of the profiles that run, over the config's, as `resolveConfig` applies it (the levels
- * `parseFailOn` read from the command line). The resolved config holds the keys it read: never print or log one.
+ * `parseFailOn` read from the command line). `options.relatedCode` sets the switch of related code over the config's `relatedCode`, as
+ * `resolveConfig` reads it (the command line's `--related-code` and `--no-related-code`). The resolved config holds the keys it read: never print or log one.
  *
  * @returns the resolved config, the absolute path of the file it came from (none without a file) and its warnings
  * @throws ConfigError with every problem of the file or of the resolution, or the one issue of a `QUORUM_CONFIG` that is not absolute
  */
-export async function loadConfig(options: { readonly cwd?: string, readonly env?: Env, readonly configPath?: string, readonly selection?: ProfileSelection, readonly failOn?: FailOnOverride } = {}): Promise<{ readonly config: ResolvedConfig, readonly source: string | undefined, readonly warnings: readonly string[] }> {
+export async function loadConfig(options: { readonly cwd?: string, readonly env?: Env, readonly configPath?: string, readonly selection?: ProfileSelection, readonly failOn?: FailOnOverride, readonly relatedCode?: boolean } = {}): Promise<{ readonly config: ResolvedConfig, readonly source: string | undefined, readonly warnings: readonly string[] }> {
   const env = options.env ?? process.env
   const { input, source } = await readNamedConfig({ cwd: options.cwd, env, configPath: options.configPath })
-  const config = resolveConfig(input, { env, selection: options.selection, failOn: options.failOn })
+  const config = resolveConfig(input, {
+    env,
+    selection: options.selection,
+    failOn: options.failOn,
+    relatedCode: options.relatedCode,
+  })
   return { config, source, warnings: config.warnings }
 }
 

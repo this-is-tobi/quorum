@@ -347,6 +347,31 @@ describe('related code in the votes', () => {
       ['impact'],
       ['defenses', 'reachability'],
     ],
+    // The four profiles as they ship carry the flags themselves.
+    [
+      'the shipped security',
+      securityProfile,
+      ['impact'],
+      ['defenses', 'reachability'],
+    ],
+    [
+      'the shipped code-review',
+      codeReviewProfile,
+      ['consequential', 'introduced'],
+      ['real'],
+    ],
+    [
+      'the shipped performance',
+      performanceProfile,
+      ['unmitigated', 'visible'],
+      ['hot'],
+    ],
+    [
+      'the shipped best-practices',
+      bestPracticesProfile,
+      ['absent', 'asked', 'introduced'],
+      [],
+    ],
   ])('keeps every vote of %s\'s lenses that do not ask digest for digest', async (_name, profile, keeps, asks) => {
     const store = memoryStore()
     const before = await run(profile, { store })
@@ -1660,12 +1685,19 @@ describe('related code in the votes', () => {
 
   it('warns once when the switch is on and no lens asks', () => {
     const warnings = (profiles: readonly Profile[], relatedCode: boolean): readonly string[] => createQuorum({ profiles, relatedCode }, portsOf(profiles)).warnings
-    expect(warnings([securityProfile, codeReviewProfile], true).filter(warning => warning.startsWith('relatedCode'))).toEqual([WARNING])
+    // `best-practices` flags none of its lenses, and neither does the one `style` lens that does not ask.
+    const plain: Profile = {
+      ...style,
+      id: 'plain',
+      lenses: [style.lenses[0]],
+    }
+    expect(warnings([bestPracticesProfile, plain], true).filter(warning => warning.startsWith('relatedCode'))).toEqual([WARNING])
     // A lens that asks, anywhere in the quorum, is enough; with the switch off, flags or none, there is nothing to say.
     expect(warnings([
+      bestPracticesProfile,
       securityProfile,
-      flagged(codeReviewProfile, 'real'),
     ], true)).not.toContain(WARNING)
+    expect(warnings([bestPracticesProfile, style], true)).not.toContain(WARNING)
     expect(warnings([securityProfile], false)).not.toContain(WARNING)
     expect(warnings([securityAsks], false)).not.toContain(WARNING)
     expect(createQuorum({

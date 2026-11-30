@@ -194,6 +194,7 @@ function profileSchema<R extends z.ZodType, D extends z.ZodType, F extends z.Zod
       question: z.string().describe('What the voter judging from this lens is asked'),
       provider: name.optional().describe('The provider of this lens, over the roles'),
       testCoverage: z.boolean().optional().describe('true gives this lens\'s votes the cited file\'s test coverage, when its profile reads it'),
+      relatedCode: z.boolean().optional().describe('true gives this lens\'s votes related code, when the review reads it'),
     })).min(1).optional().describe('The angles of the panel: at least one'),
     policy: z.strictObject({
       high: rule.optional().describe('The kept votes a high finding needs'),
@@ -218,6 +219,7 @@ function configSchema<P extends z.ZodType, R extends z.ZodType, D extends z.ZodT
     maxReviewTokens: z.int().min(1).optional().describe('The most tokens, input and output, one review may spend; 2000000 when unset. Set here or in QUORUM_MAX_REVIEW_TOKENS'),
     reviewTimeoutMs: z.int().min(MIN_TIMEOUT_MS).max(MAX_TIMEOUT_MS).optional().describe('The deadline of one review, in milliseconds; 1800000 when unset. Set here or in QUORUM_REVIEW_TIMEOUT_MS'),
     strict: z.boolean().optional().describe('Refuse, before any call, what is otherwise a warning that a key may be exposed: today, a key sent over plain http to a host other than this machine. QUORUM_STRICT=true turns it on too; neither turns the other off'),
+    relatedCode: z.boolean().optional().describe('true gives the votes of the lenses that ask the code of the repository outside the diff that a finding\'s cited row names, read at a commit quorum resolves; off when unset'),
     exclude: z.array(pattern.describe('A path pattern: * and ? within a name, ** for whole directories, no / to match a file name in any directory, a leading / for the root')).max(MAX_PATTERNS, { error: TOO_MANY_PATTERNS }).optional().describe('The files left out of every request, by path pattern, each listed as excluded in meta.leftOut; nothing is excluded by default'),
     send: z.array(file.describe('A file\'s path as the diff writes it, decoded')).optional().describe('The files sent to the models though held as secrets, each the path as the diff writes it and meta.leftOut lists it; none by default'),
     profiles: z.record(name, profileSchema(promptForm, documentForm, rulesFileForm, rulesFileWords)).optional().describe('The review profiles, by id: a built-in profile, one that extends it, or one of your own. The ones --profile names run, else the ones QUORUM_PROFILES names, else every one listed here, else the security profile alone'),

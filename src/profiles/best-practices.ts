@@ -9,7 +9,8 @@ import { REFUTATION_VOTE } from './vote.ts'
  * (`testCoverage`): when a review reads a coverage report, its research is sent the state of its files' changed lines and each of its
  * findings carries its line's, and its `absent` lens alone is sent the cited file's line of that block, since the coverage is evidence for
  * that refutation angle and for none of the other two. It is data beside
- * `securityProfile`, deep-frozen as it is, and no labelled set measures it yet: it is design intent, not measured precision.
+ * `securityProfile`, deep-frozen as it is, and no labelled set measures it yet: it is design intent, not measured precision. None of its
+ * lenses sets `relatedCode`: `absent` speaks of the other blocks too, and stays unflagged until a suite has measured the lenses that ask.
  */
 export const bestPracticesProfile: Profile = Object.freeze({
   id: 'best-practices',

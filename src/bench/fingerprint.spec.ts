@@ -196,6 +196,73 @@ describe('fingerprint', () => {
     expect(fingerprint(of(PROVIDER), SALT)).toBe('f55669a5bb98cb55e4416cdaf20ca6aa12a3154a45df7b0cfea145478a3d81a8')
   })
 
+  it('keeps every patch fingerprint, the flags left out of its form', () => {
+    const configured = (fields: Record<string, unknown>): ResolvedConfig => resolvedConfig({
+      providers: { p: PROVIDER },
+      ...fields,
+    } as ConfigInput)
+    const TEAM = {
+      prompts: { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+    }
+    // The built-in security profile flags two of its lenses, and its fingerprint is the one it was.
+    const security = of(PROVIDER)
+    expect(security.profiles[0].profile.lenses.filter(({ relatedCode }) => relatedCode === true)).toHaveLength(2)
+    expect(canonicalSettings(security)).not.toContain('relatedCode')
+    expect(fingerprint(security, SALT)).toBe('f55669a5bb98cb55e4416cdaf20ca6aa12a3154a45df7b0cfea145478a3d81a8')
+    // A lens the config flags, and the config's switch, move nothing of the form.
+    const team = (flag?: boolean): ResolvedConfig => configured({
+      profiles: {
+        team: {
+          ...TEAM,
+          lenses: [
+            {
+              id: 'grounded',
+              question: 'Backed by a convention?',
+              ...flag === undefined
+                ? {}
+                : { relatedCode: flag },
+            },
+          ],
+        },
+      },
+    })
+    for (const config of [
+      team(),
+      team(false),
+      team(true),
+      configured({
+        relatedCode: true,
+        profiles: {
+          team: {
+            ...TEAM,
+            lenses: [
+              { id: 'grounded', question: 'Backed by a convention?', relatedCode: true },
+            ],
+          },
+        },
+      }),
+    ]) {
+      expect(canonicalSettings(config)).not.toContain('relatedCode')
+      expect(fingerprint(config, SALT)).toBe('a420b59732101ceda4e6e9b3645f35183a944adcb7dd11339a4ab85837a874ad')
+    }
+    expect(canonicalSettings(configured({ relatedCode: true }))).toBe(canonicalSettings(security))
+    // Every built-in profile as it ships, its own flags left out too: only the profile's other fields are in the form.
+    const shipped = configured({
+      profiles: {
+        security: {},
+        'code-review': {},
+        'best-practices': {},
+        performance: {},
+      },
+    })
+    expect(canonicalSettings(shipped)).not.toContain('relatedCode')
+    const practices = configured({
+      maxScannerIssues: 9,
+      profiles: { 'best-practices': {} },
+    })
+    expect(fingerprint(practices, SALT)).toBe('c1baf4e04fe4186f4d9f8ca210e9545f886122b891d96e8dc0fe5ae64bd1a83e')
+  })
+
   it('holds failOn in the form, so gating false and failOn none fingerprint alike', () => {
     const security = (fields: Record<string, unknown>): ResolvedConfig => resolvedConfig({
       providers: { p: PROVIDER },
@@ -542,6 +609,8 @@ describe('canonicalSettings', () => {
       model: 'm',
       protocol: 'openai-compatible',
     }
+    // The form holds the profile as it resolves, less each lens's `relatedCode`, which a patch review never reads.
+    const { lenses, ...resolved } = JSON.parse(JSON.stringify(config.profiles[0].profile))
     expect(JSON.parse(text)).toEqual({
       concurrency: 'auto',
       maxFindings: 50,
@@ -549,7 +618,10 @@ describe('canonicalSettings', () => {
       partTokens: 32768,
       profiles: [
         {
-          profile: JSON.parse(JSON.stringify(config.profiles[0].profile)),
+          profile: {
+            ...resolved,
+            lenses: lenses.map(({ relatedCode: _asks, ...lens }: { relatedCode?: true }) => lens),
+          },
           research: provider,
           voters: { reachability: provider, impact: provider, defenses: provider },
         },
@@ -954,7 +1026,7 @@ describe('a panel suite\'s fingerprint', () => {
       expect(form[key], key).toEqual(resolved[key])
     }
     expect(form.prompts).toEqual({ vote: resolved.prompts.vote })
-    expect(form.lenses).toEqual(resolved.lenses.map(({ id, question }: { id: string, question: string }) => ({ id, question })))
+    expect(form.lenses).toEqual(resolved.lenses.map(({ id, question, relatedCode }: { id: string, question: string, relatedCode?: true }) => ({ id, question, relatedCode })))
     if (kept.length > 0) expect(form.documents).toEqual(kept)
   })
 
@@ -1029,7 +1101,7 @@ describe('a panel suite\'s fingerprint', () => {
     })
     const form = formOf(config).profiles[0].profile
     expect(form.id).toBe('mine')
-    expect(form.lenses).toEqual(security.lenses.map(({ id, question }) => ({ id, question })))
+    expect(form.lenses).toEqual(security.lenses.map(({ id, question, relatedCode }) => ({ id, question, relatedCode })))
     expect(form.prompts).toEqual({ vote: security.prompts.vote })
     expect(form.policy).toEqual(asData(config.profiles[0].profile).policy)
     expect(Object.hasOwn(form, 'base')).toBe(false)
@@ -1058,6 +1130,59 @@ describe('a panel suite\'s fingerprint', () => {
         },
       },
     }))).toBe(false)
+  })
+
+  it('holds the flags in the panel form', () => {
+    const security = of(PROVIDER)
+    const text = canonicalSettings(security, 'panel')
+    // The two lenses of security that ask carry the flag, each once, and the lens that does not holds no key.
+    expect(text.match(/"relatedCode":true/g)).toHaveLength(2)
+    expect(text).not.toContain('"relatedCode":false')
+    const lenses = formOf(security).profiles[0].profile.lenses as Array<Record<string, unknown>>
+    expect(lenses.map(lens => [lens.id, lens.relatedCode])).toEqual([
+      ['reachability', true],
+      ['impact', undefined],
+      ['defenses', true],
+    ])
+    expect(Object.hasOwn(lenses[1], 'relatedCode')).toBe(false)
+    // Another profile's flags are in it too, and best-practices asks none.
+    expect(canonicalSettings(configured(), 'panel').match(/"relatedCode":true/g)).toHaveLength(1)
+    const practices = resolvedConfig({
+      providers: { p: PROVIDER },
+      profiles: { 'best-practices': {} },
+    } as ConfigInput)
+    expect(canonicalSettings(practices, 'panel')).not.toContain('relatedCode')
+    // The flag reaches a vote, so it moves the fingerprint, where the patch form leaves it out.
+    const unflagged = resolvedConfig({
+      providers: { p: PROVIDER },
+      profiles: {
+        security: {
+          lenses: BUILT_IN.get('security')!.lenses.map(({ id, question }) => ({ id, question })),
+        },
+      },
+    } as ConfigInput)
+    expect(alike(security, unflagged)).toBe(false)
+    expect(fingerprint(security, SALT, 'patch')).toBe(fingerprint(unflagged, SALT, 'patch'))
+    expect(canonicalSettings(unflagged, 'panel')).not.toContain('relatedCode')
+    // A config that flags a lens of its own is another panel from one that does not.
+    const written = (flag: boolean): ResolvedConfig => configured({
+      profiles: {
+        team: {
+          prompts: { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+          lenses: [
+            {
+              id: 'grounded',
+              question: 'Backed by a convention?',
+              ...flag
+                ? { relatedCode: true }
+                : {},
+            },
+          ],
+        },
+      },
+    })
+    expect(alike(written(true), written(false))).toBe(false)
+    expect(alike(written(true), written(true))).toBe(true)
   })
 
   it('holds best-practices less its testCoverage, and a lens\'s flag, as a patch fingerprint does', () => {

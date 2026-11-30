@@ -571,6 +571,62 @@ describe('printConfig', () => {
     expect(printed(SPEC)).not.toContain('testCoverage')
   })
 
+  it('prints relatedCode and each profile\'s lenses only while on, and the config as before while off', () => {
+    const OWN = { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' }
+    const profiles = {
+      security: {},
+      'best-practices': {},
+      'code-review': {},
+      performance: {},
+      mine: { extends: 'security' },
+      reworded: {
+        extends: 'security',
+        lenses: [
+          { id: 'defenses', question: 'Is it defended?' },
+        ],
+      },
+      own: {
+        prompts: OWN,
+        lenses: [
+          { id: 'first', question: 'Is it first?', relatedCode: true },
+          { id: 'second', question: 'Is it second?' },
+        ],
+      },
+    }
+    const printedWith = (relatedCode?: boolean): string => printConfig(resolvedConfig({
+      providers: { a: SPEC },
+      ...relatedCode === undefined
+        ? {}
+        : { relatedCode },
+      profiles,
+    } as ConfigInput), undefined)
+    const on = printedWith(true)
+    const block = (text: string, id: string): string => {
+      const lines = text.split('\n')
+      const from = lines.indexOf(`  ${id}:`)
+      const length = lines.slice(from + 1).findIndex(line => /^ {0,2}\S/.test(line))
+      return lines.slice(from, from + 1 + length).join('\n')
+    }
+    // The switch follows `strict`, and each profile lists the lenses that ask, in the profile's order: none as an empty list.
+    expect(on).toContain('\nstrict: false\nrelatedCode: true\nexclude: []\n')
+    expect(block(on, 'security')).toMatch(/\n {4}relatedCode:\n {6}lenses:\n {8}- reachability\n {8}- defenses$/)
+    expect(block(on, 'mine')).toMatch(/\n {4}relatedCode:\n {6}lenses:\n {8}- reachability\n {8}- defenses$/)
+    expect(block(on, 'code-review')).toMatch(/\n {4}changedLinesOnly: true\n {4}relatedCode:\n {6}lenses:\n {8}- real\n {4}unmeasured: true$/)
+    expect(block(on, 'performance')).toMatch(/\n {4}relatedCode:\n {6}lenses:\n {8}- hot\n {4}unmeasured: true$/)
+    expect(block(on, 'best-practices')).toMatch(/\n {4}testCoverage:\n {6}lenses:\n {8}- absent\n {4}relatedCode:\n {6}lenses: \[\]\n {4}unmeasured: true$/)
+    expect(block(on, 'reworded')).toMatch(/\n {4}relatedCode:\n {6}lenses: \[\]$/)
+    expect(block(on, 'own')).toMatch(/\n {4}relatedCode:\n {6}lenses:\n {8}- first$/)
+    // Off, whether the config says false or nothing, nothing of it prints, and the text is the one it was.
+    const off = printedWith()
+    expect(off).not.toContain('relatedCode')
+    expect(printedWith(false)).toBe(off)
+    expect(off).toContain('\nstrict: false\nexclude: []\n')
+    expect(on.replace('relatedCode: true\n', '').replaceAll(/ {4}relatedCode:\n {6}lenses: ?(?:\[\]|(?:\n {8}- \w+)+)\n/g, '')).toBe(off)
+    // A config built by hand prints the switch too.
+    expect(printConfig(config({ a: SPEC }, { relatedCode: true }), undefined)).toContain('\nstrict: false\nrelatedCode: true\n')
+    expect(printed(SPEC)).not.toContain('relatedCode')
+  })
+
   it('prints unmeasured under a profile whose base is one no labelled set measures, whatever its id', () => {
     const view = (fields: Partial<ResolvedConfig['profiles'][number]>): string => printConfig(config({ a: SPEC }, {
       profiles: [

@@ -6,7 +6,9 @@ import { REFUTATION_VOTE } from './vote.ts'
  * when the changed lines show both halves of one, the repetition or blocking context and the costly operation inside it. It
  * requires a rule (`requireRule`), so a finding that cites none is dropped. It fails nothing (`failOn: none`), asks for 20
  * findings a request and keeps a finding only near a line the change adds or removes. It is data beside `securityProfile`,
- * deep-frozen as it is, and no labelled set measures it yet: it is design intent, not measured precision.
+ * deep-frozen as it is, and no labelled set measures it yet: it is design intent, not measured precision. Its `hot` lens sets
+ * `relatedCode`, since whether the code runs often rests on its callers, outside the diff, which a review with related code on gives its
+ * votes; `visible` and `unmitigated` set none.
  */
 export const performanceProfile: Profile = Object.freeze({
   id: 'performance',
@@ -22,6 +24,7 @@ export const performanceProfile: Profile = Object.freeze({
     Object.freeze({
       id: 'hot',
       question: 'Does this run often or on input that can grow: per request, per item or per message, on data a user or the outside world controls? Keep=false for code that runs once or on small fixed input.',
+      relatedCode: true,
     }),
     Object.freeze({
       id: 'unmitigated',

@@ -8,7 +8,9 @@ import { REFUTATION_VOTE } from './vote.ts'
  * and a caller's `{ ...securityProfile, failOn: 'none' }`, or its older `{ ...securityProfile, gating: false }`,
  * is never refused as setting both. It is deep-frozen (the object, its prompts, its lens array, each lens and its
  * policy), so a caller that sets `guidelines` on it cannot leak them into later runs of the same
- * process: callers spread it into a new object instead.
+ * process: callers spread it into a new object instead. Its `reachability` and `defenses` lenses set `relatedCode`, since whether a sink
+ * is reachable and whether a check elsewhere neutralizes it rest on code outside the diff, which a review with related code on gives their
+ * votes; `impact` judges from the finding and sets none.
  *
  * Three lenses, not an arbitrary round number: self-consistency research shows most of the
  * achievable gain from repeated sampling arrives by roughly five to ten samples on a capable
@@ -26,6 +28,7 @@ export const securityProfile: Profile = Object.freeze({
     Object.freeze({
       id: 'reachability',
       question: 'Is this sink actually reachable from untrusted input in normal flow - not just syntactically present?',
+      relatedCode: true,
     }),
     Object.freeze({
       id: 'impact',
@@ -34,6 +37,7 @@ export const securityProfile: Profile = Object.freeze({
     Object.freeze({
       id: 'defenses',
       question: 'Do existing checks elsewhere already neutralize this?',
+      relatedCode: true,
     }),
   ]),
   policy: Object.freeze({ high: 'unanimous', medium: 'majority', low: 'off' }),
