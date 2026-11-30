@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as api from './index.ts'
-import { createQuorum, fileStore, readContext, readSource, runQuorum, securityProfile } from './index.ts'
+import { createQuorum, fileStore, openRelatedCode, readContext, readSource, runQuorum, securityProfile } from './index.ts'
 import type { GivenFinding, JudgeInput, ReportRequest, ResolvedConfig, ReviewOptions } from './index.ts'
 import { isolateEnv } from './testing/env.ts'
 import { chatReply, ollamaReply } from './testing/http.ts'
@@ -28,7 +28,7 @@ afterEach(() => {
 })
 
 describe('the public API', () => {
-  it('exports createQuorum, defineConfig, fileStore, fromConfig, loadConfig, outcome, readContext, readSource, renderReport, the security, code-review, best-practices and performance profiles, the default policy, the adapters, the presets, the errors, the sanitizer, cleanProse, publicView, readResult, reviewSettings and runQuorum', () => {
+  it('exports createQuorum, defineConfig, fileStore, fromConfig, loadConfig, openRelatedCode, outcome, readContext, readSource, renderReport, the security, code-review, best-practices and performance profiles, the default policy, the adapters, the presets, the errors, the sanitizer, cleanProse, publicView, readResult, reviewSettings and runQuorum', () => {
     expect(Object.keys(api).sort()).toEqual([
       'ConfigError',
       'GitError',
@@ -57,6 +57,7 @@ describe('the public API', () => {
       'inertPlain',
       'loadConfig',
       'ollama',
+      'openRelatedCode',
       'openaiCompatible',
       'outcome',
       'performanceProfile',
@@ -327,6 +328,46 @@ describe('readContext', () => {
       })
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('openRelatedCode', () => {
+  it('opens the reader through the package\'s openRelatedCode, with the platform filled in', async () => {
+    const context = {
+      cwd: process.cwd(),
+      env: {},
+    }
+    // A diff names no commit, so it gives no reader and runs no git.
+    await expect(openRelatedCode({
+      source: { kind: 'diff' },
+      ...context,
+    })).resolves.toBeUndefined()
+
+    // The package takes no platform and no git: a git source refuses on the one of the process, before it spawns anything.
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...original, value: 'win32' })
+    try {
+      const source = {
+        kind: 'range',
+        base: 'a'.repeat(40),
+        mergeBase: 'a'.repeat(40),
+        head: 'b'.repeat(40),
+        objectFormat: 'sha1',
+      } as const
+      await expect(openRelatedCode({ source, ...context })).rejects.toMatchObject({
+        name: 'ConfigError',
+        issues: [
+          { path: '--range', message: 'the git sources run on Linux and macOS: on Windows, pipe a diff in' },
+        ],
+      })
+      await expect(openRelatedCode({ source, ...context, flag: '--clones' })).rejects.toMatchObject({
+        issues: [
+          { path: '--clones', message: 'the git sources run on Linux and macOS: on Windows, pipe a diff in' },
+        ],
+      })
+    } finally {
+      Object.defineProperty(process, 'platform', original)
     }
   })
 })
