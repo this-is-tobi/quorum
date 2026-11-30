@@ -23,6 +23,7 @@ import { MAX_MODEL, plainText } from '../verify.ts'
 import { newWatch, progressReports, seenOf } from '../watch.ts'
 import type { AttemptSeen } from '../watch.ts'
 import { attempt, ceilingOf, streamsAttempt } from './attempt.ts'
+import type { RelatedState } from './related.ts'
 import { badReplyOf, sendAgain } from './resend.ts'
 import type { Sent } from './resend.ts'
 
@@ -67,6 +68,8 @@ export interface LensRun extends Target {
   readonly instructions: string
   /** Whether this lens's votes carry the cited file's line of the test-coverage block (`Lens.testCoverage`), when the profile reads test coverage and the review read a report. */
   readonly testCoverage: boolean
+  /** Whether this lens's votes carry the related code of the finding's cited row (`Lens.relatedCode`), in a review that was given a reader of related code. */
+  readonly relatedCode: boolean
 }
 
 /**
@@ -196,6 +199,8 @@ export interface RunContext {
   readonly calls: { last: number }
   /** The attempts the review has sent and not settled: what `run:stopping` counts when the deadline falls. */
   readonly flying: { count: number }
+  /** What the review reads of the repository beyond the diff, when it was given a reader of related code: the panel of a profile with a lens that asks works each finding's out before its votes. None otherwise. */
+  readonly related?: RelatedState
 }
 
 /**

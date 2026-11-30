@@ -119,6 +119,13 @@ export interface Lens {
    * reads none, it has no effect and warns.
    */
   readonly testCoverage?: boolean
+  /**
+   * Whether this lens's votes carry the related code of the finding's cited row, when the review reads it (it was given a reader of related code,
+   * `ReviewOptions.relatedCode`): the definitions of the names on the cited row and the callers of the function around it, read from the repository
+   * outside the diff, in a block of their own first in the vote. Per lens and not per profile, since the code is evidence for the angles that ask
+   * whether something is defended, reachable or bounded elsewhere. `false` when unset, so the lens's votes are the ones they were.
+   */
+  readonly relatedCode?: boolean
 }
 
 /**
@@ -150,6 +157,10 @@ export interface LensVote {
   error: string | null
   /** What a failed vote failed with; `null` for a vote that was cast. */
   failure: VoteFailure | null
+  /** How many of the finding's related-code excerpts the vote's request carried, the first ones, for a vote of a lens that asks (`Lens.relatedCode`) in a review that reads related code, whose request was built: 0 when it carried none. */
+  relatedCode?: number
+  /** Set on a cast vote that carried an excerpt when its reasoning quotes a code row of one: a fact about the reasoning, which the public view withholds with it. Absent, never `false`, otherwise. */
+  quotesRelatedCode?: true
 }
 
 /**
@@ -223,8 +234,67 @@ export interface RelatedDropped {
   unreadable: number
 }
 
-/** Why a finding has no related code at all: no cited row of its own, a cited file related code does not read, the review's cap of file bytes spent, or the review stopped. */
+/** Why a finding has no related code at all: no cited row of its own, a cited file related code does not read, the files its excerpts need past what is left of the review's cap of file bytes (a file is read once, and a later finding whose files fit what is left is read), or the review stopped. */
 export type RelatedNone = 'no-row' | 'cited-file' | 'review-cap' | 'stopped'
+
+/**
+ * What a finding was given of the repository's code beyond the diff, and what the rules dropped: the excerpts its votes could carry, in the
+ * order they come (a vote carries the first ones, `LensVote.relatedCode`), the counts of what was left out (`overRoom` the excerpts no vote of a lens
+ * that asks carried), and, when the rules read nothing for the finding, why (`none`). Paths, lines, kinds, names and counts: never the code.
+ */
+export interface RelatedCode {
+  excerpts: RelatedExcerpt[]
+  dropped: RelatedDropped
+  none?: RelatedNone
+}
+
+/** The counts of a review's related code, summed over its findings: the names and excerpts left out, and the findings the rules read nothing for. */
+export interface RelatedTotals {
+  leftToDiff: number
+  tooCommon: number
+  member: number
+  moreNames: number
+  /** The findings with no function found around their cited row. */
+  noFunction: number
+  pastCap: number
+  notSource: number
+  overRoom: number
+  unreadable: number
+  /** The findings with no cited row of their own. */
+  noRow: number
+  /** The findings in a file related code does not read. */
+  citedFile: number
+  /** The findings whose files passed what was left of the review's cap of file bytes. */
+  reviewCap: number
+  /** The findings the review's deadline or interrupt stopped. */
+  stopped: number
+}
+
+/**
+ * What a review records of its related code: with it on, the commit the code was read at, the version of the rules that picked it (`rules`), the
+ * findings it was worked out for (`findings`, those of a profile with a lens that asks), how many of them a vote carried an excerpt for (`given`),
+ * the excerpts, their bytes and the comment lines they leave out, the counts of what was dropped and the excerpts held back by kind; or why it is off
+ * (`diff`: a diff names no commit to read, `no-commit-yet`: local changes before a first commit have none).
+ */
+export type RelatedCodeMeta
+  = | {
+    status: 'on'
+    commit: string
+    rules: string
+    findings: number
+    given: number
+    excerpts: number
+    bytes: number
+    commentLines: number
+    dropped: RelatedTotals
+    held: { credential: number, hidden: number, addressed: number }
+  }
+  | { status: 'off', reason: 'diff' | 'no-commit-yet' }
+
+/** What `run:start` says of related code: on, with the commit it is read at, how the source names it and the lenses that ask, by profile; or off, with the reason. */
+export type RelatedStart
+  = | { status: 'on', commit: string, basis: 'merge-base' | 'head' | 'commit', lenses: Record<string, string[]> }
+    | { status: 'off', reason: 'diff' | 'no-commit-yet' }
 
 /** Instruction templates, one per stage. `{{name}}` placeholders are filled by renderTemplate. */
 export interface Prompts {
@@ -582,6 +652,8 @@ export interface Verdict extends Finding {
   totalVotes: number
   confidence?: Confidence
   votes: LensVote[]
+  /** What the finding's voters were given of the repository's code beyond the diff, and what was dropped: present on a verdict of a profile with a lens that asks, in a review that reads related code. */
+  relatedCode?: RelatedCode
 }
 
 /**
@@ -1044,6 +1116,8 @@ export interface QuorumMeta {
   concurrency?: Record<string, ConcurrencyRecord>
   /** How many findings `Quorum.judge` was given, each judged by its profile's panel with no research: present in a result of `judge` alone, and a review's result never holds it. */
   judged?: { findings: number }
+  /** What the review read of the repository's code beyond the diff, or why it read none: present when the review was given a reader of related code, and when the quorum's `relatedCode` is on and the source names no commit to read it at. */
+  relatedCode?: RelatedCodeMeta
 }
 
 /** Final review output. */
@@ -1060,6 +1134,8 @@ export interface PublicVote {
   angle: string
   keep: boolean | null
   failure: VoteFailure | null
+  /** How many related-code excerpts the vote's request carried, as `LensVote.relatedCode` counts them; never whether its reasoning quotes one. */
+  relatedCode?: number
 }
 
 /** A verdict of the public view: the verdict with its votes reduced to `PublicVote`s. */
@@ -1140,6 +1216,12 @@ export interface QuorumOptions {
    * states no room is sent the whole diff in one request.
    */
   readonly partTokens?: number
+  /**
+   * Whether the quorum's reviews read related code: `false` when unset. A review given a reader (`ReviewOptions.relatedCode`) carries related code
+   * whatever this says; with it `true`, a review of a source that names a commit to read it at must be given one, and is refused before any call
+   * when it is not, since a quorum that is asked for related code and runs without it would pass for one that read it.
+   */
+  readonly relatedCode?: boolean
 }
 
 /**
@@ -1224,6 +1306,13 @@ export interface ReviewOptions {
   readonly maxReviewTokens?: number
   readonly reviewTimeoutMs?: number
   readonly findingsCap?: number
+  /**
+   * The reader of the repository's code, as `openRelatedCode` opens one, which makes the review carry related code: each finding of a profile with a
+   * lens that asks (`Lens.relatedCode`) has its related code worked out before its votes, and the votes of those lenses carry it. The reader reads at
+   * the commit the review's source names (`meta.source`: a range's merge base, the head of local and staged changes, a path review's commit), which the
+   * review checks before any call; a source that names none, a diff, takes no reader.
+   */
+  readonly relatedCode?: RelatedCodeReader
 }
 
 /**
@@ -1345,7 +1434,7 @@ export interface Quorum {
    * Throws a `ConfigError` for an input or a limit `review` would refuse.
    */
   readonly estimate: (input: { readonly diff: string, readonly send?: readonly string[], readonly context?: ReviewContext, readonly findings?: readonly GivenFinding[] }, limits?: { readonly maxReviewTokens?: number, readonly reviewTimeoutMs?: number, readonly findingsCap?: number }) => Estimate
-  /** Settings that cannot take full effect, such as a policy level that never applies; each starts at its profile id. */
+  /** Settings that cannot take full effect, such as a policy level that never applies; each starts at its profile id, but the switch's, which starts at `relatedCode`. */
   readonly warnings: readonly string[]
   /**
    * The budgets of each profile by id, at its providers' stated windows, frozen: each request kind's reply budget, the
@@ -1402,8 +1491,12 @@ export interface UnusableReply {
  * clone cannot copy, or whose class matters, does not belong in one.
  */
 export type QuorumEvent
-  /** The review starts: the profiles it runs, and who reviews for each. */
-  = | { type: 'run:start', profiles: string[], providers: Record<string, ProfileProviders> }
+  /**
+   * The review starts: the profiles it runs, and who reviews for each. `relatedCode` is present when the review was given a reader of related code
+   * (`on`: the commit it reads at, how the source names it and, by profile with a lens that asks, the lenses that ask, in the profile's order), and
+   * when the quorum's switch is on and the source names no commit to read it at (`off`, with the reason).
+   */
+  = | { type: 'run:start', profiles: string[], providers: Record<string, ProfileProviders>, relatedCode?: RelatedStart }
     /** The files the review leaves out, as `meta.leftOut` holds them, the input's first: sent once right after `run:start` when there is one. */
     | { type: 'left-out', files: LeftOutFile[] }
     /**
@@ -1563,6 +1656,13 @@ export type QuorumEvent
      * undone an `interrupted` gap. `inFlight` counts the attempts sent and not settled when it began.
      */
     | { type: 'run:stopping', cause: 'interrupt' | 'review-deadline', inFlight: number, graceMs?: number }
+    /**
+     * The related code of one finding of a profile with a lens that asks is worked out, sent before the finding's votes, one per finding: two findings on one
+     * cited row share the lookup and each have an event. `file` and `line` are the finding's, `excerpts` how many it was given, their `bytes` and the comment
+     * lines they leave out, `held` the excerpts held back by kind, `none` why the rules read nothing for it, and `failed` is set when git failed its lookup
+     * or its read. `durationMs` is the time the finding waited for its related code. Counts, numbers and code words, and the finding's own file and id.
+     */
+    | { type: 'related-code', profile: string, findingId: string, file: string, line: number, excerpts: number, bytes: number, commentLines: number, held: { credential: number, hidden: number, addressed: number }, none?: RelatedNone, failed?: true, durationMs: number }
     /** One lens voted on one finding; `keep` is null, with the error and the failure's kind, status and `noAnswer`, when the vote failed. */
     | { type: 'vote', profile: string, findingId: string, lens: string, keep: boolean | null, error?: string, failure?: VoteFailure }
     /** The panel decided one finding: its vote split, the confidence it earned and where it lands. */

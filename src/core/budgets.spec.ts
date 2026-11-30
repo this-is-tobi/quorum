@@ -106,6 +106,7 @@ describe('profileBudgets', () => {
         id: lens.id,
         instructions: 'V',
         testCoverage: false,
+        relatedCode: false,
         ...targetOf(voters[lens.id]),
       })),
       thresholds: thresholdsFor(securityProfile),
@@ -185,6 +186,7 @@ describe('profileBudgets', () => {
         id: lens.id,
         instructions: renderTemplate(securityProfile.prompts.vote, { 'lens.id': lens.id, 'lens.question': lens.question, 'panel.size': panel }),
         testCoverage: false,
+        relatedCode: false,
         ...targetOf(voter),
       })),
     }
@@ -270,6 +272,7 @@ describe('profileBudgets', () => {
         id: lens.id,
         instructions: renderTemplate(naming.prompts.vote, { 'lens.id': lens.id, 'lens.question': lens.question, 'panel.size': panel }),
         testCoverage: false,
+        relatedCode: false,
         ...targetOf(voter),
       })),
       thresholds: thresholdsFor(naming),

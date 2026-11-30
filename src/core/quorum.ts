@@ -39,6 +39,7 @@ import { dedup, dedupKey } from './stages/dedup.ts'
 import { checkGiven, givenIssues } from './stages/given.ts'
 import { panel } from './stages/panel.ts'
 import type { PanelOutcome } from './stages/panel.ts'
+import { asksRelated, relatedIssues, relatedMeta, relatedStart, relatedState } from './stages/related.ts'
 import { planResearch, research } from './stages/research.ts'
 import type { ResearchOutcome, ResearchPlan } from './stages/research.ts'
 import { coverageRecords, coverageReportIssues, lineState, readStates } from './test-coverage.ts'
@@ -85,6 +86,8 @@ interface Compiled {
   readonly budgets: Readonly<Record<string, ProfileBudgets>>
   /** The bytes the cleaned rule texts of each profile take as it was compiled, by profile id, computed once: where the rules of a review's repository documents are counted from. */
   readonly heldRules: ReadonlyMap<string, number>
+  /** Whether the quorum's reviews read related code (`QuorumOptions.relatedCode`): a review of a source that names a commit to read it at must then be given a reader. */
+  readonly relatedCode: boolean
   /** The time and the randomness every review reads: the system's, unless a spec injects its own through `createQuorumWith`. */
   readonly clock: Clock
   /** Whether a file's path is left out of every request, built once from `exclude`. */
@@ -263,11 +266,19 @@ export function createQuorumWith(options: QuorumOptions, ports: QuorumPorts, clo
     budgets,
     heldRules: new Map(runs.map(run => [run.id, ruleTextBytes(run.texts.rules) ?? 0])),
     reviewTimeoutMs: options.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS,
+    relatedCode: options.relatedCode === true,
     clock,
     excluded: excludeMatcher(options.exclude ?? []),
     sink: ports.events,
   }
-  const warnings: readonly string[] = Object.freeze(options.profiles.flatMap(profile => profileWarnings(profile)))
+  const warnings: readonly string[] = Object.freeze([
+    ...options.profiles.flatMap(profile => profileWarnings(profile)),
+    ...compiled.relatedCode && !runs.some(asksRelated)
+      ? [
+          'relatedCode: is on, and no lens of the quorum\'s profiles asks for related code: set relatedCode on a lens',
+        ]
+      : [],
+  ])
   return Object.freeze({
     review: (input: ReviewInput, options?: ReviewOptions) => review(compiled, input, options),
     judge: (input: JudgeInput, options?: ReviewOptions) => judge(compiled, input, options),
@@ -316,7 +327,7 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
   const issues = [
     ...reviewIssues(findings === undefined
       ? input
-      : withoutReports(input), {}, compiled.runs, false, compiled.heldRules),
+      : withoutReports(input), {}, compiled.runs, false, compiled.heldRules, compiled.relatedCode),
     ...isRecord(limits)
       ? [
           ...reviewLimitIssues(limits),
@@ -547,7 +558,7 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * @throws ProviderDownError when no research call of any profile answered and a research provider was found down, or each of whose calls failed for a reason of its own
  */
 async function review(compiled: Compiled, input: ReviewInput, options: ReviewOptions = {}): Promise<QuorumResult> {
-  const issues = reviewIssues(input, options, compiled.runs, true, compiled.heldRules)
+  const issues = reviewIssues(input, options, compiled.runs, true, compiled.heldRules, compiled.relatedCode)
   if (issues.length > 0) throw new ConfigError(issues)
   return reviewArmed(compiled, reviewRuns(compiled, input.context), input, options)
 }
@@ -576,7 +587,7 @@ interface Judging {
  * @throws ProviderDownError when no vote was cast and a voter was found down, or each of whose calls failed for a reason of its own, though fewer than three did
  */
 async function judge(compiled: Compiled, input: JudgeInput, options: ReviewOptions = {}): Promise<QuorumResult> {
-  const reviewing = reviewIssues(withoutReports(input), options, compiled.runs, true, compiled.heldRules)
+  const reviewing = reviewIssues(withoutReports(input), options, compiled.runs, true, compiled.heldRules, compiled.relatedCode)
   // The findings are read against the runs the review sends, which a context that failed its own checks cannot make.
   if (reviewing.length > 0) {
     throw new ConfigError([
@@ -846,6 +857,22 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       throw error
     }
   }
+  const stop = AbortSignal.any([signal, expired, interrupt.stop])
+  // A review given a reader of related code reads it for the findings of the profiles with a lens that asks, as `reviewIssues` checked the reader against the commit the source names.
+  const reader = options.relatedCode
+  const related = reader === undefined
+    ? undefined
+    : relatedState({
+        reader,
+        source,
+        diff: input.diff,
+        sections: sections ?? new Map(),
+        leftOut,
+        excluded: compiled.excluded,
+        emit,
+        stop,
+      })
+  const relatedAtStart = relatedStart(source, reader, compiled.relatedCode, runs)
   const ctx: RunContext = {
     lanes: createLanes({
       ...compiled.concurrency === undefined
@@ -857,7 +884,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     ledger: createLedger(options.maxReviewTokens ?? compiled.maxReviewTokens),
     emit,
     signal,
-    stop: AbortSignal.any([signal, expired, interrupt.stop]),
+    stop,
     halt: AbortSignal.any([signal, expired, interrupt.halt]),
     deadline,
     health: createHealth(),
@@ -874,6 +901,9 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     clock: compiled.clock,
     calls: { last: 0 },
     flying: { count: 0 },
+    ...related === undefined
+      ? {}
+      : { related },
   }
   emit({
     type: 'run:start',
@@ -882,6 +912,9 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       run.id,
       providersOf(run),
     ])),
+    ...relatedAtStart === undefined
+      ? {}
+      : { relatedCode: relatedAtStart },
   })
   if (leftOut.length > 0) emit({ type: 'left-out', files: leftOut })
   const rules = ruleCounts(runs)
@@ -982,6 +1015,19 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       ? {}
       : {
           judged: { findings: judging.given },
+        },
+    ...related === undefined
+      ? relatedAtStart === undefined || relatedAtStart.status === 'on'
+        ? {}
+        : {
+            relatedCode: structuredClone(relatedAtStart),
+          }
+      : {
+          relatedCode: relatedMeta([
+            ...kept,
+            ...discarded,
+            ...unreviewed,
+          ], related.held, related.reader.commit),
         },
   }
   emit({
@@ -1189,21 +1235,26 @@ function candidatesAfter(profile: string, researched: Pick<ResearchOutcome, 'fin
  * context's documents must name one of `profiles` and, when `commit` is set, the commit the source reads documents from, as
  * `documentCommit` says: a source that is itself refused names none to check against. The `held` bytes are what the rules of
  * each profile take as it was compiled, which the rules of a context's documents are counted after. The signal
- * and the interrupt must be real AbortSignals: `AbortSignal.any` accepts nothing else.
+ * and the interrupt must be real AbortSignals: `AbortSignal.any` accepts nothing else. In a real review (`commit`) whose source is
+ * valid, the review's related-code reader is checked against the commit the source reads related code at (`relatedIssues`), and
+ * `relatedCode`, the quorum's switch, makes a missing reader an issue.
  */
-function reviewIssues(input: unknown, options: unknown, runs: readonly ProfileRun[], commit: boolean, held: ReadonlyMap<string, number>): ConfigIssue[] {
+function reviewIssues(input: unknown, options: unknown, runs: readonly ProfileRun[], commit: boolean, held: ReadonlyMap<string, number>, relatedCode: boolean): ConfigIssue[] {
   const issues: ConfigIssue[] = []
+  /** The review's source, when it is one and the review is a real one: the related-code checks read the commit it names. */
+  let source: ReviewSource | undefined
   if (!isRecord(input)) {
     issues.push({ path: 'input', message: 'must be an object holding the diff string' })
   } else {
     if (typeof input.diff !== 'string') issues.push({ path: 'diff', message: 'must be a string' })
-    const source = sourceIssues(input.source)
-    issues.push(...source, ...settingsIssues(input.settings), ...leftOutIssues(input.leftOut), ...sendIssues(input.send))
+    const problems = sourceIssues(input.source)
+    issues.push(...problems, ...settingsIssues(input.settings), ...leftOutIssues(input.leftOut), ...sendIssues(input.send))
+    if (commit && problems.length === 0) source = sourceOf(input.source as ReviewSource | undefined)
     issues.push(...contextIssues(input.context, new Set(runs.map(run => run.id)), runs.some(run => run.testCoverage), {
       held,
-      ...commit && source.length === 0
-        ? { commit: documentCommit(sourceOf(input.source as ReviewSource | undefined)) ?? null }
-        : {},
+      ...source === undefined
+        ? {}
+        : { commit: documentCommit(source) ?? null },
     }))
   }
   if (!isRecord(options)) {
@@ -1213,6 +1264,7 @@ function reviewIssues(input: unknown, options: unknown, runs: readonly ProfileRu
     if (options.interrupt !== undefined && !(options.interrupt instanceof AbortSignal)) issues.push({ path: 'interrupt', message: 'must be an AbortSignal' })
     if (options.store !== undefined && !isReplyStore(options.store)) issues.push({ path: 'store', message: 'must be a reply store: an object with get and put functions' })
     issues.push(...reviewLimitIssues(options), ...findingsCapIssues(options))
+    if (source !== undefined) issues.push(...relatedIssues(options.relatedCode, source, relatedCode))
   }
   return issues
 }
@@ -1417,6 +1469,7 @@ function compile(profile: Profile, ports: ProfilePorts, maxFindings: number): Pr
     id: lens.id,
     instructions: renderTemplate(profile.prompts.vote, { 'lens.id': lens.id, 'lens.question': lens.question, 'panel.size': panelSize }),
     testCoverage: lens.testCoverage === true,
+    relatedCode: lens.relatedCode === true,
     ...targetOf(ports.voters[lens.id]),
   }))
   const { instructions, ...texts } = fromTexts(profileTexts(profile, renderTemplate(profile.prompts.research, {})))
@@ -1484,11 +1537,12 @@ function inputIssues(options: unknown, ports: unknown): ConfigIssue[] {
       { path: 'profiles', message: 'must be an array of profiles' },
       ...limitIssues(options),
       ...excludeIssues(options.exclude),
+      ...relatedSwitchIssues(options),
     ]
   }
   // `Array.from` reads a hole as `undefined`, so it is reported like any other profile that is not an object.
   const profiles = profileListIssues(Array.from<unknown>(options.profiles))
-  issues.push(...profiles.issues, ...limitIssues(options), ...excludeIssues(options.exclude))
+  issues.push(...profiles.issues, ...limitIssues(options), ...excludeIssues(options.exclude), ...relatedSwitchIssues(options))
   if (isRecord(ports)) issues.push(...portIssues(ports, profiles.checked, profiles.named))
   return issues
 }
@@ -1562,6 +1616,15 @@ function reviewLimitIssues(options: Record<string, unknown>): ConfigIssue[] {
           { path: 'reviewTimeoutMs', message: timeout },
         ],
   ]
+}
+
+/** The problem of the quorum's `relatedCode` switch: a boolean when set. */
+function relatedSwitchIssues(options: Record<string, unknown>): ConfigIssue[] {
+  return options.relatedCode === undefined || typeof options.relatedCode === 'boolean'
+    ? []
+    : [
+        { path: 'relatedCode', message: 'must be true or false' },
+      ]
 }
 
 /** The problem of a `findingsCap` in a review's options or an estimate's limits (the quorum's options are checked by `limitIssues`): a positive integer when set. */

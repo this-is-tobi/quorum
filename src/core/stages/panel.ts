@@ -8,6 +8,7 @@ import { confidenceFor, undecidedLevel, verdictStatus } from '../policy.ts'
 import type { CompletionRequest } from '../ports.ts'
 import { voteRequest } from '../prompts.ts'
 import type { VoteFacts } from '../prompts.ts'
+import { blockText, fitted, MAX_RELATED_CODE_BYTES, quotesShown } from '../related.ts'
 import { coverageLine, MAX_VOTE_COVERAGE } from '../test-coverage.ts'
 import type { CoverageStates } from '../test-coverage.ts'
 import { tokenBound } from '../tokens.ts'
@@ -15,6 +16,8 @@ import type { Confidence, Finding, IncompleteEntry, LensVote, ReviewRule, Verdic
 import { isTooLarge, lackOf, providerFailure, refusalMessage } from '../facts.ts'
 import { callProvider, roomOf } from './context.ts'
 import type { LensRun, ProfileRun, RunContext } from './context.ts'
+import { asksRelated, relatedPick, relatedRecord } from './related.ts'
+import type { RelatedPick } from './related.ts'
 
 /** Where the panel put each finding, the arrays keeping the findings' order, and the gaps its failed votes left. */
 export interface PanelOutcome {
@@ -85,12 +88,28 @@ interface Cast {
  * A lens that asks for test coverage (`LensRun.testCoverage`) of a profile that reads it (`ProfileRun.testCoverage`), in a review that read
  * a coverage report (`coverage`, the merged states), is given the cited file's line of the research's block (`coverageLine`, at most
  * `MAX_VOTE_COVERAGE` bytes) as a block of its own, whoever found the finding; every other lens's vote is the one it always was.
+ *
+ * In a review given a reader of related code (`RunContext.related`), a profile with a lens that asks for it (`LensRun.relatedCode`) has the
+ * related code of each finding's cited row worked out before the finding's votes (`relatedPick`): one finding at a time, in the panel's order, so
+ * a profile has at most one lookup in flight, while the votes of the findings before it are cast. A lens that asks is sent the first excerpts
+ * that fit its room (see `requestFor`) in a block of its own, first in the vote, and every other lens's vote, and every vote of a profile with
+ * no lens that asks, is the one it would be with related code off. Each verdict of such a profile records what its finding was given and dropped.
  */
 export async function panel(ctx: RunContext, run: ProfileRun, findings: readonly Finding[], sections: ReadonlyMap<string, string>, diff: string, ruleTexts: ReadonlyMap<string, string> = new Map(), coverage?: CoverageStates): Promise<PanelOutcome> {
   const states = run.testCoverage
     ? coverage
     : undefined
+  const related = ctx.related !== undefined && asksRelated(run)
+    ? ctx.related
+    : undefined
+  // Each finding's related code is worked out when the one before it has been, and its votes wait for it alone.
+  let working: Promise<unknown> = Promise.resolve()
   const judged = await Promise.all(findings.map((finding) => {
+    let picking: Promise<RelatedPick> | undefined
+    if (related !== undefined) {
+      picking = working.then(() => relatedPick(related, run.id, finding))
+      working = picking
+    }
     const line = states === undefined
       ? undefined
       : coverageLine(sectionFor(sections, finding.file)?.path ?? '', states, sections, MAX_VOTE_COVERAGE)
@@ -103,7 +122,7 @@ export async function panel(ctx: RunContext, run: ProfileRun, findings: readonly
       ...line === undefined
         ? {}
         : { coverage: line },
-    })
+    }, picking)
   }))
   const outcome: PanelOutcome = {
     kept: [],
@@ -118,8 +137,9 @@ export async function panel(ctx: RunContext, run: ProfileRun, findings: readonly
   return outcome
 }
 
-async function judge(ctx: RunContext, run: ProfileRun, finding: Finding, context: VoteContext): Promise<Judged> {
-  const casts = await Promise.all(run.lenses.map(lens => castVote(ctx, run, finding, lens, context)))
+async function judge(ctx: RunContext, run: ProfileRun, finding: Finding, context: VoteContext, picking?: Promise<RelatedPick>): Promise<Judged> {
+  const pick = await picking
+  const casts = await Promise.all(run.lenses.map(lens => castVote(ctx, run, finding, lens, context, pick)))
   const votes = casts.map(({ lensVote }) => lensVote)
   const refusals = casts.flatMap(({ refusal }) => refusal === undefined
     ? []
@@ -131,6 +151,11 @@ async function judge(ctx: RunContext, run: ProfileRun, finding: Finding, context
     totalVotes: votes.length,
     confidence: confidenceFor(keptVotes, run.thresholds),
     votes,
+    ...pick === undefined
+      ? {}
+      : {
+          relatedCode: relatedRecord(pick, overRoom(pick, votes)),
+        },
   }
   const status = verdictStatus(verdict, run.thresholds)
   const { confidence } = verdict
@@ -155,6 +180,16 @@ async function judge(ctx: RunContext, run: ProfileRun, finding: Finding, context
   return { verdict, status, gaps }
 }
 
+/** The pick's excerpts that a vote of a lens that asks did not carry: the pick's count less the fewest a vote that built its request carried, none when no vote did. */
+function overRoom(pick: RelatedPick, votes: readonly LensVote[]): number {
+  const carried = votes.flatMap(lensVote => lensVote.relatedCode === undefined
+    ? []
+    : [lensVote.relatedCode])
+  return carried.length === 0
+    ? 0
+    : pick.excerpts.length - Math.min(...carried)
+}
+
 /**
  * One lens's vote on one finding, from the lens's own provider. A failed call or an unusable reply
  * is a vote of null with its error: the message of an `Error`, the text of anything else thrown.
@@ -167,9 +202,11 @@ async function judge(ctx: RunContext, run: ProfileRun, finding: Finding, context
  * raised, so an aborted review never resolves with a finding the abort left unreviewed. The `vote` event
  * is emitted after the vote's own `try`, so a sink that throws on it is never recorded as a failed vote.
  */
-async function castVote(ctx: RunContext, run: ProfileRun, finding: Finding, lens: LensRun, context: VoteContext): Promise<Cast> {
+async function castVote(ctx: RunContext, run: ProfileRun, finding: Finding, lens: LensRun, context: VoteContext, pick?: RelatedPick): Promise<Cast> {
   let lensVote: LensVote
   let refusal: string | undefined
+  /** How many of the pick's excerpts the vote's request carried, once it was built: none for a lens that does not ask, and for a vote that never built its request. */
+  const built: { carried?: number } = {}
   /** The error of a reply that was no vote: a stored reply that failed its check and was asked again leaves one that no later failure is. */
   let unreadable: { readonly error: unknown } | undefined
   try {
@@ -180,7 +217,11 @@ async function castVote(ctx: RunContext, run: ProfileRun, finding: Finding, lens
       role: 'vote',
       lens: lens.id,
       finding: finding.id,
-    }, lens, () => requestFor(ctx, run, finding, lens, context), {
+    }, lens, () => {
+      const made = requestFor(ctx, run, finding, lens, context, pick)
+      built.carried = made.carried
+      return made.request
+    }, {
       check: (text) => {
         try {
           read.vote = parseVoteReply(text)
@@ -196,6 +237,12 @@ async function castVote(ctx: RunContext, run: ProfileRun, finding: Finding, lens
       vote: read.vote!,
       error: null,
       failure: null,
+      ...built.carried === undefined
+        ? {}
+        : { relatedCode: built.carried },
+      ...pick !== undefined && built.carried !== undefined && quotesShown(read.vote!.reasoning, pick.excerpts, built.carried)
+        ? { quotesRelatedCode: true as const }
+        : {},
     }
   } catch (error) {
     // Once the review is aborted, a failed call is not the voter's failure: the review rejects with the abort's reason.
@@ -209,6 +256,9 @@ async function castVote(ctx: RunContext, run: ProfileRun, finding: Finding, lens
       failure: unreadable !== undefined && unreadable.error === error
         ? { kind: 'unusable-reply' }
         : voteFailureOf(error),
+      ...built.carried === undefined
+        ? {}
+        : { relatedCode: built.carried },
     }
     if (isTooLarge(error)) refusal = refusalMessage(error)
   }
@@ -241,8 +291,12 @@ async function castVote(ctx: RunContext, run: ProfileRun, finding: Finding, lens
  * hunk that does not fit alone, sends the whole context, which the provider refuses as too large if it is. The
  * request, and each request the choice of context asks the room of, carries the lens's reply budget, held to what a cut on the way
  * lets through once its provider learned one (`ctx.clocks.ceiling`).
+ *
+ * A lens that asks for related code (`LensRun.relatedCode`), given the finding's pick, is sent the first excerpts of it that fit (`relatedFit`),
+ * after the context is chosen as it is for every lens, so the diff block is the one it is with no related code; `carried` is how many it was sent,
+ * and a vote that carries none is the request it would be with related code off. A lens that does not ask has no `carried`.
  */
-function requestFor(ctx: RunContext, run: ProfileRun, finding: Finding, lens: LensRun, context: VoteContext): CompletionRequest {
+function requestFor(ctx: RunContext, run: ProfileRun, finding: Finding, lens: LensRun, context: VoteContext, pick?: RelatedPick): { readonly request: CompletionRequest, readonly carried?: number } {
   const stated = ctx.budgets[run.id].lenses[lens.id]
   const ceiling = ctx.clocks.ceiling(lens)
   // A voter whose calls are cut on the way, at a length it learned, has a derived budget held to what the cut lets through.
@@ -260,9 +314,38 @@ function requestFor(ctx: RunContext, run: ProfileRun, finding: Finding, lens: Le
   const nearest = lens.room === undefined
     ? undefined
     : nearestContext(run, finding, lens, context, ask, rule, facts)
-  return nearest === undefined
-    ? voteRequest(lens.instructions, finding, context.text, run.guidelines, false, ask, rule, facts)
-    : voteRequest(lens.instructions, finding, nearest, run.guidelines, true, ask, rule, facts)
+  const text = nearest ?? context.text
+  const partial = nearest !== undefined
+  const request = voteRequest(lens.instructions, finding, text, run.guidelines, partial, ask, rule, facts)
+  if (!lens.relatedCode || pick === undefined) return { request }
+  const carried = pick.excerpts.length === 0
+    ? 0
+    : relatedFit(run, finding, lens, pick, { text, partial, ask, rule, facts })
+  return carried === 0
+    ? { request, carried }
+    : {
+        request: voteRequest(lens.instructions, finding, text, run.guidelines, partial, ask, rule, {
+          ...facts,
+          relatedCode: blockText(pick.excerpts, carried),
+        }),
+        carried,
+      }
+}
+
+/**
+ * How many of the pick's first excerpts a vote of `lens` carries: the most whose block fits the budget `B`. A voter that states no room takes
+ * `MAX_RELATED_CODE_BYTES`; else `B` is the least of that, a quarter of the room of the request with an empty diff block and no related code (the
+ * quarter the other optional blocks are given), and the room of the request as it will be sent, its diff block chosen, with an empty related block, so
+ * the block's own fence and notice line are counted: a room below 0 leaves none. A block of `tokenBound` at most `B` is within 8 KiB and within the room.
+ */
+function relatedFit(run: ProfileRun, finding: Finding, lens: LensRun, pick: RelatedPick, sent: { readonly text: string, readonly partial: boolean, readonly ask: { readonly replyTokens?: number }, readonly rule: ReviewRule | undefined, readonly facts: VoteFacts }): number {
+  const empty = lens.room === undefined
+    ? undefined
+    : roomOf(lens, voteRequest(lens.instructions, finding, '', run.guidelines, false, sent.ask, sent.rule, sent.facts))
+  if (empty === undefined) return fitted(pick.excerpts, MAX_RELATED_CODE_BYTES)
+  const quarter = Math.floor(empty / 4)
+  const room = roomOf(lens, voteRequest(lens.instructions, finding, sent.text, run.guidelines, sent.partial, sent.ask, sent.rule, { ...sent.facts, relatedCode: '' }))
+  return fitted(pick.excerpts, Math.max(0, Math.min(MAX_RELATED_CODE_BYTES, quarter, room ?? quarter)))
 }
 
 /**
