@@ -1,22 +1,25 @@
 /**
- * The one reader of a clone: where the bench, which runs no git, gets each panel case's change. A case's
- * repository names a clone the person made, at `<clones>/<host>/<owner>/<name>`, and this module reads that
- * clone with quorum's own range and path sources and the tree reader, every call through the hardened git
- * runner (no protocol, no lazy fetch), so it never fetches: an object a clone lacks fails the read closed.
+ * The one reader of a clone: where the bench, which runs no git, gets each panel case's change and the reader
+ * of its related code. A case's repository names a clone the person made, at `<clones>/<host>/<owner>/<name>`,
+ * and this module reads that clone with quorum's own range and path sources, the tree reader and the reader of
+ * related code, every call through the hardened git runner (no protocol, no lazy fetch), so it never fetches:
+ * an object a clone lacks fails the read closed.
  *
  * @see ../../docs/20-using/70-bench.md#clones for the layout and the script that makes a clone.
  */
 
+import type { Stats } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { CaseMissingError, cloneDirectory } from '../bench/panel.ts'
 import type { CaseReader, Fetch, PanelCase } from '../bench/panel.ts'
 import { codeSuffix, errorCode } from '../config/load.ts'
 import type { Env } from '../config/env.ts'
+import { openRelatedCode } from '../context/related.ts'
 import { MAX_DIFF_BYTES } from '../core/diff.ts'
 import { ConfigError } from '../core/errors.ts'
 import { relatedCommit } from '../core/related.ts'
-import type { ObjectFormat } from '../core/types.ts'
+import { ID_DIGITS, REPOSITORY_VARIABLES } from '../git/run.ts'
 import type { Repository } from '../git/run.ts'
 import { listTree, readBlobs } from '../git/tree.ts'
 import { pathName } from '../sources/added.ts'
@@ -26,17 +29,8 @@ import { openSourceRepository } from '../sources/repository.ts'
 
 const FLAG = '--clones'
 const LINE_FEED = 0x0A
-/** The variables that name which repository, work tree or objects git reads, whatever its working directory: a clone's reader leaves them out, so the layout path alone names the repository. */
-const REPOSITORY_VARIABLES: readonly string[] = [
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_COMMON_DIR',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-]
-/** The hex digits of a commit id in each object format. */
-const ID_DIGITS: Readonly<Record<ObjectFormat, number>> = { sha1: 40, sha256: 64 }
+/** What a person does about a layout whose directory is no clone of the usual shape. */
+const SCRIPT_ADVICE = 'make the clone with the bench page\'s script'
 
 /** What the reader takes from the machine: the environment and platform the sources read, the run's abort signal, and the git seam of a spec. */
 export interface ClonesContext {
@@ -52,16 +46,28 @@ function refusal(message: string): ConfigError {
   ])
 }
 
-/** Whether the layout path holds a `.git` of its own, which `lstat` asks without following a link: the repository above a layout path is never the case's. */
-async function holdsGit(directory: string, place: string): Promise<boolean> {
+/** What `lstat` finds at `path`, which it asks without following a link, or undefined when nothing is there (or a file stands where a directory should). */
+async function lstatOf(path: string, place: string): Promise<Stats | undefined> {
   try {
-    await lstat(join(directory, '.git'))
-    return true
+    return await lstat(path)
   } catch (error) {
     const code = errorCode(error)
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
     throw refusal(`${place} cannot be read${codeSuffix(error)}`)
   }
+}
+
+/**
+ * Whether the layout path holds a `.git` of its own: the repository above a layout path is never the case's. A layout directory that is a
+ * link, which would read whichever repository the link names, and a `.git` that is a file, as a worktree's and a submodule's are, whose
+ * gitfile names a repository elsewhere on the disk, are refused, so that the layout path alone is the clone.
+ */
+async function holdsGit(directory: string, place: string): Promise<boolean> {
+  const layout = await lstatOf(directory, place)
+  if (layout?.isSymbolicLink()) throw refusal(`${place} is a symbolic link: ${SCRIPT_ADVICE}`)
+  const git = await lstatOf(join(directory, '.git'), place)
+  if (git?.isFile()) throw refusal(`${place}'s .git is a file, as a worktree's or a submodule's is: ${SCRIPT_ADVICE}`)
+  return git !== undefined
 }
 
 /** The signal of a read: the run's and the call's, whichever are given. */
@@ -92,8 +98,8 @@ async function refutationLines(repository: Repository, suiteCase: PanelCase, com
   const lines = new Map<string, number>()
   const named = new Set((suiteCase.refutedBy ?? []).map(({ file }) => file))
   if (named.size === 0 || commit === undefined) return lines
-  const listed = await listTree(repository, commit, path => named.has(pathName(path)))
-  if (listed === undefined) throw refusal('the files the refutations name are over 16 MiB in their names')
+  // At most 16 locations of at most 4096 characters, so the listing never passes the cap that would make it `undefined`.
+  const listed = await listTree(repository, commit, path => named.has(pathName(path))) ?? []
   const files = listed.filter(({ mode }) => mode === '100644' || mode === '100755')
   const contents = files.length === 0
     ? []
@@ -107,7 +113,7 @@ async function refutationLines(repository: Repository, suiteCase: PanelCase, com
  * of the case's repository, and never fetches. For each case:
  *
  * 1. a layout path with no `.git` of its own is a missing clone, before any git runs, so the repository above
- *    it is never read;
+ *    it is never read; a layout directory that is a link, and a `.git` that is a file, are refused first;
  * 2. the repository is opened by the sources' opener at `--clones`, with none of the environment's variables
  *    that name a repository (`GIT_DIR` and its kin), and refused unless the layout path is its top level and
  *    its object format matches the length of the case's commit;
@@ -116,10 +122,12 @@ async function refutationLines(repository: Repository, suiteCase: PanelCase, com
  *    the clone, a shallow boundary, and a refusal when the commit has one that is not the base;
  * 4. the change is read by `readSource`, as a range `<base>...<commit>` or the paths at the commit with the
  *    default skips off, with no `exclude` and no `send`, since the core applies each configuration's;
- * 5. the lines of each file `refutedBy` names are counted at the read commit.
+ * 5. the lines of each file `refutedBy` names are counted at the read commit;
+ * 6. the reader of related code is opened on the clone at the read commit (`openRelatedCode`, which lists the commit's files once), so
+ *    the judgments of the `on` arm read the clone again by id, and a commit it cannot read is refused here, before any call.
  *
  * @throws CaseMissingError for a clone or a commit a fetch brings
- * @throws ConfigError for a clone or a change that cannot be read as the case asks, as the sources and the git
+ * @throws ConfigError for a clone or a change that cannot be read as the case asks, as the sources, the reader of related code and the git
  * runner word it
  * @throws GitError when a git call fails, as one does for an object a partial clone lacks
  */
@@ -150,7 +158,7 @@ export function openClones(clones: string, context: ClonesContext): CaseReader {
       git: context.git,
     }
     const repository = await openSourceRepository(source, FLAG)
-    if (repository.prefix !== '') throw refusal(`${place} is not the top level of a repository: make the clone with the bench page's script`)
+    if (repository.prefix !== '') throw refusal(`${place} is not the top level of a repository: ${SCRIPT_ADVICE}`)
     if (suiteCase.commit.length !== ID_DIGITS[repository.objectFormat]) {
       throw refusal(`${place} names its objects with ${repository.objectFormat}, and the case's commit has ${suiteCase.commit.length} hex digits`)
     }
@@ -170,11 +178,15 @@ export function openClones(clones: string, context: ClonesContext): CaseReader {
           skips: false,
         }
     const read = await readSource(spec, source)
+    const related = await openRelatedCode({ ...source, source: read.source, flag: FLAG })
     return {
       diff: read.diff,
       source: read.source,
       leftOut: read.leftOut,
       lines: await refutationLines(repository, suiteCase, relatedCommit(read.source) ?? undefined),
+      ...related === undefined
+        ? {}
+        : { related },
     }
   }
 }

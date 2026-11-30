@@ -53,8 +53,11 @@ export const BENCH_USAGE = [
 ].join('\n')
 
 const MAX_JOBS = 16
-const REPOSITORY_MESSAGE = 'names a document of the repository, which a bench case\'s patch has no commit to read it from: name the file with { file }'
-const RELATED_MESSAGE = 'is on, and a patch suite\'s case is a patch, which names no commit to read related code at: turn it off in the configuration'
+/** What a patch run says of a configuration it refuses: a case's patch names no commit to read a repository document or related code at. */
+const REFUSALS = {
+  repository: 'names a document of the repository, which a bench case\'s patch has no commit to read it from: name the file with { file }',
+  related: 'is on, and a patch suite\'s case is a patch, which names no commit to read related code at: turn it off in the configuration',
+}
 const UNPLANNED_CASE = 'a review names a case the plan does not hold'
 const TORN_LINE = 'warning: results.jsonl: its last line was cut short, as a stopped run leaves it: that review runs again'
 const RESCORED_LINE = 'Scoring: suite.yaml changed since the run began; its recorded reviews are scored again under it, with no call'
@@ -196,7 +199,7 @@ interface Checked {
  */
 async function check(io: CliIO, options: BenchOptions, suite: Suite): Promise<Checked> {
   const selected = selectCases(suite.cases, options.cases)
-  const loaded = await loadConfigurations(io, options, REPOSITORY_MESSAGE, RELATED_MESSAGE)
+  const loaded = await loadConfigurations(io, options, REFUSALS)
   const run = await checkRun(io, options, suite, loaded, 'patch')
   const byId = new Map(suite.cases.map(suiteCase => [suiteCase.id, suiteCase]))
   return {

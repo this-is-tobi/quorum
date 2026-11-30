@@ -18,6 +18,7 @@ const GIT = findExecutable('git', process.env, process.platform) as string
 const GITLINK_TARGET = '1'.repeat(40)
 const NO_RELATED_CODE = 'review with --no-related-code'
 const CLONE_FIX = 'fetch the commit\'s objects whole'
+const CLONE_LISTING_FIX = 'leave the case out with --case'
 
 const LIB = [
   'export function safeJoin(base: string, name: string): string {',
@@ -293,7 +294,7 @@ describe('openRelatedCode', () => {
     expect(built.git(clone, 'count-objects', '-v')).not.toBe(before)
   })
 
-  it('words the fix of a clone\'s reader for --clones', async () => {
+  it('words the fix of a clone\'s reader for --clones: fetch what a clone lacks, leave out a case no fetch can cure', async () => {
     const lacking = await failure(openRelatedCode(optionsFor(local('a'.repeat(40)), { flag: '--clones' })))
     expect(lacking).toMatchObject({
       issues: [
@@ -314,7 +315,7 @@ describe('openRelatedCode', () => {
       issues: [
         {
           path: '--clones',
-          message: expect.stringMatching(/, more than quorum reads: fetch the commit's objects whole$/),
+          message: `related code would list more than 64 bytes of file names at ${head.slice(0, 7)}, more than quorum reads: ${CLONE_LISTING_FIX}`,
         },
       ],
     })

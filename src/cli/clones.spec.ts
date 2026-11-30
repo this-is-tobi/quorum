@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -11,6 +11,7 @@ import { readSource } from '../sources/read.ts'
 import { buildOrigin } from '../testing/clones.ts'
 import type { Origin } from '../testing/clones.ts'
 import { fakeGit, treeReply } from '../testing/git.ts'
+import type { GitReply } from '../testing/git.ts'
 import { openClones } from './clones.ts'
 
 const PROJECT = 'https://github.com/example/project'
@@ -104,7 +105,7 @@ describe('openClones', () => {
       head: C,
       objectFormat: 'sha1',
     })
-    expect(change.diff).toContain('+  return read(\'/srv\', request.query.file)')
+    expect(change.diff).toContain('+  return read(\'/srv\', clean(request.query.file))')
     expect(change.leftOut).toEqual([])
     const direct = await readSource({ kind: 'range', range: `${R}...${C}` }, {
       cwd: directory,
@@ -195,9 +196,85 @@ describe('openClones', () => {
       ['src/c.js', 2],
       ['src/empty.js', 0],
     ]))
-    // One listing and one read for the refutations, after the path source's own.
-    expect(fake.calls.filter(({ command }) => command[0] === 'ls-tree')).toHaveLength(2)
+    // One listing and one read for the refutations, after the path source's own, and one more listing, the related-code reader's, which reads no blob.
+    expect(fake.calls.filter(({ command }) => command[0] === 'ls-tree')).toHaveLength(3)
     expect(fake.calls.filter(({ command }) => command[0] === 'cat-file')).toHaveLength(2)
+  })
+
+  it('opens the reader of related code at the read commit, so a lookup finds a definition the change leaves alone', async () => {
+    const { root: R, child: C } = origin.commits
+    const clones = clonesDirectory()
+    origin.cloneInto(clones, 'project')
+    const reader = openClones(clones, context())
+
+    // A range is read at its merge base, a paths case at its commit.
+    const range = await reader(rangeCase(R, C))
+    const paths = await reader(pathsCase(['src/app.js'], C))
+    expect([range.related?.commit, paths.related?.commit]).toEqual([R, C])
+    for (const { related } of [range, paths]) {
+      const hits = (await related?.lookup(['clean']))?.get('clean')
+      expect(hits).toContainEqual({ path: 'src/lib.js', line: 1, text: 'function clean(name) {' })
+      const files = await related?.read(['src/lib.js'], 10_000)
+      expect(new TextDecoder().decode(files?.get('src/lib.js'))).toBe('function clean(name) {\n  return name.replaceAll(\'..\', \'\')\n}\nmodule.exports = { clean }\n')
+    }
+  })
+
+  describe('the refusal of the reader of related code', () => {
+    const head = '5'.repeat(40)
+    const record = (path: string, size: string): string => `100644 blob ${'1'.repeat(40)} ${size.padStart(7)}\t${path}\0`
+
+    /** A reader of one clone over a fake git: the listing the path source reads is one small file, and the next listing, the related-code reader's, is `second`. */
+    function readerListing(second: GitReply): ReturnType<typeof openClones> {
+      const clones = clonesDirectory()
+      mkdirSync(join(clones, 'github.com', 'example', 'project', '.git'), { recursive: true })
+      const first = treeReply([
+        { path: 'src/a.ts', content: 'one\n' },
+      ])
+      let listings = 0
+      const fake = fakeGit((call) => {
+        if (call.command[0] === 'ls-tree' && ++listings > 1) return second
+        const tree = first(call)
+        if (tree !== undefined) return tree
+        return call.command[0] === 'rev-parse' && call.command[4] === `${head}^{commit}`
+          ? { stdout: `${head}\n` }
+          : undefined
+      }, {
+        top: join(clones, 'github.com', 'example', 'project'),
+      })
+      return openClones(clones, {
+        env: origin.env,
+        platform: 'linux',
+        git: { executable: '/usr/bin/git', spawn: fake.spawn },
+      })
+    }
+
+    it('refuses a commit it cannot list at --clones, and says to fetch the commit\'s objects whole', async () => {
+      const reader = readerListing({
+        stdout: record('src/b.ts', 'BAD'),
+      })
+
+      const error = await failure(reader(pathsCase(['src'], head)))
+
+      expect(error).toBeInstanceOf(ConfigError)
+      expect((error as ConfigError).issues).toEqual([
+        { path: '--clones', message: 'related code cannot read the commit 5555555 it is read at (git ls-tree could not size an object the commit names: the repository lacks it, as a partial clone does): fetch the commit\'s objects whole' },
+      ])
+    })
+
+    it('refuses a listing of more than 16 MiB of file names at --clones, and says to leave the case out, which no fetch cures', async () => {
+      const long = 'a'.repeat(4000)
+      const names = Array.from({ length: 4300 }, (_, index) => `src/${index}-${long}.ts`)
+      const reader = readerListing({
+        stdout: names.map(path => record(path, '1')).join(''),
+      })
+
+      const error = await failure(reader(pathsCase(['src'], head)))
+
+      expect(error).toBeInstanceOf(ConfigError)
+      expect((error as ConfigError).issues).toEqual([
+        { path: '--clones', message: 'related code would list more than 16 MiB of file names at 5555555, more than quorum reads: leave the case out with --case' },
+      ])
+    })
   })
 
   it('reports a missing clone with what to fetch, before any git runs', async () => {
@@ -269,7 +346,7 @@ describe('openClones', () => {
       head: C,
       objectFormat: 'sha1',
     })
-    expect(change.diff).toContain('+  return read(\'/srv\', request.query.file)')
+    expect(change.diff).toContain('+  return read(\'/srv\', clean(request.query.file))')
   })
 
   it('refuses a range case whose base the clone lacks and is not the commit\'s parent', async () => {
@@ -323,6 +400,35 @@ describe('openClones', () => {
 
     expect(error).toBeInstanceOf(GitError)
     expect(origin.git(directory, 'count-objects', '-v')).toBe(before)
+  })
+
+  it('refuses a layout whose .git is a file, and a layout directory that is a link', async () => {
+    const { root: R, child: C } = origin.commits
+    const clones = clonesDirectory()
+    const real = origin.cloneInto(clones, 'project')
+    const example = join(clones, 'github.com', 'example')
+    mkdirSync(join(example, 'worktree'))
+    writeFileSync(join(example, 'worktree', '.git'), `gitdir: ${join(real, '.git')}\n`)
+    symlinkSync(real, join(example, 'linked'))
+    const fake = fakeGit(() => undefined)
+    const reader = openClones(clones, {
+      env: origin.env,
+      platform: 'linux',
+      git: { executable: '/usr/bin/git', spawn: fake.spawn },
+    })
+
+    const file = await failure(reader(rangeCase(R, C, { repo: 'https://github.com/example/worktree' })))
+    const link = await failure(reader(rangeCase(R, C, { repo: 'https://github.com/example/linked' })))
+
+    expect(file).toBeInstanceOf(ConfigError)
+    expect((file as ConfigError).issues).toEqual([
+      { path: '--clones', message: 'github.com/example/worktree\'s .git is a file, as a worktree\'s or a submodule\'s is: make the clone with the bench page\'s script' },
+    ])
+    expect(link).toBeInstanceOf(ConfigError)
+    expect((link as ConfigError).issues).toEqual([
+      { path: '--clones', message: 'github.com/example/linked is a symbolic link: make the clone with the bench page\'s script' },
+    ])
+    expect(fake.calls).toEqual([])
   })
 
   it('refuses a clone whose object format does not match the case\'s commit', async () => {

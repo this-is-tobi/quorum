@@ -40,7 +40,9 @@
  * patch form does, and each profile that runs as it resolves otherwise, every lens field but `testCoverage` among
  * them (a lens's `relatedCode` included, so a vote that asks for related code is another panel from one that does not), with each lens's provider
  * written out; so two configurations that differ only in what the finder does are one
- * configuration for a panel suite. The patch form, and every fingerprint it gives, is as it was.
+ * configuration for a panel suite. It holds `relatedRules`, the version of the rules that pick related code, which the `on` arm's votes depend on: a
+ * rule changed between two runs of one build moves every panel fingerprint, so `on` records of two rule sets never mix. The patch form, and every
+ * fingerprint it gives, is as it was: it holds neither the flags nor the version, since a patch review reads no related code.
  */
 
 import { createHmac, randomBytes } from 'node:crypto'
@@ -49,6 +51,7 @@ import type { ResolvedConfig, ResolvedProvider } from '../config/resolve.ts'
 import { isProvider, statedFacts } from '../config/schema.ts'
 import { DEFAULT_MAX_REVIEW_TOKENS, DEFAULT_REVIEW_TIMEOUT_MS } from '../core/limits.ts'
 import { DEFAULT_PART_TOKENS } from '../core/parts.ts'
+import { RELATED_RULES_VERSION } from '../core/related.ts'
 import { DEFAULT_MAX_FINDINGS } from '../core/stages/research.ts'
 import type { Profile } from '../core/types.ts'
 
@@ -174,6 +177,7 @@ function limitsForm(config: ResolvedConfig): Record<string, unknown> {
 function panelSettings(config: ResolvedConfig): string {
   return JSON.stringify({
     kind: 'panel',
+    relatedRules: RELATED_RULES_VERSION,
     ...limitsForm(config),
     profiles: config.profiles.map(({ profile, voters }) => ({
       profile: panelProfileForm(profile),

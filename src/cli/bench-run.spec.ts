@@ -22,6 +22,8 @@ const SUITE = {
   reviewHash: RUN_SUITE.reviewHash,
   scoringHash: RUN_SUITE.scoringHash,
 }
+/** What a run says of a configuration it refuses: its `{ repository }` document, and its related code turned on. */
+const REFUSALS = { repository: 'names a document', related: 'turns related code on' }
 const SALT = 'a'.repeat(64)
 const FINGERPRINT = 'f'.repeat(64)
 const TORN = 'warning: results.jsonl: its last line was cut short'
@@ -101,10 +103,27 @@ function runCheck(state: RunState['kind'] = 'none', fields: Partial<RunFile> = {
   }
 }
 
+describe('loadConfigurations', () => {
+  it('refuses a configuration that names a repository document, and one that turns related code on, each in the words it is given', async () => {
+    const { io } = harness({ cwd: root })
+    writeFileSync(join(root, 'document.yaml'), `${config('m1')}profiles:\n  security:\n    guidelines: [{repository: REVIEW.md}]\n`)
+    writeFileSync(join(root, 'related.yaml'), `${config('m1')}relatedCode: true\n`)
+
+    expect(await refusedWith(loadConfigurations(io, options(['a.yaml', 'document.yaml']), REFUSALS))).toEqual([
+      { path: 'profiles.security.guidelines.0.repository', message: 'names a document' },
+    ])
+    expect(await refusedWith(loadConfigurations(io, options(['a.yaml', 'related.yaml']), REFUSALS))).toEqual([
+      { path: 'relatedCode', message: 'turns related code on' },
+    ])
+    const loaded = await loadConfigurations(io, options(['a.yaml', 'b.yaml']), REFUSALS)
+    expect(loaded.map(({ path }) => path)).toEqual(['a.yaml', 'b.yaml'])
+  })
+})
+
 describe('checkRun', () => {
   it('checks a run of either kind through one chain, and refuses a duplicate in each kind\'s words', async () => {
     const { io } = harness({ cwd: root })
-    const loaded = await loadConfigurations(io, options(), 'refused')
+    const loaded = await loadConfigurations(io, options(), REFUSALS)
 
     const patch = await checkRun(io, options(), SUITE, loaded, 'patch')
     const { salt } = patch.runFile
@@ -147,7 +166,7 @@ describe('checkRun', () => {
     expect(panel.runFile.kind).toBe('panel')
     expect(panel.runFile.configurations[0].fingerprint).not.toBe(patch.runFile.configurations[0].fingerprint)
 
-    const twins = await loadConfigurations(io, options(['a.yaml', 'c.yaml']), 'refused')
+    const twins = await loadConfigurations(io, options(['a.yaml', 'c.yaml']), REFUSALS)
     expect(await refusedWith(checkRun(io, options(), SUITE, twins, 'patch'))).toEqual([
       {
         path: '--config',
@@ -165,7 +184,7 @@ describe('checkRun', () => {
 
   it('resumes a run under its own salt, and refuses a directory that is another run or holds none to report', async () => {
     const { io } = harness({ cwd: root })
-    const loaded = await loadConfigurations(io, options(), 'refused')
+    const loaded = await loadConfigurations(io, options(), REFUSALS)
     const first = await checkRun(io, options(), SUITE, loaded, 'patch')
     await createRun(first.out, first.runFile)
 

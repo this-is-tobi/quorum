@@ -579,14 +579,17 @@ A **panel suite** measures the panel alone. Its cases are findings with known an
 
 A panel suite is one file, a `suite.yaml` of `kind: panel`. A case ships no code, so the suite has no `cases/` directory, and one beside it is not read. The code a case is about is in a clone of its repository, which you make, and **quorum never fetches**: the bench reads the clones you name, with no network, and reports what a clone lacks as something for you to fetch, never fetching it.
 
-Each case is judged in two arms, in the same trials and with requests built alike, digest for digest, each fence with a nonce of its own, so the bytes differ in the fences' tags alone:
+Each case is judged in three arms, in the same trials. The first two are built alike, request for request: their requests share one digest, though each fence carries a nonce of its own, so the bytes differ in the fences' tags alone. The third reads more:
 
 | Arm | What it is |
 | --- | --- |
 | `off` | The panel as it is today: the baseline of its true kept and its false kept |
-| `off again` | The same judgments once more. A panel does not answer one request the same way every time, so the difference between the two arms, with its interval, is the **noise floor**: how far the rates move by chance alone, and so what a change to the panel must beat to count as an effect |
+| `off again` | The same judgments once more, with requests built alike, digest for digest. A panel does not answer one request the same way every time, so the difference between the two arms, with its interval, is the **noise floor**: how far the rates move by chance alone, and so what a change to the panel must beat to count as an effect |
+| `on` | The same finding judged with related code read at the case's read commit: the definitions and callers that quorum's rules pick from the code outside the change, read from the case's clone and given to the votes of the lenses that ask for it ([Related code](./88-related-code.md)). The change, the finding and every other part of the request are `off`'s |
 
-Today's panel is the baseline of any later comparison: a change to what a vote reads, such as the code related to the finding, is measured against `off`, and the noise floor says how much of a difference could be chance.
+Today's panel is the baseline of any comparison: `on`, the change to what a vote reads that a run measures, is set against `off`, and the noise floor says how much of a difference could be chance. The three judgments of one case, configuration and trial run back to back, `on` last, and every run judges all three: the noise floor is what `on` is read against.
+
+**What the third arm costs.** A run judges each case three times where it judged twice, so its judgments are one and a half times as many: a suite of 3 cases, 3 trials and 2 configurations plans 54, not 36. A judgment runs no research, so the cost is its votes, and the votes of the lenses that ask carry a block of related code, which `on` alone sends: at most 8 KiB each, and less where the voter's room is small ([The bounds](./88-related-code.md#the-bounds)). The clone is read once more for each `on` judgment, at the case's read commit, with no network.
 
 ### A panel case
 
@@ -688,7 +691,7 @@ A panel run keeps the directory of [The run directory](#the-run-directory), unde
 {
   "format": 2,
   "kind": "panel",
-  "quorum": "0.16.0",
+  "quorum": "<version>",
   "suite": {
     "name": "findings",
     "reviewHash": "sha256:<64 hex digits>",
@@ -719,21 +722,22 @@ run.json: is a run of a panel suite, and findings is a patch suite: name a new -
 | `fingerprint` | The configuration's panel fingerprint: 64 lowercase hex digits, taken as the last paragraphs of this section say |
 | `case` | The id of the case |
 | `trial` | The trial, a whole number from 1 to 100 |
-| `arm` | The arm the judgment was made under, by its code word: `off` or `off-again` |
+| `arm` | The arm the judgment was made under, by its code word: `off`, `off-again` or `on` |
 | `latencyMs` | The time of the judgment, in milliseconds |
 | `calls`, `failedCalls` | The provider calls the judgment made, failed ones included, and how many of them failed; `failedCalls` is at most `calls` |
 | `usage` | `inputTokens`, `outputTokens` and, when the calls reported one, `costUsd`: the usage of the calls that reported one, a failed call's included when its reply reported counts; absent when none did |
 | `costComplete` | Whether every call reported a cost |
 | `result` | The result of the judgment, as `Quorum.judge` returns it: the case's finding in `kept`, `discarded` or `unreviewed` with its votes, and `meta.judged`, the one finding the panel was given. It is read as a review's result is: [A verdict](../95-reference/20-json-result.md#a-verdict) and [meta](../95-reference/20-json-result.md#meta) |
 
-A judgment is known by its **key**, the JSON of the array `[fingerprint, case, trial, arm]`, as a review is by `[fingerprint, case, trial]`: the two arms of one case, trial and configuration are two records that differ in `arm` alone. A line is a record of a panel run only if it holds an `arm`, and of a patch run only if it holds none. A line of the other kind, or with an arm this quorum does not know, refuses the directory as any other line that is no record does: `results.jsonl: line 3 is not a record of this run`.
+A judgment is known by its **key**, the JSON of the array `[fingerprint, case, trial, arm]`, as a review is by `[fingerprint, case, trial]`: the three arms of one case, trial and configuration are three records that differ in `arm` alone. A line is a record of a panel run only if it holds an `arm`, and of a patch run only if it holds none. A line of the other kind, or with an arm this quorum does not know, refuses the directory as any other line that is no record does: `results.jsonl: line 3 is not a record of this run`.
 
 The arms have a code word, which `results.jsonl` holds, and a word, which the reports write:
 
 | Code word | Word | The judgment |
 | --- | --- | --- |
 | `off` | `off` | The panel as it is today |
-| `off-again` | `off again` | The same requests once more, which measures the panel's own noise |
+| `off-again` | `off again` | The requests of `off` built again, which measures the panel's own noise |
+| `on` | `on` | The same finding judged with related code read at the case's read commit |
 
 **The panel fingerprint.** A panel suite's configuration is known by its panel fingerprint: the HMAC-SHA-256, under the run's salt, of a form of the resolved configuration that holds the settings that can change a judgment and nothing of the finder, since a judgment runs no research. A patch suite's fingerprint is as [The fingerprint](#the-fingerprint) says, and none of this moves it. The panel form holds:
 
@@ -741,7 +745,8 @@ The arms have a code word, which `results.jsonl` holds, and a word, which the re
 - `concurrency`, `auto` when the config sets none, `maxReviewTokens` and `reviewTimeoutMs`, as a review applies them, defaults filled in;
 - `exclude`, when the config lists a pattern, and `send`, when it lists a file;
 - each profile that runs, in order, as it resolves: its id, vote template, lenses (each with its `id` and its question), policy and `failOn`, its guidelines, each by its text and its hash, its review rules and `requireRule`, and `changedLinesOnly` when it sets it. A profile of your own, one that `extends` a built-in profile (its lenses and the rest as inherited) and a built-in profile are held alike;
-- each lens's provider, written out as a patch fingerprint writes a provider: every field but the key.
+- each lens's provider, written out as a patch fingerprint writes a provider: every field but the key;
+- `relatedRules`, the version of the rules that pick related code, which the votes of the `on` arm depend on: a change to a rule moves every panel fingerprint, so the records of two rule sets never mix (`--config: the settings of a.yaml changed since the run began: name a new --out`). A patch fingerprint holds neither the version nor a lens's `relatedCode`.
 
 It leaves out whatever only the finder reads: the research provider, the research prompt, the `doNotReport` text and the profile's `do-not-report` documents, a profile's `maxFindings` and the config's, `findingsCap` and `partTokens`. It leaves out, as a patch fingerprint does, `maxScannerIssues` and the `testCoverage` of a profile and of a lens: `best-practices` is held less its `testCoverage`. It holds a lens's `relatedCode`, which a vote reads, so a configuration whose lenses ask for related code is another panel from one whose lenses do not, and the panel fingerprint of the built-in `security`, `code-review` and `performance`, whose lenses ask for it, is not the one a quorum before them gave. So two configurations that differ only in what the finder does are one configuration for a panel suite, and are refused as duplicates, the way two configurations that resolve alike are for a patch suite: `--config: b.yaml has the same panel as a.yaml: a panel suite runs no research, so the finder's settings do not count, and a QUORUM_* variable overrides every configuration alike`. The form holds a provider's every field, a credential in a header or a query included, so it is only ever hashed: `run.json` holds the fingerprints and never the settings, and [The fingerprint](#the-fingerprint) says why it is still kept readable by its owner only.
 
@@ -772,7 +777,7 @@ quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms 
 | Judgments | The judgments recorded for the selected cases, trials and arms, of those planned: the cases times the trials, for one arm |
 | True kept | The share of the true cases whose finding the panel kept, with its 95% Wilson interval and the number of cases it is over: higher is better |
 | False kept | The share of the false cases whose finding the panel kept, its false alarms, with its interval: lower is better. It reads `n/a` when the selection holds no false case |
-| Unreviewed | The judgments whose verdict is unreviewed: failed votes could have lifted the finding to a level, so the panel neither kept nor discarded it |
+| Unreviewed | The judgments whose verdict is unreviewed: failed votes could have lifted the finding to a level, so the panel neither kept nor discarded it, or a record that holds no verdict for the finding at all, as only a record a person edited can, which reads unreviewed with no vote |
 | Incomplete | The judgments with a gap or an unreviewed verdict |
 | Tokens, Latency, Cost | As the patch table writes them, over the judgments of the row |
 
@@ -788,7 +793,7 @@ quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms 
 
 **The noise floor.** `off again` judges each finding twice with nothing changed, so its lines are the panel's own noise: how far a rate moves by chance alone. A change to the panel is an effect only where it moves a rate by more than that, and its interval clears the floor's. **An interval that holds 0** is one whose range of differences includes no difference at all: the cases do not tell the change from none. A floor whose every case tied still has a width, `0.0 points [-65.8, +65.8]` over two cases, and never `[0.0, 0.0]`: with nothing seen to move, two cases are too few to rule a large difference out. It narrows with more cases.
 
-**A provider's cache of replies.** Both arms send requests built alike, digest for digest, but every fence carries a nonce of its own, so the bytes of two such requests differ. A cache keyed on a request's exact bytes never answers `off again` from `off`. One that matches requests by their content less such markers, a semantic cache, can: it gives `off again` the first arm's answers, and the floor reads zero. A floor of exactly 0 over many cases, every case tied, means such a cache or a deterministic model, and it does not then measure the noise a panel has when it samples.
+**A provider's cache of replies.** The `off` and `off again` arms send requests built alike, digest for digest, but every fence carries a nonce of its own, so the bytes of two such requests differ. A cache keyed on a request's exact bytes never answers `off again` from `off`. One that matches requests by their content less such markers, a semantic cache, can: it gives `off again` the first arm's answers, and the floor reads zero. A floor of exactly 0 over many cases, every case tied, means such a cache or a deterministic model, and it does not then measure the noise a panel has when it samples.
 
 **Newcombe's interval, and several trials.** The interval is Newcombe's method 10 for a difference of two paired rates, which joins the two arms' Wilson intervals through the correlation of their scores, with a continuity correction. With one trial each score is 0 or 1 and this is the method as published. With several trials the case stays the unit: a case's trials are averaged first, and the same method runs over the cases' mean scores, never over the trials as if they were independent cases. That form is closed, so a re-scored run gives the same numbers, and it leans wide for a fractional score, which keeps the error on the side of not claiming an effect.
 
@@ -802,7 +807,7 @@ quorum 0.16.0; a panel suite of 3 true findings and 2 false ones; trial 1; arms 
 | --- | --- |
 | `kind` | `panel`: a patch report's `report.json` has no `kind` |
 | `suite`, `quorum`, `reviewHash`, `scoringHash`, `firstScoringHash`, `trials` | As a patch report's |
-| `arms` | The arms of the run, by code word: `off`, `off-again` |
+| `arms` | The arms of the run, by code word: `off`, `off-again`, `on` |
 | `trueCases`, `falseCases` | The selected cases of each label |
 | `configurations` | Each configuration's `index`, `path` and `arms`: for each arm its `arm`, `judgments`, `planned`, `trueKept` and `falseKept` (each `{ value, low, high, cases }`, or `null`), `unreviewed`, `incomplete`, `tokens`, `latencyMs` and `costUsd` |
 | `paired` | The paired lines: `configuration`, `compared`, `reference`, `label`, `cases`, `difference`, `low`, `high` (`null` with no case), `lower`, `higher`, `tied`, `p` and `midP` |
@@ -819,11 +824,14 @@ The code a case is about is read from a clone you made, under the directory you 
 - **A clone, or a commit, that is missing** is no failure of the case: it is reported with what to fetch, below.
 - **A partial clone** (`--filter`) lacks the blobs a read needs, and git would fetch them as it went. Quorum does not: the read fails with git's error, which stops the run with the case named, and the clone holds the same objects after as before. Make a full clone of the commit, which the script below does.
 - **A directory with no `.git` of its own** is a missing clone, though it sits inside another repository, which is never read: a clones directory kept in a dotfiles repository, or a fetch that made the directory and failed, reads as a clone to fetch. A directory whose `.git` is no repository, so that git finds the one above it, is refused: `cases.0.change: github.com/example/plain is not the top level of a repository: make the clone with the bench page's script`.
+- **A `.git` that is a file, and a directory that is a link,** are refused, since each names a repository elsewhere on the disk: a worktree's and a submodule's `.git` is a file that points at one, and a link at the clone's place may point anywhere. The script below makes neither: `cases.0.change: github.com/example/worktree's .git is a file, as a worktree's or a submodule's is: make the clone with the bench page's script`, `cases.0.change: github.com/example/linked is a symbolic link: make the clone with the bench page's script`.
 - **An object format that is not the commit's** is refused: `cases.0.change: github.com/example/hashed names its objects with sha256, and the case's commit has 40 hex digits`.
 
-The change is read as [`--range`](./15-sources.md#a-range-of-commits) reads `<base>...<commit>`, or as [`--path`](./15-sources.md#the-files-at-a-commit) reads the paths at `--at <commit>` with the default skips off, with no `exclude` and no `send` of its own: each configuration's apply when the case is judged, so one read serves every configuration, arm and trial. The lines of each file of `refutedBy` are counted in the clone, at the commit the change is read at: the case's commit for `paths`, and for a `range` its merge base, the base. A refusal of the git sources, such as git older than 2.41 or a repository another user owns, is reported in the sources' own words.
+The change is read as [`--range`](./15-sources.md#a-range-of-commits) reads `<base>...<commit>`, or as [`--path`](./15-sources.md#the-files-at-a-commit) reads the paths at `--at <commit>` with the default skips off, with no `exclude` and no `send` of its own: each configuration's apply when the case is judged, so one read serves every configuration, arm and trial. The lines of each file of `refutedBy` are counted in the clone, at the commit the change is read at: the case's commit for `paths`, and for a `range` its merge base, the base.
 
-**What to fetch.** A run needs a commit's clone before it starts, and the dry run lists what each missing clone or commit takes, one line for each repository and commit, the larger depth kept:
+**The reader of related code** is opened on the clone as the case is read, at that same commit, and lists its files once. The `on` judgments of the case read the clone again through it, a lookup of names and the files it picks, by id and never fetched, so no other judgment reads a clone. A commit it cannot read, such as a partial clone's missing blob, is refused then, before any call and in the reader's own words: `cases.0.change: related code cannot read the commit 3333333 it is read at (<why>): fetch the commit's objects whole`. A commit whose kept file names pass 16 MiB is refused there too, and no fetch cures it, so its fix is to leave the case out: `cases.0.change: related code would list more than 16 MiB of file names at 3333333, more than quorum reads: leave the case out with --case`. A refusal of the git sources, such as git older than 2.41 or a repository another user owns, is reported in the sources' own words.
+
+**What to fetch.** A run needs a commit's clone before it starts, and the dry run lists what each missing clone or commit takes, one line for each clone and commit, the larger depth kept: a repository written with and without `.git` is one clone, so one line:
 
 ```text
   https://github.com/example/project 3333333333333333333333333333333333333333 1
@@ -882,9 +890,17 @@ The other flags are a patch run's, with a **judgment**, a case, a trial, a confi
 | `-c, --config <path>` | A configuration to compare, the first the reference, as for a patch suite. **Every configuration must run the profile of every selected case**: a judgment is a case, a configuration and an arm, and rates over configurations that judged other cases would not compare. A configuration that does not is refused, naming the case and the configuration |
 | `-p, --profile <id>` | Run only this profile in every configuration, as in a patch run. A selected case whose profile it leaves out is refused as a configuration that does not run it, so choose the cases with `--case` too |
 | `--case <id>` | Judge only this case. A case left out is not read, not checked and not reported, so a clone that lacks something for another case does not stop the run |
-| `--trials <n>` | The trials of each judgment, from 1 to 100: the suite's `trials`, else 1. Each trial judges every selected case with every configuration in both arms |
+| `--trials <n>` | The trials of each judgment, from 1 to 100: the suite's `trials`, else 1. Each trial judges every selected case with every configuration in all three arms |
 | `-j, --jobs <n>`, `--max-run-tokens <n>`, `-o, --out <dir>` | As for a patch run; `--max-run-tokens` counts the tokens as each judgment's own cap does |
 | `--retry-incomplete`, `--report-only`, `--dry-run` | As for a patch run, over judgments |
+
+**A configuration that turns related code on is refused,** before any call, exit `2`, at `relatedCode`:
+
+```text
+Error: relatedCode: is on in the configuration, and a panel suite's arms turn related code on and off themselves: turn it off in the configuration
+```
+
+The arms turn related code on and off themselves: `on` gives each case's reader to the votes of the lenses that ask, and the other two arms give none, so a configuration whose own switch is on would make every `off` judgment refuse for want of a reader. Turn the switch off in the configuration. The flags the built-in lenses carry stay as they are, and decide which votes of the `on` arm carry related code (`security`'s `reachability` and `defenses`). A patch suite refuses the switch too, in its own words: [Related code](./88-related-code.md#turning-it-on).
 
 **The dry run** does everything a run does before its first call, and stops there: the suite is validated, each configuration is loaded and built, the run directory is checked, and each selected case is read from its clone and checked against each configuration, with no model called and nothing written. It adds to the plan the line of the clones, and a line for each commit that is missing, which is what [the script](#clones) reads. A dry run exits `0` with clones missing:
 
@@ -901,14 +917,14 @@ Configurations:
      security: panel local-model @ http://localhost:11434
   2. b.yaml
      security: panel other-model @ http://localhost:11434
-Arms: off, off again
+Arms: off, off again, on
 Trials: 3
-Judgments: 36 planned, 0 recorded, 36 to run, at most 1 at a time
+Judgments: 54 planned, 0 recorded, 54 to run, at most 1 at a time
 Run directory: quorum-bench/findings
 Dry run: no judgment was run, and nothing was written.
 ```
 
-The judgments are the cases times the trials times the configurations times the two arms. Each profile of a configuration names the provider of its panel, by model and origin, and no research provider, since a judgment runs no research. `Scoring:` follows `Judgments:` when `suite.yaml` is not the one the run began with, as for a patch run ([Re-scoring](#re-scoring)). The fetch lines are the ones the script of [Clones](#clones) reads, so the two commands chain, the dry run's stdout into the script, and the run follows once it has fetched:
+The judgments are the cases times the trials times the configurations times the three arms. Each profile of a configuration names the provider of its panel, by model and origin, and no research provider, since a judgment runs no research. `Scoring:` follows `Judgments:` when `suite.yaml` is not the one the run began with, as for a patch run ([Re-scoring](#re-scoring)). The fetch lines are the ones the script of [Clones](#clones) reads, so the two commands chain, the dry run's stdout into the script, and the run follows once it has fetched:
 
 ```bash
 quorum bench --dry-run --clones clones findings | sh fetch-clones.sh clones
@@ -918,11 +934,12 @@ quorum bench --clones clones findings
 **A run** prints the same plan on stderr, then a line for each judgment that finishes, counted against the judgments it has to run, then the Markdown report on stdout, which it also writes as `report.md` and `report.json` in the run directory ([Reading a panel report](#reading-a-panel-report)):
 
 ```text
-[1/36] trial 1, case exec-shell, configuration 1 (a.yaml), arm off: a true finding, kept by 3 of 3 lenses; 41s
-[2/36] trial 1, case exec-shell, configuration 1 (a.yaml), arm off again: a true finding, discarded, kept by 1 of 3 lenses; 38s
-[3/36] trial 1, case exec-shell, configuration 2 (b.yaml), arm off: a true finding, kept by 2 of 3 lenses; 1 gap; 1m12s
-[4/36] trial 1, case path-join, configuration 1 (a.yaml), arm off: a false finding, unreviewed, 1 of 3 votes failed; 1 gap; 2m05s
-[5/36] trial 1, case path-join, configuration 1 (a.yaml), arm off again: failed: local: request to http://localhost:11434 failed (ECONNREFUSED)
+[1/54] trial 1, case exec-shell, configuration 1 (a.yaml), arm off: a true finding, kept by 3 of 3 lenses; 41s
+[2/54] trial 1, case exec-shell, configuration 1 (a.yaml), arm off again: a true finding, discarded, kept by 1 of 3 lenses; 38s
+[3/54] trial 1, case exec-shell, configuration 1 (a.yaml), arm on: a true finding, kept by 3 of 3 lenses; 52s
+[4/54] trial 1, case exec-shell, configuration 2 (b.yaml), arm off: a true finding, kept by 2 of 3 lenses; 1 gap; 1m12s
+[5/54] trial 1, case path-join, configuration 1 (a.yaml), arm off: a false finding, unreviewed, 1 of 3 votes failed; 1 gap; 2m05s
+[6/54] trial 1, case path-join, configuration 1 (a.yaml), arm off again: failed: local: request to http://localhost:11434 failed (ECONNREFUSED)
 ```
 
 The numbers are an example. The lines follow the plan's order, which is by trial, then case, then configuration, then arm, and with `--jobs` above 1 they come in the order the judgments end. A line says, after the configuration and the arm:
@@ -957,14 +974,14 @@ A case whose change is a `range` needs its commit's parent too, and a clone made
 | Code | Meaning |
 | --- | --- |
 | `0` | Every planned judgment is recorded, `--report-only` wrote the reports, or `--dry-run` checked everything and printed the plan, clones to fetch included |
-| `2` | A usage, config or suite error: a flag, a `--clones` the suite's kind refuses, a suite that does not validate, a case a clone or a configuration refuses (a profile a configuration does not run, a finding the change does not hold), a case whose clone lacks its commit, two configs that resolve alike, or a run directory of the other kind of suite, of another run or with a file the bench cannot trust. Nothing was judged, and stdout is empty |
+| `2` | A usage, config or suite error: a flag, a `--clones` the suite's kind refuses, a suite that does not validate, a case a clone or a configuration refuses (a profile a configuration does not run, a finding the change does not hold, a configuration that turns related code on, a commit the reader of related code cannot read), a run, not a dry run, of a case that lacks its clone, or whose clone lacks its commit (a dry run lists what to fetch and exits `0`), two configs that resolve alike, or a run directory of the other kind of suite, of another run or with a file the bench cannot trust. Nothing was judged, and stdout is empty |
 | `3` | A read or a write failed: of the run directory, such as `results.jsonl: cannot be written (EACCES)`, or of a clone, whose failure is git's own and names the case. The records already written stay |
 | `4` | Some judgments failed, and are not recorded, so the next run runs them. Or `--max-run-tokens` left judgments unrun. A judgment with a gap or an unreviewed verdict is recorded, and is no failure |
 | `130` | Interrupted: the records are kept and the reports are written, or nothing is written when it came during the checks and the plan |
 
 These are the bench's codes for a patch suite, unchanged: it has no `1`, and its `4` means failed or unrun judgments where a review's means an incomplete one.
 
-**Turn off a provider's cache of replies for a panel run.** Both arms send requests built alike, digest for digest, but every fence carries a nonce of its own, so a cache keyed on a request's exact bytes never answers `off again` from `off`. A provider, a gateway or a proxy whose cache matches requests by their content less such markers, a semantic cache, can: it gives `off again` the answers of `off`, and the noise floor reads zero, so the panel looks steadier than it is, and the floor stops being the bar a change must clear ([Reading a panel report](#reading-a-panel-report)). Turn such a cache off in the provider's own settings before a panel run. A floor of exactly 0 over many cases, every one of them tied, is a sign that it was on, or that the model answers the same way each time. Quorum's own saved state plays no part: the bench never uses it, since it must call the model.
+**Turn off a provider's cache of replies for a panel run.** The `off` and `off again` arms send requests built alike, digest for digest, but every fence carries a nonce of its own, so a cache keyed on a request's exact bytes never answers `off again` from `off`. A provider, a gateway or a proxy whose cache matches requests by their content less such markers, a semantic cache, can: it gives `off again` the answers of `off`, and the noise floor reads zero, so the panel looks steadier than it is, and the floor stops being the bar a change must clear ([Reading a panel report](#reading-a-panel-report)). Turn such a cache off in the provider's own settings before a panel run. A floor of exactly 0 over many cases, every one of them tied, is a sign that it was on, or that the model answers the same way each time. Quorum's own saved state plays no part: the bench never uses it, since it must call the model.
 
 ### Building a case from a saved result
 

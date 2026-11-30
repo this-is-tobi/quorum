@@ -16,11 +16,13 @@ import {
   GitError,
   GLOBAL_PINS,
   GREP_NAME,
+  ID_DIGITS,
   MAX_GIT_OUTPUT_BYTES,
   MAX_GIT_SMALL_OUTPUT_BYTES,
   MAX_GIT_STDERR_BYTES,
   MAX_GREP_NAMES,
   openRepository,
+  REPOSITORY_VARIABLES,
   runGit,
   STDERR_EXCERPT,
 } from './run.ts'
@@ -358,6 +360,22 @@ it('holds MAX_GIT_OUTPUT_BYTES equal to the core\'s MAX_DIFF_BYTES', () => {
     MAX_GIT_SMALL_OUTPUT_BYTES,
     STDERR_EXCERPT,
   ]).toEqual([120_000, 65_536, 65_536, 500])
+})
+
+describe('what the readers of a clone share with the runner', () => {
+  it('exports the digits of an id in each object format, and the variables that name a repository, which the allowlist lets through', () => {
+    expect(ID_DIGITS).toEqual({ sha1: 40, sha256: 64 })
+    expect(REPOSITORY_VARIABLES).toEqual([
+      'GIT_DIR',
+      'GIT_WORK_TREE',
+      'GIT_INDEX_FILE',
+      'GIT_COMMON_DIR',
+      'GIT_OBJECT_DIRECTORY',
+      'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    ])
+    expect(Object.isFrozen(REPOSITORY_VARIABLES)).toBe(true)
+    for (const name of REPOSITORY_VARIABLES) expect(ENVIRONMENT_ALLOWLIST).toContain(name)
+  })
 })
 
 describe('gitArgs', () => {

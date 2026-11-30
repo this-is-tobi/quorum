@@ -19,13 +19,18 @@ import { inertJsonLine } from '../core/sanitize.ts'
 import type { QuorumResult, Usage } from '../core/types.ts'
 import { MAX_TRIALS, SUITE_ID } from './suite.ts'
 
-/** What a judgment is made under: `off` is the panel as it is today, and `off again` the same requests again, which measures the panel's own noise. A later arm is appended. */
-export const ARMS = ['off', 'off-again'] as const
+/**
+ * What a judgment is made under: `off` is the panel as it is today, `off again` its requests built alike, digest for digest, which measures the panel's
+ * own noise, and `on` the same finding judged with the related code read at the case's read commit. They are judged in this order, so the three
+ * judgments of one case, configuration and trial run back to back. A later arm is appended.
+ */
+export const ARMS = ['off', 'off-again', 'on'] as const
 export type Arm = typeof ARMS[number]
 /** Each arm as every line writes it. */
 export const ARM_WORDS: Readonly<Record<Arm, string>> = {
   off: 'off',
   'off-again': 'off again',
+  on: 'on',
 }
 
 /** The `format` of the run file this quorum writes and reads. */

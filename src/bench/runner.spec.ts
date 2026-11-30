@@ -2,10 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { OutputError, ProviderDownError, ProviderError } from '../core/errors.ts'
+import { ConfigError, OutputError, ProviderDownError, ProviderError } from '../core/errors.ts'
 import type { CompletionRequest } from '../core/ports.ts'
+import type { RelatedCodeReader } from '../core/types.ts'
 import { EXEC_FINDING, fakeConfig, fakeProvider, PATCHES, resolvedConfig, writePanelSuite, writeSuite } from '../testing/bench.ts'
 import type { FakeModel } from '../testing/bench.ts'
+import { memoryReader } from '../testing/related.ts'
 import { ARMS, loadBenchSuite } from './panel.ts'
 import type { Arm, CaseChange, PanelSuite } from './panel.ts'
 import { parseJudgment, parseRecord } from './records.ts'
@@ -679,15 +681,17 @@ describe('planJudgments', () => {
       configurations: 2,
       arms: ARMS,
     })
-    expect(planned).toHaveLength(16)
-    expect(planned.slice(0, 4)).toEqual([
+    expect(planned).toHaveLength(24)
+    expect(planned.slice(0, 6)).toEqual([
       judgmentOf('a', 0, 'off'),
       judgmentOf('a', 0, 'off-again'),
+      judgmentOf('a', 0, 'on'),
       judgmentOf('a', 1, 'off'),
       judgmentOf('a', 1, 'off-again'),
+      judgmentOf('a', 1, 'on'),
     ])
-    expect(planned[4]).toEqual(judgmentOf('b', 0, 'off'))
-    expect(planned[8]).toEqual(judgmentOf('a', 0, 'off', 2))
+    expect(planned[6]).toEqual(judgmentOf('b', 0, 'off'))
+    expect(planned[12]).toEqual(judgmentOf('a', 0, 'off', 2))
   })
 })
 
@@ -869,6 +873,255 @@ describe('runJudgments', () => {
     expect(events[0]).toMatchObject({
       type: 'failed',
       judgment: judgmentOf('t1'),
+      error: expect.objectContaining({ message: 'its case has no change read, or its configuration is not in the run' }),
+    })
+  })
+})
+
+describe('runJudgments, the on arm', () => {
+  let panel: PanelSuite
+  beforeEach(async () => {
+    writePanelSuite(join(root, 'panel'))
+    const loaded = await loadBenchSuite(join(root, 'panel'), 'demo')
+    if (loaded.kind !== 'panel') throw new Error('the fixture is a panel suite')
+    panel = loaded.suite
+  })
+
+  /** The reader of CHANGE's commit, over one file that defines the command the exec patch runs. */
+  const reader = (): RelatedCodeReader => memoryReader({ 'lib/run.js': 'function exec(cmd) {\n  return cmd\n}\n' }, '3'.repeat(40))
+
+  /** A request's messages with each fence's random nonce left out, as `requestDigest` leaves it: two requests built alike are equal. */
+  const alike = (request: CompletionRequest): string => JSON.stringify(request.messages).replaceAll(/untrusted-([a-z-]+)-[0-9a-f]{8}\b/g, 'untrusted-$1-N')
+
+  /** Judge `judgments` on `changes` with one fake configuration: each request it sent, built alike and sorted, the requests, and what the run recorded and reported. */
+  async function judge(judgments: readonly BenchJudgment[], changes: ReadonlyMap<string, CaseChange>) {
+    const requests: CompletionRequest[] = []
+    const lines: string[] = []
+    const events: JudgmentEvent[] = []
+    const outcome = await runJudgments({
+      suite: panel,
+      changes,
+      configurations: [
+        {
+          config: fakeConfig({
+            onCall: request => requests.push(request),
+          }),
+          fingerprint: A,
+        },
+      ],
+      judgments,
+      jobs: 1,
+      env: {},
+      append: async (line) => {
+        lines.push(line)
+      },
+      events: event => events.push(event),
+    })
+    return {
+      outcome,
+      requests,
+      built: requests.map(alike).toSorted(),
+      lines,
+      events,
+    }
+  }
+
+  it('gives an on judgment its case\'s reader and an off judgment none, so the votes of off are the ones a judgment had before the arm', async () => {
+    const without = await judge([
+      judgmentOf('t1', 0, 'off'),
+    ], new Map([
+      ['t1', CHANGE],
+    ]))
+    const given = await judge([
+      judgmentOf('t1', 0, 'off'),
+    ], new Map([
+      [
+        't1',
+        {
+          ...CHANGE,
+          related: reader(),
+        },
+      ],
+    ]))
+    expect(without.built).toHaveLength(3)
+    expect(without.built.some(request => request.includes('untrusted-related-code'))).toBe(false)
+    // A reader a case holds changes no request of the arms that read none, digest for digest.
+    expect(given.built).toEqual(without.built)
+    expect(parseJudgment(given.lines[0].slice(0, -1))?.result.kept[0].relatedCode).toBeUndefined()
+
+    const on = await judge([
+      judgmentOf('t1', 0, 'on'),
+    ], new Map([
+      [
+        't1',
+        {
+          ...CHANGE,
+          related: reader(),
+        },
+      ],
+    ]))
+    expect(on.outcome).toEqual(outcomeOf({ recorded: 1, spent: 45 }))
+    // The two lenses of security that ask carry the block, so two requests are others, and the one that does not ask is the one off sent.
+    expect(on.built.filter(request => request.includes('untrusted-related-code-N'))).toHaveLength(2)
+    expect(on.built.filter(request => without.built.includes(request))).toHaveLength(1)
+    const verdict = parseJudgment(on.lines[0].slice(0, -1))?.result.kept[0]
+    expect(verdict?.relatedCode?.excerpts).toMatchObject([
+      {
+        file: 'lib/run.js',
+        start: 1,
+        end: 3,
+        kind: 'definition',
+        name: 'exec',
+      },
+    ])
+    expect(verdict?.votes.map(({ angle, relatedCode }) => [angle, relatedCode]).toSorted()).toEqual([
+      ['defenses', 1],
+      ['impact', undefined],
+      ['reachability', 1],
+    ])
+  })
+
+  it('fails an on judgment whose case has no reader, and records none of it', async () => {
+    const { outcome, requests, lines, events } = await judge([
+      judgmentOf('t1', 0, 'on'),
+      judgmentOf('f1', 0, 'off'),
+    ], new Map([
+      ['t1', CHANGE],
+      ['f1', CHANGE],
+    ]))
+    expect(outcome).toEqual(outcomeOf({ recorded: 1, failed: 1 }))
+    expect(lines.map(line => parseJudgment(line.slice(0, -1))?.arm)).toEqual(['off'])
+    // The on judgment is never judged as an off one: only the off judgment's three votes were sent.
+    expect(requests).toHaveLength(3)
+    expect(events[0]).toMatchObject({
+      type: 'failed',
+      judgment: judgmentOf('t1', 0, 'on'),
+      error: expect.objectContaining({ message: 'its case has no reader of related code' }),
+    })
+  })
+})
+
+describe('runJudgments, what reaches the judge', () => {
+  const ENV_PATCH = [
+    'diff --git a/.env b/.env',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/.env',
+    '@@ -0,0 +1 @@',
+    '+MODE=production',
+    '',
+  ].join('\n')
+  const LEFT_OUT = [
+    { file: 'logo.png', reason: 'binary' as const },
+  ]
+
+  it('passes the judge a case\'s left-out files and its configuration\'s send', async () => {
+    writePanelSuite(join(root, 'panel'))
+    const loaded = await loadBenchSuite(join(root, 'panel'), 'demo')
+    if (loaded.kind !== 'panel') throw new Error('the fixture is a panel suite')
+    const [first] = loaded.suite.cases
+    const held = {
+      ...first,
+      id: 'held',
+      finding: { ...first.finding, file: '.env', line: 1 },
+    }
+    const requests: string[][] = [[], []]
+    const providerFor = (index: number) => fakeProvider({
+      onCall: (request) => {
+        requests[index].push(request.messages[0].content)
+      },
+    })
+    const lines: string[] = []
+    const events: JudgmentEvent[] = []
+    const outcome = await runJudgments({
+      suite: {
+        ...loaded.suite,
+        cases: [held],
+      },
+      changes: new Map([
+        [
+          'held',
+          { ...CHANGE, diff: ENV_PATCH, leftOut: LEFT_OUT },
+        ],
+      ]),
+      configurations: [
+        {
+          config: resolvedConfig({
+            providers: {
+              fake: providerFor(0),
+            },
+          }),
+          fingerprint: A,
+        },
+        {
+          config: resolvedConfig({
+            providers: {
+              fake: providerFor(1),
+            },
+            send: ['.env'],
+          }),
+          fingerprint: B,
+        },
+      ],
+      judgments: [
+        judgmentOf('held', 0),
+        judgmentOf('held', 1),
+      ],
+      jobs: 1,
+      env: {},
+      append: async (line) => {
+        lines.push(line)
+      },
+      events: event => events.push(event),
+    })
+    // The configuration that sends nothing of `.env` is refused its finding in it, before any call; the one that sends it judges it.
+    expect(outcome).toEqual(outcomeOf({ recorded: 1, failed: 1, spent: 45 }))
+    expect(events[0]).toMatchObject({
+      type: 'failed',
+      judgment: judgmentOf('held', 0),
+    })
+    expect((events[0] as { error: unknown }).error).toBeInstanceOf(ConfigError)
+    expect(requests[0]).toEqual([])
+    expect(requests[1]).toHaveLength(3)
+    expect(requests[1][0]).toContain('+MODE=production')
+    const record = parseJudgment(lines[0].slice(0, -1))
+    expect(record?.fingerprint).toBe(B)
+    expect(record?.result.meta.leftOut).toEqual(LEFT_OUT)
+  })
+
+  it('fails a judgment of a configuration the run does not have, and records the others', async () => {
+    writePanelSuite(join(root, 'panel'))
+    const loaded = await loadBenchSuite(join(root, 'panel'), 'demo')
+    if (loaded.kind !== 'panel') throw new Error('the fixture is a panel suite')
+    const lines: string[] = []
+    const events: JudgmentEvent[] = []
+    const outcome = await runJudgments({
+      suite: loaded.suite,
+      changes: new Map([
+        ['t1', CHANGE],
+      ]),
+      configurations: [
+        {
+          config: fakeConfig(),
+          fingerprint: A,
+        },
+      ],
+      judgments: [
+        judgmentOf('t1', 3),
+        judgmentOf('t1', 0),
+      ],
+      jobs: 1,
+      env: {},
+      append: async (line) => {
+        lines.push(line)
+      },
+      events: event => events.push(event),
+    })
+    expect(outcome).toEqual(outcomeOf({ recorded: 1, failed: 1 }))
+    expect(lines.map(line => parseJudgment(line.slice(0, -1))?.fingerprint)).toEqual([A])
+    expect(events[0]).toMatchObject({
+      type: 'failed',
+      judgment: judgmentOf('t1', 3),
       error: expect.objectContaining({ message: 'its case has no change read, or its configuration is not in the run' }),
     })
   })

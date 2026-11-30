@@ -1,6 +1,6 @@
 import { ConfigError } from '../core/errors.ts'
 import type { ObjectFormat } from '../core/types.ts'
-import { checkedId, GitError, gitFailure, joined, MAX_GIT_OUTPUT_BYTES, runGit } from './run.ts'
+import { checkedId, GitError, gitFailure, ID_DIGITS, joined, MAX_GIT_OUTPUT_BYTES, runGit } from './run.ts'
 import type { Repository } from './run.ts'
 
 /**
@@ -34,8 +34,6 @@ const NOT_RETURNED = 'git cat-file did not return each listed blob at its listed
 
 /** What of an entry comes before its tab. `BAD` is the size git prints for a blob it could not find. */
 const HEADER = /^(100644|100755|120000|160000) (blob|commit) ([0-9a-f]+) +(\d+|-|BAD)$/
-/** The length of an id in each object format. */
-const ID_LENGTH: Readonly<Record<ObjectFormat, number>> = { sha1: 40, sha256: 64 }
 /** More than any header: a mode, a type, a 64-hex id, the size's padding and a size of up to 20 digits. */
 const HEADER_BYTES = 128
 const TAB = 0x09
@@ -58,7 +56,7 @@ function readRecord(record: Uint8Array, objectFormat: ObjectFormat): Listed {
   const [, mode, type, id, size] = fields
   const gitlink = type === 'commit'
   const unsized = size === 'BAD' && !gitlink
-  if (id.length !== ID_LENGTH[objectFormat] || gitlink !== (mode === '160000')) throw unreadable()
+  if (id.length !== ID_DIGITS[objectFormat] || gitlink !== (mode === '160000')) throw unreadable()
   if (!unsized && gitlink !== (size === '-')) throw unreadable()
   const bytes = gitlink || unsized
     ? undefined

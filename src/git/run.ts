@@ -74,18 +74,26 @@ export const DIFF_PINS: readonly string[] = Object.freeze([
   '-O/dev/null',
 ])
 
-/** The variables of the parent's environment a child gets, when the parent holds them as its own strings. Every other variable is dropped. */
-export const ENVIRONMENT_ALLOWLIST: readonly string[] = Object.freeze([
-  'PATH',
-  'HOME',
-  'XDG_CONFIG_HOME',
-  'TMPDIR',
+/**
+ * The variables that name which repository, work tree or objects git reads, whatever its working directory: the allowlist lets them through, and a reader
+ * of a clone at a path of its own leaves them out of the environment it passes, so the path alone names the repository.
+ */
+export const REPOSITORY_VARIABLES: readonly string[] = Object.freeze([
   'GIT_DIR',
   'GIT_WORK_TREE',
   'GIT_INDEX_FILE',
   'GIT_COMMON_DIR',
   'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+])
+
+/** The variables of the parent's environment a child gets, when the parent holds them as its own strings. Every other variable is dropped. */
+export const ENVIRONMENT_ALLOWLIST: readonly string[] = Object.freeze([
+  'PATH',
+  'HOME',
+  'XDG_CONFIG_HOME',
+  'TMPDIR',
+  ...REPOSITORY_VARIABLES,
   'GIT_CEILING_DIRECTORIES',
   'GIT_DISCOVERY_ACROSS_FILESYSTEM',
   'GIT_CONFIG_GLOBAL',
@@ -108,6 +116,9 @@ const SET_BY_QUORUM: Readonly<Record<string, string>> = Object.freeze({
 export const GREP_NAME = /^[A-Z_$][\w$]{2,63}$/i
 /** The most names one `grep` looks up. */
 export const MAX_GREP_NAMES = 16
+
+/** The hex digits of an id in each object format. */
+export const ID_DIGITS: Readonly<Record<ObjectFormat, number>> = Object.freeze({ sha1: 40, sha256: 64 })
 
 const ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const ID_OF: Readonly<Record<ObjectFormat, RegExp>> = { sha1: /^[0-9a-f]{40}$/, sha256: /^[0-9a-f]{64}$/ }

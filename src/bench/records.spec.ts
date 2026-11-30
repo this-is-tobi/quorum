@@ -907,6 +907,7 @@ describe('a judgment\'s record', () => {
     expect(written).not.toContain('##[')
     expect(parseJudgment(written.slice(0, -1))).toEqual(JUDGMENT)
     expect(parseJudgment(recordLine(judgment({ arm: 'off-again', trial: 3 })).slice(0, -1))).toMatchObject({ arm: 'off-again', trial: 3 })
+    expect(parseJudgment(recordLine(judgment({ arm: 'on' })).slice(0, -1))).toMatchObject({ arm: 'on', trial: 1 })
   })
 
   it('reads a judgment with no usage, as it reads a review\'s', () => {
@@ -917,12 +918,12 @@ describe('a judgment\'s record', () => {
   it('refuses a review\'s record as a judgment, a judgment as a review\'s record, and an arm it does not know', () => {
     expect(parseJudgment(recordLine(record()).trimEnd())).toBeUndefined()
     expect(parseRecord(recordLine(JUDGMENT).trimEnd())).toBeUndefined()
-    expect(parseJudgment(line({ ...JUDGMENT, arm: 'on' }))).toBeUndefined()
+    expect(parseJudgment(line({ ...JUDGMENT, arm: 'sampled' }))).toBeUndefined()
   })
 
   it.each<[string, object]>([
     [
-      'an arm that is no word of the two',
+      'an arm that is no code word of the three',
       { ...JUDGMENT, arm: 'off again' },
     ],
     [

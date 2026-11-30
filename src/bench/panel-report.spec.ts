@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { judgment, PANEL_SCORES, PANEL_SUITE, panelScore, RUN_SUITE } from '../testing/bench.ts'
 import { independence } from './independence.ts'
-import { ARMS } from './panel.ts'
 import type { Arm, PanelCase } from './panel.ts'
 import { buildPanelReport, judgmentScore, PAIRS, panelReportMarkdown } from './panel-report.ts'
 import type { JudgmentScore, PanelReportInput } from './panel-report.ts'
@@ -25,7 +24,8 @@ const INPUT: PanelReportInput = {
   quorum: '0.0.0-test',
   cases: CASES,
   trials: 1,
-  arms: ARMS,
+  // The fixture's scores are those of the two arms that read no related code; the `on` arm's come with its own scores.
+  arms: ['off', 'off-again'],
   configurations: [
     { path: 'a.yaml', fingerprint: A },
   ],
@@ -123,6 +123,7 @@ describe('buildPanelReport', () => {
             tokens: 100,
           },
           'off-again': null,
+          on: null,
         },
       ],
     })
@@ -133,7 +134,7 @@ describe('buildPanelReport', () => {
       incomplete: 1,
       tokens: 100,
     })
-    expect(report.cases[2].configurations[0]).toEqual({ off: null, 'off-again': null })
+    expect(report.cases[2].configurations[0]).toEqual({ off: null, 'off-again': null, on: null })
     expect(report.cases[3].configurations[0]['off-again']).toEqual({
       recorded: 1,
       counted: 1,
