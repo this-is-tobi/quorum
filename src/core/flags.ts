@@ -340,7 +340,7 @@ export function secretFlags(leftOut: readonly LeftOutFile[]): Flag[] {
 }
 
 /** The paths a section of a diff names, each as written and, with a one-character prefix and its slash, once more without them. */
-function sectionNames(section: DiffSection): Set<string> {
+export function sectionNames(section: DiffSection): Set<string> {
   const names = new Set<string>()
   const written = [
     ...section.path === undefined
