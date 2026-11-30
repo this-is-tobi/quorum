@@ -920,6 +920,8 @@ export interface StubbedModel {
   /** The text its research calls answer with in place of the findings. */
   readonly researchText?: string
   readonly keep?: boolean
+  /** How its votes answer a request, by its system message and its user messages, in place of `keep` and the reason `r`: one that holds a block of related code can then be told from one that holds none. */
+  readonly decide?: (request: { readonly system: string, readonly user: string }) => { readonly keep: boolean, readonly reasoning: string }
   /** Every call of the model fails with this status. */
   readonly status?: number
   /** Every vote of the model fails with this status. */
@@ -952,6 +954,7 @@ export function stubModels(models: Readonly<Record<string, StubbedModel>>): Retu
       }, 404)
     }
     const asked = body.messages.filter(message => message.role === 'user').map(message => message.content).join('\n')
+    const system = body.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
     const vote = asked.includes('<untrusted-claim-')
     const status = fake.status ?? (vote
       ? fake.voteStatus
@@ -963,7 +966,7 @@ export function stubModels(models: Readonly<Record<string, StubbedModel>>): Retu
     }
     if (!vote && fake.researchText !== undefined) return chatReply(fake.researchText)
     return chatReply(JSON.stringify(vote
-      ? { keep: fake.keep ?? true, reasoning: 'r' }
+      ? fake.decide?.({ system, user: asked }) ?? { keep: fake.keep ?? true, reasoning: 'r' }
       : {
           findings: (fake.findings ?? []).filter(({ quote }) => asked.includes(quote)),
         }))

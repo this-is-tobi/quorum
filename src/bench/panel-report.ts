@@ -2,9 +2,13 @@
  * The report of a panel suite's run: what each configuration's panel kept of the findings of known truth, in each
  * arm, what it cost and how sure the numbers are, built from the scored judgments and rendered as Markdown and as
  * JSON. Pure code over scores, so the report can be built again from a run directory. It holds numbers, case ids,
- * configuration paths and the suite's two hashes, never text a model wrote.
+ * configuration paths, the suite's two hashes and the version of the rules that picked related code, never text a
+ * model wrote. The third arm, `on`, is set against `off` on every case and on the common subset, the cases whose
+ * votes were given related code, and a section says how often that code reached the code that refutes a false
+ * finding, which cases were given some, and how many discards quote it.
  */
 
+import { RELATED_RULES_VERSION } from '../core/related.ts'
 import { inertLine } from '../core/sanitize.ts'
 import { independence } from './independence.ts'
 import type { Independence } from './independence.ts'
@@ -12,11 +16,16 @@ import { ARM_WORDS, ARMS } from './panel.ts'
 import type { Arm, PanelCase } from './panel.ts'
 import { judgmentKey } from './records.ts'
 import type { JudgmentRecord, RunConfiguration, RunSuite } from './records.ts'
-import { comparisonLine, configurationText, independenceText, NONE_RESOLVED, NOT_AVAILABLE, plural, pText, rate, rateText, rescoredLines, seconds, signed, tally, usageSummary } from './report.ts'
+import { comparisonLine, COMPARISONS_SENTENCE, configurationText, independenceText, NONE_RESOLVED, NOT_AVAILABLE, plural, pText, pValueText, rate, rateText, rescoredLines, seconds, signed, tally, usageSummary } from './report.ts'
 import type { Rate } from './report.ts'
+import { retrievalTotals } from './retrieval.ts'
+import type { Retrieval, RetrievalTotals } from './retrieval.ts'
 import { scoreJudgment } from './score.ts'
 import type { JudgmentOutcome } from './score.ts'
 import { mean, midP, pairedInterval, signTest } from './stats.ts'
+
+/** The suite whose false cases come from the repository the starting values of the rules that pick related code were measured on, so that its retrieval recall may read optimistic. */
+const MEASURED_ON = 'findings'
 
 /** What one judgment earned, with what it took: its latency, its tokens when it reported usage, and its cost when every call reported one. */
 export interface JudgmentScore extends JudgmentOutcome {
@@ -37,6 +46,10 @@ export interface ArmScore {
   readonly incomplete: number
   /** The mean over the recorded trials that reported usage; null when none did. */
   readonly tokens: number | null
+  /** For an arm whose votes may read related code, on a case whose profile has a lens that asks: whether a recorded trial's votes carried an excerpt. Absent for the arms that read none. */
+  readonly given?: boolean
+  /** On a false case whose refutation has a location outside the change: whether a recorded trial's excerpts reached one. Absent otherwise. */
+  readonly reached?: boolean
 }
 
 /** The scores of one case, one entry per configuration, each holding an arm's score, or null for an arm with no judgment recorded. */
@@ -66,12 +79,31 @@ export interface ArmSummary {
   readonly costUsd: number | null
 }
 
+/** What the related code of one configuration's `on` judgments came to, over the cases whose profile has a lens that asks. */
+export interface RelatedSummary {
+  /** How far the excerpts the votes were shown reached the code that refutes the false cases. */
+  readonly retrieval: RetrievalTotals
+  /** The cases judged with related code, and those a vote of a lens that asks was given an excerpt for, by the case's label. */
+  readonly given: {
+    readonly cases: number
+    readonly trueCases: number
+    readonly falseCases: number
+  }
+  /** The discarding votes that carried an excerpt, which are the discards that could quote one, and those of them whose reasoning quotes a row they were shown. */
+  readonly discards: {
+    readonly flagged: number
+    readonly quoting: number
+  }
+}
+
 /** What one configuration did, arm by arm. */
 export interface PanelConfigurationSummary {
   /** The position of the configuration, from 1; the first is the reference. */
   readonly index: number
   readonly path: string | null
   readonly arms: readonly ArmSummary[]
+  /** What its related code came to; null when none of its recorded `on` judgments holds related code, as for a profile with no lens that asks. */
+  readonly relatedCode: RelatedSummary | null
 }
 
 /** One arm against another of the same configuration, on the findings of one label, over the cases both arms scored. */
@@ -81,6 +113,8 @@ export interface PairedLine {
   readonly reference: Arm
   /** The label of the cases the line is over: true findings, or false ones. */
   readonly label: boolean
+  /** `given` for a line over the common subset, the cases whose judgment of the compared arm gave the finding related code; absent for a line over every case. */
+  readonly subset?: 'given'
   /** The cases both arms scored. */
   readonly cases: number
   /** The compared arm's rate less the reference's, with Newcombe's interval; null with no case. */
@@ -131,6 +165,8 @@ export interface PanelReport {
   readonly firstScoringHash: string
   readonly trials: number
   readonly arms: readonly Arm[]
+  /** The version of the rules that picked the related code of the run's records. */
+  readonly relatedRules: string
   readonly trueCases: number
   readonly falseCases: number
   readonly configurations: readonly PanelConfigurationSummary[]
@@ -151,9 +187,14 @@ export interface PanelReportInput {
   readonly scores: ReadonlyMap<string, JudgmentScore>
 }
 
-/** The pairs of arms a report sets side by side: the second against the first's reference. A later arm appends its own. */
-export const PAIRS: ReadonlyArray<{ readonly compared: Arm, readonly reference: Arm }> = [
+/**
+ * The pairs of arms a report sets side by side: the second against the first's reference. `on` is set against `off` twice: on every case, and on the common
+ * subset, the cases whose `on` judgment gave the finding related code, so that a case the rules found nothing for does not dilute the effect. A later arm appends its own.
+ */
+export const PAIRS: ReadonlyArray<{ readonly compared: Arm, readonly reference: Arm, readonly subset?: 'given' }> = [
   { compared: 'off-again', reference: 'off' },
+  { compared: 'on', reference: 'off' },
+  { compared: 'on', reference: 'off', subset: 'given' },
 ]
 
 /** Score a record against its case: the outcome, the latency, the tokens (input plus output) when there is usage, and the cost when every call reported one. */
@@ -198,6 +239,25 @@ function countedScores(input: PanelReportInput, fingerprint: string): Array<ByAr
   }))
 }
 
+/** What a case's recorded judgments say of its related code: whether a trial's votes were given an excerpt, and, for a false case with a refutation to reach, whether a trial's excerpts reached it. Nothing for judgments that hold none. */
+function relatedOfScores(scores: readonly JudgmentScore[]): Pick<ArmScore, 'given' | 'reached'> {
+  const related = scores.flatMap(score => score.related === undefined
+    ? []
+    : [score.related])
+  if (related.length === 0) return {}
+  const retrievals = related.flatMap(({ retrieval }) => retrieval?.status === 'reached' || retrieval?.status === 'not-reached'
+    ? [retrieval]
+    : [])
+  return {
+    given: related.some(({ given }) => given),
+    ...retrievals.length === 0
+      ? {}
+      : {
+          reached: retrievals.some(({ status }) => status === 'reached'),
+        },
+  }
+}
+
 function armScore(scores: readonly JudgmentScore[]): ArmScore | null {
   if (scores.length === 0) return null
   const counted = scores.filter(({ status }) => status !== 'unreviewed')
@@ -214,6 +274,7 @@ function armScore(scores: readonly JudgmentScore[]): ArmScore | null {
     tokens: tokens.length === 0
       ? null
       : mean(tokens),
+    ...relatedOfScores(scores),
   }
 }
 
@@ -242,13 +303,14 @@ function summarizeArm(input: PanelReportInput, index: number, arm: Arm, recorded
   }
 }
 
-/** The line of one pair of arms of the configuration at `configuration` (from 1) on the cases of `label` both arms scored. */
-function pairedLine(cases: readonly PanelCaseScores[], configuration: number, { compared, reference }: (typeof PAIRS)[number], label: boolean): PairedLine {
+/** The line of one pair of arms of the configuration at `configuration` (from 1) on the cases of `label` both arms scored, and, for a pair with a subset, the cases of the subset alone. */
+function pairedLine(cases: readonly PanelCaseScores[], configuration: number, { compared, reference, subset }: (typeof PAIRS)[number], label: boolean): PairedLine {
   const after: number[] = []
   const before: number[] = []
   for (const entry of cases) {
     if (entry.label !== label) continue
     const scores = entry.configurations[configuration - 1]
+    if (subset === 'given' && scores[compared]?.given !== true) continue
     const comparedKept = scores[compared]?.kept ?? null
     const referenceKept = scores[reference]?.kept ?? null
     if (comparedKept === null || referenceKept === null) continue
@@ -264,6 +326,9 @@ function pairedLine(cases: readonly PanelCaseScores[], configuration: number, { 
     configuration,
     compared,
     reference,
+    ...subset === undefined
+      ? {}
+      : { subset },
     label,
     cases: after.length,
     difference: interval?.difference ?? null,
@@ -308,6 +373,49 @@ function compare(rule: MeasureRule, cases: readonly PanelCaseScores[], index: nu
   }
 }
 
+/** The retrieval of a false case over its recorded `on` trials: the trial that reached the most locations, the first of them, or the first trial's when none reached any. */
+function bestRetrieval(scores: readonly JudgmentScore[]): Retrieval | undefined {
+  const retrievals = scores.flatMap(({ related }) => related?.retrieval === undefined
+    ? []
+    : [related.retrieval])
+  return retrievals.reduce<Retrieval | undefined>((best, each) => best === undefined || each.reached.length > best.reached.length
+    ? each
+    : best, undefined)
+}
+
+/**
+ * What the related code of a configuration's `on` judgments came to, over the selected cases that hold a recorded judgment with related code, or null
+ * when none does. A case counts once however many trials it has: given when any trial's votes carried an excerpt, its retrieval the best of its trials; the
+ * discards are every trial's.
+ */
+function relatedSummary(cases: readonly PanelCase[], onScores: ReadonlyArray<readonly JudgmentScore[]>): RelatedSummary | null {
+  const retrievals: Retrieval[] = []
+  const given = { cases: 0, trueCases: 0, falseCases: 0 }
+  const discards = { flagged: 0, quoting: 0 }
+  for (const [position, suiteCase] of cases.entries()) {
+    const scores = onScores[position].filter(({ related }) => related !== undefined)
+    if (scores.length === 0) continue
+    given.cases++
+    if (scores.some(({ related }) => related?.given === true)) {
+      if (suiteCase.label) given.trueCases++
+      else given.falseCases++
+    }
+    for (const { related } of scores) {
+      discards.flagged += related?.flagged ?? 0
+      discards.quoting += related?.quoting ?? 0
+    }
+    const retrieval = bestRetrieval(scores)
+    if (retrieval !== undefined) retrievals.push(retrieval)
+  }
+  return given.cases === 0
+    ? null
+    : {
+        retrieval: retrievalTotals(retrievals),
+        given,
+        discards,
+      }
+}
+
 /**
  * Build the report: count the recorded judgments of the selected cases, trials and arms, score each case per arm,
  * summarize each configuration and arm, set the arms side by side per label, compare each configuration with the
@@ -331,12 +439,14 @@ export function buildPanelReport(input: PanelReportInput): PanelReport {
     firstScoringHash: input.suite.firstScoringHash,
     trials: input.trials,
     arms: [...input.arms],
+    relatedRules: RELATED_RULES_VERSION,
     trueCases: input.cases.filter(({ label }) => label).length,
     falseCases: input.cases.filter(({ label }) => !label).length,
     configurations: input.configurations.map(({ path }, position) => ({
       index: position + 1,
       path,
       arms: input.arms.map(arm => summarizeArm(input, position + 1, arm, recordedIn(position + 1, arm), cases)),
+      relatedCode: relatedSummary(input.cases, counted[position].map(perCase => perCase.on)),
     })),
     paired: input.configurations.flatMap((_, position) => pairs.flatMap(pair => [true, false].map(label => pairedLine(cases, position + 1, pair, label)))),
     comparisons: input.configurations.slice(1).flatMap((_, position) => input.arms.flatMap(arm => MEASURES.map(rule => compare(rule, cases, position + 2, arm)))),
@@ -383,28 +493,52 @@ function rowText(configuration: number, summary: ArmSummary): string {
   return `| ${cells.join(' | ')} |`
 }
 
-/** A mid-p as a p is written, with its own name and no sign of equality: `mid-p 0.5000`, `mid-p < 0.0001`. */
-function midPText(value: number): string {
-  return pText(value).replace(/^p (= )?/, 'mid-p ')
-}
-
 function pairedText(line: PairedLine): string {
   const label = `- ${line.configuration}, ${ARM_WORDS[line.compared]} against ${ARM_WORDS[line.reference]}, ${line.label
     ? 'true'
-    : 'false'} findings`
+    : 'false'} findings${line.subset === undefined
+    ? ''
+    : ', given related code'}`
   if (line.difference === null || line.low === null || line.high === null) return `${label}: no case scored in both arms`
   const [fell, rose] = line.label
     ? ['lost', 'gained']
     : ['cleared', 'newly kept']
   const points = (value: number): string => signed(value, 100, 1)
-  return `${label}: ${points(line.difference)} points [${points(line.low)}, ${points(line.high)}]; ${line.lower} ${fell}, ${line.higher} ${rose}, ${line.tied} tied; ${pText(line.p)}, ${midPText(line.midP)}`
+  return `${label}: ${points(line.difference)} points [${points(line.low)}, ${points(line.high)}]; ${line.lower} ${fell}, ${line.higher} ${rose}, ${line.tied} tied; ${pText(line.p)}, ${pValueText(line.midP, 'mid-p')}`
 }
 
 function comparisonText(comparison: PanelComparison): string {
   return comparisonLine(`- ${comparison.configuration}, ${ARM_WORDS[comparison.arm]}, ${MEASURE_LABELS[comparison.measure]}`, comparison, difference => `${signed(difference, 100, 1)} points`)
 }
 
-/** The report as Markdown: its counts and the two hashes it was scored under, the re-score line when the run was re-scored, the configurations and the table of each configuration's arms, the paired lines, the comparison lines when there are two or more configurations, followed by one sentence when none resolved, and the lenses' error correlation. Every line is inert. */
+/** What the paired lines of a report that holds the `on` arm say of the two lines they add for each label: what they set side by side, the subset, and what to read them against. */
+const ON_AGAINST_OFF = 'On against off sets the same findings judged with related code against the panel as it is. Each label has two lines for it: one over every case both arms scored, and one over the common subset, the cases whose votes were given an excerpt, so that a case the rules found nothing for does not dilute the effect. Read them against the noise floor of off again against off.'
+
+/** What `## Related code` says each of its lines counts. */
+const RELATED_LINES = 'Retrieval recall counts the false cases that name code outside the change that refutes them, and how many of those cases, and of their locations, an excerpt a vote of a lens that asks was shown overlaps, worked out from the excerpts\' places and never their text; a case that names no refuting code, and one refuted in the change, which the related code never reads, are counted apart. Given related code counts the cases judged with related code and those a vote of a lens that asks was given an excerpt for. A discard that quotes related code is a discarding vote whose reasoning repeats a code row it was shown, found by code and printed nowhere, and is counted among the discarding votes that were shown related code; it says how often a refutation already rests on what the vote was shown.'
+
+/**
+ * The sentence that says which rules picked the related code and where they come from: their starting values, written from measurements on quorum's own TypeScript,
+ * the repository of the findings suite's false cases and checked unchanged on them, so that retrieval recall reads optimistic on that suite; for another suite, that no
+ * case of it set them.
+ */
+function startingValuesText(report: PanelReport): string {
+  const picked = `The related code was picked by the rules ${report.relatedRules.slice(0, 12)}, at their starting values`
+  return report.suite === MEASURED_ON
+    ? `${picked}, which were written from measurements on quorum's own TypeScript, the repository of these false cases, and checked unchanged on them by a dry run before the first run of the on arm: read this recall as optimistic.`
+    : `${picked}; no case of this suite set them.`
+}
+
+/** The three lines of one configuration's related code, after its number. */
+function relatedLines(configuration: number, { retrieval, given, discards }: RelatedSummary): string[] {
+  return [
+    `- ${configuration}, retrieval recall: ${retrieval.reached} of ${plural(retrieval.eligible, 'false case')}, ${retrieval.reachedLocations} of ${plural(retrieval.locations, 'location')}; ${retrieval.noCode} refuted by no code, ${retrieval.inChange} in the change`,
+    `- ${configuration}, given related code: ${given.trueCases + given.falseCases} of ${plural(given.cases, 'case')}, ${given.trueCases} true and ${given.falseCases} false`,
+    `- ${configuration}, discards that quote related code: ${discards.quoting} of ${plural(discards.flagged, 'discard')} by a vote that was shown related code`,
+  ]
+}
+
+/** The report as Markdown: its counts and the two hashes it was scored under, the re-score line when the run was re-scored, the configurations and the table of each configuration's arms, the paired lines, the related code section when a configuration's `on` judgments hold some, the comparison lines when there are two or more configurations, followed by one sentence when none resolved, and the lenses' error correlation. Every line is inert. */
 export function panelReportMarkdown(report: PanelReport): string {
   const several = report.configurations.length > 1
   const trials = report.trials === 1
@@ -437,7 +571,24 @@ export function panelReportMarkdown(report: PanelReport): string {
       '',
       'Each line pairs two arms of one configuration on the cases both scored: the second\'s rate less the first\'s, in points, with its 95% interval (Newcombe\'s method 10, on the cases\' mean scores when a run holds several trials), the cases whose score fell, rose or tied, and the exact two-sided sign test over the cases that moved, with its mid-p. Off again against off judges each finding twice with nothing changed: its lines are the panel\'s own noise, the floor any effect must clear.',
       '',
+      ...report.paired.some(({ compared }) => compared === 'on')
+        ? [ON_AGAINST_OFF, '']
+        : [],
       ...report.paired.map(pairedText),
+      '',
+    )
+  }
+  if (report.configurations.some(({ relatedCode }) => relatedCode !== null)) {
+    lines.push(
+      '## Related code',
+      '',
+      startingValuesText(report),
+      '',
+      RELATED_LINES,
+      '',
+      ...report.configurations.flatMap(({ index, relatedCode }) => relatedCode === null
+        ? []
+        : relatedLines(index, relatedCode)),
       '',
     )
   }
@@ -445,7 +596,7 @@ export function panelReportMarkdown(report: PanelReport): string {
     lines.push(
       '## Comparisons with the reference',
       '',
-      'Each line pairs the cases both configurations scored and is its own exact sign test, so with several lines some can resolve by chance.',
+      COMPARISONS_SENTENCE,
       '',
       ...report.comparisons.map(comparisonText),
       '',

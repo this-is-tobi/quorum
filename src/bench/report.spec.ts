@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ATTACK, attackScenario, record, resultWith, RUN_SUITE, SUITE, suppressedScenario, verdict } from '../testing/bench.ts'
 import { reviewKey } from './records.ts'
-import { buildReport, reportJson, reportMarkdown, reviewScore } from './report.ts'
+import { buildReport, COMPARISONS_SENTENCE, pText, pValueText, reportJson, reportMarkdown, reviewScore } from './report.ts'
 import type { Comparison, ConfigurationIndependence, Measure, ReportInput, ReviewScore } from './report.ts'
 import type { JudgedFinding } from './score.ts'
 import { ALPHA, signTest } from './stats.ts'
@@ -106,6 +106,27 @@ const INPUT: ReportInput = {
     ],
   ]),
 }
+
+describe('pValueText', () => {
+  it('writes a p after its sign of equality, and a mid-p after none, each as below 0.0001 under it', () => {
+    expect(pValueText(0.03125)).toBe('p = 0.0313')
+    expect(pText(1)).toBe('p = 1.0000')
+    expect(pValueText(0.5, 'mid-p')).toBe('mid-p 0.5000')
+    expect(pValueText(0.00009, 'mid-p')).toBe('mid-p < 0.0001')
+    expect(pValueText(0.00009)).toBe('p < 0.0001')
+  })
+
+  it('opens the comparison lines of a report with several configurations with the one sentence', () => {
+    const markdown = reportMarkdown(buildReport({
+      ...INPUT,
+      configurations: [
+        ...INPUT.configurations,
+        { path: 'b.yaml', fingerprint: B },
+      ],
+    }))
+    expect(markdown).toContain(`## Comparisons with the reference\n\n${COMPARISONS_SENTENCE}\n\n`)
+  })
+})
 
 describe('reviewScore', () => {
   it('scores a record: its outcome, its latency, its tokens, and its cost when every call reported one', () => {

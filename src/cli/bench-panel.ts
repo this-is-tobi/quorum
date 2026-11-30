@@ -16,6 +16,8 @@ import type { JudgmentScore } from '../bench/panel-report.ts'
 import { judgmentKey, parseJudgment } from '../bench/records.ts'
 import type { JudgmentRecord } from '../bench/records.ts'
 import { plural, reportJson } from '../bench/report.ts'
+import { dryRunRetrieval, retrievalTotals } from '../bench/retrieval.ts'
+import type { CaseRetrieval, RetrievalTotals } from '../bench/retrieval.ts'
 import { REPORT_JSON, REPORT_MARKDOWN } from '../bench/run-dir.ts'
 import type { ReadSizes } from '../bench/run-dir.ts'
 import { planJudgments, runJudgments } from '../bench/runner.ts'
@@ -24,8 +26,10 @@ import { writeAtomic } from '../config/load.ts'
 import { configPath } from '../config/schema.ts'
 import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
+import type { RelatedCode } from '../core/types.ts'
 import { VERSION } from '../core/version.ts'
-import { durationText } from '../report/lines.ts'
+import type { Location } from '../bench/suite.ts'
+import { durationText, pathText, relatedLeftOutWords, relatedReasonWords, relatedWords } from '../report/lines.ts'
 import { checkRun, configurationLabel, DEFAULT_CONFIGURATION, loadConfigurations, readRunScores, runSteps, selectCases, UNKNOWN_CASE, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
 import type { BenchOptions, DuplicateWords, LoadedConfiguration, RunCheck } from './bench-run.ts'
 import { openClones } from './clones.ts'
@@ -168,8 +172,9 @@ function planLines(plan: {
   readonly toRun: number
   readonly again: number
   readonly jobs: number
+  readonly retrieval: readonly string[]
 }): string[] {
-  const { checked: { suite, selected, loaded, clones, read, run: { directory, runFile } }, trials, planned, recorded, toRun, again, jobs } = plan
+  const { checked: { suite, selected, loaded, clones, read, run: { directory, runFile } }, trials, planned, recorded, toRun, again, jobs, retrieval } = plan
   const trueCases = selected.filter(({ label }) => label).length
   return [
     `Suite ${suite.name} (a panel suite): ${selected.length} of ${suite.cases.length} cases, ${plural(trueCases, 'true finding')} and ${plural(selected.length - trueCases, 'false one')}`,
@@ -189,7 +194,58 @@ function planLines(plan: {
     ...runFile.suite.scoringHash !== runFile.suite.firstScoringHash
       ? [RESCORED_LINE]
       : [],
+    ...retrieval,
     `Run directory: ${directory}`,
+  ]
+}
+
+/** A location as a line writes it: its file as a column, then its lines. */
+function placeWords({ file, start, end }: Location): string {
+  return `${pathText(file)}:${start}-${end}`
+}
+
+/** What a configuration's retrieval recall comes to, after its label: the false cases and the locations reached, and the cases counted apart. */
+function totalsWords({ eligible, reached, locations, reachedLocations, noCode, inChange }: RetrievalTotals): string {
+  return `${reached} of ${plural(eligible, 'false case')} reached, ${reachedLocations} of ${plural(locations, 'location')}; ${noCode} refuted by no code, ${inChange} in the change`
+}
+
+/**
+ * One case's line of the dry run, under its configuration's: `reached` with the refuting places an excerpt overlaps, or `not reached`, and, for both, every
+ * excerpt a vote would be shown, each with its place and what it answers, a caller as well as a definition, then `left out` with the counts the rules left
+ * out beside them when there are any, or `nothing` with the reasons the rules gave, so that the tuning can read from the second part whether the callers land on
+ * calls, and from the third what the caps and the room cut.
+ */
+function caseWords({ id, status, reached, code }: CaseRetrieval & { readonly code: RelatedCode }): string {
+  const left = relatedLeftOutWords(code)
+  const shown = code.excerpts.length === 0
+    ? `nothing (${relatedReasonWords(code)})`
+    : `${relatedWords(code, [], pathText)}${left === undefined
+      ? ''
+      : `; left out ${left}`}`
+  return status === 'reached'
+    ? `    ${id}: reached ${reached.map(placeWords).join(', ')}; shown ${shown}`
+    : `    ${id}: not reached; shown ${shown}`
+}
+
+/**
+ * The lines of the plan that say how far the related code reaches the code that refutes each false case, worked out with no model for each configuration under
+ * its own budgets: a header, and for each configuration one line with its label, and, with `perCase`, one line for each case that can be reached under it. None
+ * when no selected case can be reached under any configuration, and for a run that read no clone.
+ */
+async function retrievalLines(io: CliIO, checked: Checked, perCase: boolean): Promise<string[]> {
+  const { selected, loaded, read } = checked
+  const found = await dryRunRetrieval(selected, read.changes, loaded.map(({ config, quorum }) => ({ config, quorum })), io.signal)
+  const totals = found.map(retrievalTotals)
+  if (totals.every(({ eligible }) => eligible === 0)) return []
+  return [
+    'Retrieval recall, with no model, at each configuration\'s budgets:',
+    ...loaded.flatMap(({ path }, index) => [
+      `  ${configurationLabel(index, path)}: ${totalsWords(totals[index])}`,
+      // The cases whose related code was worked out, which are the ones that can be reached.
+      ...perCase
+        ? found[index].filter((entry): entry is CaseRetrieval & { readonly code: RelatedCode } => entry.code !== undefined).map(caseWords)
+        : [],
+    ]),
   ]
 }
 
@@ -304,6 +360,9 @@ export async function benchPanel(io: CliIO, options: BenchOptions, suite: PanelS
   const { scores, records } = await readScores(io, checked)
 
   const trials = options.trials ?? suite.trials ?? 1
+  const retrieval = options.reportOnly
+    ? []
+    : await retrievalLines(io, checked, options.dryRun)
   const planned = planJudgments({
     trials,
     cases: selected.map(({ id }) => id),
@@ -329,6 +388,7 @@ export async function benchPanel(io: CliIO, options: BenchOptions, suite: PanelS
       toRun: toRun.length,
       again: toRun.filter(judgment => scoreOf(judgment) !== undefined).length,
       jobs: options.jobs,
+      retrieval,
     }),
     dryRun: 'Dry run: no judgment was run, and nothing was written.',
     noun: 'judgment',

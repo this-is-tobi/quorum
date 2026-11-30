@@ -451,12 +451,15 @@ function opensCall(text: string, from: number): boolean {
 /**
  * Whether a hit's row calls `name` rather than only holds it: the name as a whole identifier, outside the row's literals and comments, followed
  * by spaces and `(`, or by a generic argument list and then `(`. `store.name(key)` and `name<T>(key)` are call-shaped; `names.push(name)`, a
- * reference, an import list's `  name,` and a comparison are not.
+ * reference, an import list's `  name,` and a comparison are not. A row over `MAX_ROW_LENGTH` is read as none, as the table reads it as no definition and
+ * no import, since a reader of a program's own may answer one the reader of quorum's repository would have dropped, and a long run of the name and an
+ * angle bracket would cost time quadratic in its length.
  */
 function callShaped(hit: RelatedHit, name: string): boolean {
   const language = languageOf(hit.path)
-  if (language === undefined) return false
-  const code = blanked(hitRow(hit), language)
+  const row = hitRow(hit)
+  if (language === undefined || row.length > MAX_ROW_LENGTH) return false
+  const code = blanked(row, language)
   for (let at = code.indexOf(name); at !== -1; at = code.indexOf(name, at + 1)) {
     const before = codePointBefore(code, at)
     if (before !== undefined && (/[\w$]/.test(before) || goesOnPastAscii(before))) continue

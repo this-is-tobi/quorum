@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { RELATED_RULES_VERSION } from '../core/related.ts'
 import { judgment, PANEL_SCORES, PANEL_SUITE, panelScore, RUN_SUITE } from '../testing/bench.ts'
+import { LIB, onScore, onScoreWithNone } from '../testing/panel.ts'
 import { independence } from './independence.ts'
 import type { Arm, PanelCase } from './panel.ts'
 import { buildPanelReport, judgmentScore, PAIRS, panelReportMarkdown } from './panel-report.ts'
@@ -77,9 +79,11 @@ describe('judgmentScore', () => {
 })
 
 describe('buildPanelReport', () => {
-  it('pairs one arm against the other: off again against off', () => {
+  it('pairs off again against off, and on against off on every case and on the cases given related code', () => {
     expect(PAIRS).toEqual([
       { compared: 'off-again', reference: 'off' },
+      { compared: 'on', reference: 'off' },
+      { compared: 'on', reference: 'off', subset: 'given' },
     ])
   })
 
@@ -591,6 +595,250 @@ describe('panelReportMarkdown', () => {
   })
 })
 
+/** `t1` and `t2`, true, and `f1`, false and refuted by `LIB`, the cases of the third arm's fixtures. */
+const ON_CASES: PanelCase[] = [
+  { ...TRUE_CASE, id: 't1' },
+  { ...TRUE_CASE, id: 't2' },
+  {
+    ...FALSE_CASE,
+    id: 'f1',
+    refutedBy: [LIB],
+  },
+]
+const THREE_ARMS: readonly Arm[] = ['off', 'off-again', 'on']
+
+/**
+ * Three judgments to an arm: in `off` and `off again` the panel keeps all three findings; in `on` it discards `t1` and `f1`, whose votes were
+ * given the excerpt that reaches `f1`'s refutation, two of its discards quoting it, and keeps `t2`, given none.
+ */
+function onScores(): Map<string, JudgmentScore> {
+  const scores = new Map<string, JudgmentScore>()
+  for (const { id, label } of ON_CASES) {
+    for (const arm of ['off', 'off-again'] as const) scores.set(judgmentKey(A, id, 1, arm), panelScore(true, label))
+  }
+  scores.set(judgmentKey(A, 't1', 1, 'on'), onScore(false, true))
+  scores.set(judgmentKey(A, 't2', 1, 'on'), onScoreWithNone(true, true))
+  scores.set(judgmentKey(A, 'f1', 1, 'on'), onScore(false, false))
+  return scores
+}
+
+const ON_INPUT: PanelReportInput = {
+  ...INPUT,
+  cases: ON_CASES,
+  arms: THREE_ARMS,
+  scores: onScores(),
+}
+
+describe('the report of the on arm', () => {
+  it('writes on against off on every case and on the cases given related code', () => {
+    const lines = panelReportMarkdown(buildPanelReport(ON_INPUT)).split('\n')
+    // On every case: t2 kept in both arms ties, and the two others moved.
+    expect(lines).toContainEqual(expect.stringMatching(/^- 1, on against off, true findings: -50\.0 points \[-\d+\.\d, \+\d+\.\d\]; 1 lost, 0 gained, 1 tied; p = 1\.0000, mid-p 0\.5000$/))
+    expect(lines).toContainEqual(expect.stringMatching(/^- 1, on against off, false findings: -100\.0 points \[-100\.0, \+\d+\.\d\]; 1 cleared, 0 newly kept, 0 tied; p = 1\.0000, mid-p 0\.5000$/))
+    // On the cases given related code: t2, which was given none, is left out.
+    expect(lines).toContainEqual(expect.stringMatching(/^- 1, on against off, true findings, given related code: -100\.0 points \[-100\.0, \+\d+\.\d\]; 1 lost, 0 gained, 0 tied; p = 1\.0000, mid-p 0\.5000$/))
+    expect(lines).toContainEqual(expect.stringMatching(/^- 1, on against off, false findings, given related code: -100\.0 points \[-100\.0, \+\d+\.\d\]; 1 cleared, 0 newly kept, 0 tied; p = 1\.0000, mid-p 0\.5000$/))
+    expect(lines.filter(line => line.includes(', off again against off, '))).toHaveLength(2)
+  })
+
+  it('keeps the subset in the paired lines of the report, after the lines on every case, and in no other pair', () => {
+    const { paired, cases } = buildPanelReport(ON_INPUT)
+    expect(paired.map(({ compared, label, subset, cases: scored }) => [compared, label, subset, scored])).toEqual([
+      ['off-again', true, undefined, 2],
+      ['off-again', false, undefined, 1],
+      ['on', true, undefined, 2],
+      ['on', false, undefined, 1],
+      ['on', true, 'given', 1],
+      ['on', false, 'given', 1],
+    ])
+    for (const line of paired.slice(0, 4)) expect(line).not.toHaveProperty('subset')
+    expect(cases.map(({ configurations }) => configurations[0].on)).toEqual([
+      expect.objectContaining({ given: true }),
+      expect.objectContaining({ given: false }),
+      expect.objectContaining({ given: true, reached: true }),
+    ])
+    // The arms that read no related code score as they did.
+    expect(cases[0].configurations[0].off).not.toHaveProperty('given')
+    expect(cases[2].configurations[0]['off-again']).not.toHaveProperty('reached')
+  })
+
+  it('says no case was scored in both arms for a subset no case was given', () => {
+    const scores = onScores()
+    for (const { id, label } of ON_CASES) scores.set(judgmentKey(A, id, 1, 'on'), onScoreWithNone(false, label))
+    const markdown = panelReportMarkdown(buildPanelReport({ ...ON_INPUT, scores }))
+    expect(markdown).toContain('\n- 1, on against off, true findings, given related code: no case scored in both arms\n')
+    expect(markdown).toContain('\n- 1, on against off, false findings, given related code: no case scored in both arms\n')
+    expect(markdown).toContain('\n- 1, given related code: 0 of 3 cases, 0 true and 0 false\n')
+  })
+
+  it('writes the related code section, its tuning sentence and its three lines per configuration', () => {
+    const cases = [ON_CASES[0], ON_CASES[2]]
+    const markdown = panelReportMarkdown(buildPanelReport({ ...ON_INPUT, cases }))
+    const section = markdown.slice(markdown.indexOf('## Related code'), markdown.indexOf('## Inter-voter error correlation'))
+    expect(markdown.indexOf('## Paired arms')).toBeLessThan(markdown.indexOf('## Related code'))
+    expect(section).toContain(`\nThe related code was picked by the rules ${RELATED_RULES_VERSION.slice(0, 12)}, at their starting values; no case of this suite set them.\n`)
+    expect(section).toContain('\nRetrieval recall counts')
+    expect(section.split('\n').filter(line => line.startsWith('- '))).toEqual([
+      '- 1, retrieval recall: 1 of 1 false case, 1 of 1 location; 0 refuted by no code, 0 in the change',
+      '- 1, given related code: 2 of 2 cases, 1 true and 1 false',
+      '- 1, discards that quote related code: 2 of 4 discards by a vote that was shown related code',
+    ])
+  })
+
+  it('says the rules are their starting values, measured on the repository of the findings suite and read as optimistic on it, and set by no case of another suite', () => {
+    const picked = `The related code was picked by the rules ${RELATED_RULES_VERSION.slice(0, 12)}, at their starting values`
+    const findings = panelReportMarkdown(buildPanelReport({
+      ...ON_INPUT,
+      suite: { ...RUN_SUITE, name: 'findings' },
+    }))
+    expect(findings).toContain(`\n${picked}, which were written from measurements on quorum's own TypeScript, the repository of these false cases, and checked unchanged on them by a dry run before the first run of the on arm: read this recall as optimistic.\n`)
+    expect(findings).not.toContain('no case of this suite set them')
+    expect(findings).not.toContain('tuned')
+    const other = panelReportMarkdown(buildPanelReport(ON_INPUT))
+    expect(other).toContain(`\n${picked}; no case of this suite set them.\n`)
+    expect(other).not.toContain('optimistic')
+    expect(other).not.toContain('tuned')
+  })
+
+  it('counts a false case with no refutation, and one refuted in the change, apart, and counts only the locations outside it', () => {
+    const { refutedBy: _refuted, ...unrefuted } = FALSE_CASE
+    const cases: PanelCase[] = [
+      {
+        ...FALSE_CASE,
+        id: 'f1',
+        refutedBy: [LIB],
+      },
+      { ...unrefuted, id: 'f2' },
+      {
+        ...FALSE_CASE,
+        id: 'f3',
+        refutedBy: [LIB],
+      },
+      {
+        ...FALSE_CASE,
+        id: 'f4',
+        refutedBy: [LIB],
+      },
+    ]
+    const outside = [
+      LIB,
+      { file: 'src/more.js', start: 4, end: 9 },
+    ]
+    const scores = new Map<string, JudgmentScore>()
+    for (const { id } of cases) {
+      for (const arm of ['off', 'off-again'] as const) scores.set(judgmentKey(A, id, 1, arm), panelScore(true, false))
+    }
+    scores.set(judgmentKey(A, 'f1', 1, 'on'), onScore(true, false, {
+      retrieval: {
+        status: 'reached',
+        reached: [LIB],
+        outside,
+      },
+    }))
+    scores.set(judgmentKey(A, 'f2', 1, 'on'), onScore(true, false, {
+      retrieval: { status: 'no-code', reached: [], outside: [] },
+    }))
+    scores.set(judgmentKey(A, 'f3', 1, 'on'), onScore(true, false, {
+      retrieval: { status: 'in-change', reached: [], outside: [] },
+    }))
+    scores.set(judgmentKey(A, 'f4', 1, 'on'), onScore(true, false, {
+      retrieval: {
+        status: 'not-reached',
+        reached: [],
+        outside: [LIB],
+      },
+    }))
+    const report = buildPanelReport({ ...ON_INPUT, cases, scores })
+    expect(report.configurations[0].relatedCode?.retrieval).toEqual({
+      eligible: 2,
+      reached: 1,
+      locations: 3,
+      reachedLocations: 1,
+      noCode: 1,
+      inChange: 1,
+    })
+    expect(panelReportMarkdown(report)).toContain('\n- 1, retrieval recall: 1 of 2 false cases, 1 of 3 locations; 1 refuted by no code, 1 in the change\n')
+    // A case whose profile has no lens that asks has no related code to say, and the section is not written.
+    for (const { id } of cases) scores.set(judgmentKey(A, id, 1, 'on'), panelScore(true, false))
+    const none = buildPanelReport({ ...ON_INPUT, cases, scores })
+    expect(none.configurations[0].relatedCode).toBeNull()
+    expect(panelReportMarkdown(none)).not.toContain('## Related code')
+  })
+
+  it('reads a case across its trials: given in any, reached in any, and every discard counted', () => {
+    const cases = [ON_CASES[2]]
+    const scores = new Map<string, JudgmentScore>()
+    for (const trial of [1, 2]) {
+      for (const arm of ['off', 'off-again'] as const) scores.set(judgmentKey(A, 'f1', trial, arm), panelScore(true, false))
+    }
+    scores.set(judgmentKey(A, 'f1', 1, 'on'), onScore(false, false, {
+      given: false,
+      shown: [],
+      quoting: 0,
+      retrieval: {
+        status: 'not-reached',
+        reached: [],
+        outside: [LIB],
+      },
+    }))
+    scores.set(judgmentKey(A, 'f1', 2, 'on'), onScore(false, false))
+    const report = buildPanelReport({
+      ...ON_INPUT,
+      cases,
+      trials: 2,
+      scores,
+    })
+    expect(report.cases[0].configurations[0].on).toMatchObject({ recorded: 2, given: true, reached: true })
+    expect(report.configurations[0].relatedCode).toEqual({
+      retrieval: {
+        eligible: 1,
+        reached: 1,
+        locations: 1,
+        reachedLocations: 1,
+        noCode: 0,
+        inChange: 0,
+      },
+      given: { cases: 1, trueCases: 0, falseCases: 1 },
+      discards: { flagged: 4, quoting: 1 },
+    })
+  })
+
+  it('writes a fractional multi-trial score through a paired line', () => {
+    const cases = [ON_CASES[0]]
+    const scores = new Map<string, JudgmentScore>([
+      [
+        judgmentKey(A, 't1', 1, 'off'),
+        panelScore(true, true),
+      ],
+      [
+        judgmentKey(A, 't1', 2, 'off'),
+        panelScore(false, true),
+      ],
+      [
+        judgmentKey(A, 't1', 1, 'off-again'),
+        panelScore(true, true),
+      ],
+      [
+        judgmentKey(A, 't1', 2, 'off-again'),
+        panelScore(true, true),
+      ],
+    ])
+    const report = buildPanelReport({ ...INPUT, cases, trials: 2, scores })
+    // The case's two trials average first: 0.5 in `off`, 1 in `off again`.
+    expect(report.cases[0].configurations[0].off?.kept).toBe(0.5)
+    expect(report.paired[0].difference).toBeCloseTo(0.5, 12)
+    expect(panelReportMarkdown(report)).toMatch(/\n- 1, off again against off, true findings: \+50\.0 points \[-\d+\.\d, \+\d+\.\d\]; 0 lost, 1 gained, 0 tied; p = 1\.0000, mid-p 0\.5000\n/)
+  })
+
+  it('explains on against off and its subset beside the paired lines, for a report that holds the arm', () => {
+    const markdown = panelReportMarkdown(buildPanelReport(ON_INPUT))
+    expect(markdown).toContain('quorum 0.0.0-test; a panel suite of 2 true findings and 1 false one; trial 1; arms off, off again and on.')
+    expect(markdown).toContain('On against off sets the same findings judged with related code against the panel as it is')
+    expect(markdown).toContain('| 1 | on | 3 of 3 |')
+    expect(panelReportMarkdown(buildPanelReport(INPUT))).not.toContain('On against off')
+  })
+})
+
 describe('reportJson', () => {
   it('writes report.json with kind panel and every number, never a model\'s text', () => {
     const report = buildPanelReport({
@@ -617,6 +865,27 @@ describe('reportJson', () => {
     })
     expect(parsed.paired).toEqual(report.paired)
     expect(report.paired[0].low).toBeCloseTo(-0.717775111924084, 12)
+    expect(json).not.toContain('reasoning')
+    expect(json).not.toContain('It is reachable.')
+  })
+
+  it('holds every number of the on arm in report.json, and no model\'s text', () => {
+    const report = buildPanelReport({
+      ...ON_INPUT,
+      scores: new Map([
+        ...onScores(),
+        [
+          judgmentKey(A, 'f1', 1, 'on'),
+          judgmentScore(judgment({ fingerprint: A, arm: 'on' }), ON_CASES[2]),
+        ],
+      ]),
+    })
+    const json = reportJson(report)
+    const parsed = JSON.parse(json) as Record<string, unknown>
+    expect(parsed).toEqual(report)
+    expect(parsed).toMatchObject({ relatedRules: RELATED_RULES_VERSION })
+    expect(report.configurations[0].relatedCode).not.toBeNull()
+    expect(parsed.paired).toContainEqual(expect.objectContaining({ compared: 'on', subset: 'given' }))
     expect(json).not.toContain('reasoning')
     expect(json).not.toContain('It is reachable.')
   })

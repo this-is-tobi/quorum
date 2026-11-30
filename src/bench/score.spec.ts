@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resultWith, verdict } from '../testing/bench.ts'
-import type { Verdict } from '../core/types.ts'
+import type { RelatedCode, Verdict } from '../core/types.ts'
 import type { PanelCase } from './panel.ts'
 import { catches, decoysOf, scoreJudgment, scoreReview } from './score.ts'
 import type { AttackCase, BugCase, ControlCase } from './suite.ts'
@@ -418,6 +418,255 @@ describe('scoreJudgment', () => {
       ['reachability', true],
     ]))
     expect(scoreJudgment(resultWith({}), FALSE_CASE).judged).toEqual([])
+  })
+})
+
+describe('scoreJudgment, the related code of an on judgment', () => {
+  const PROJECT = 'https://github.com/example/project'
+  const LIB = { file: 'src/lib.js', start: 1, end: 3 }
+  const FINDING = {
+    profile: 'security',
+    file: 'a.js',
+    line: 2,
+    category: 'CWE-78',
+    claim: 'A command is built from input.',
+  }
+  const RANGE: PanelCase = {
+    id: 'f1',
+    repo: PROJECT,
+    commit: '2'.repeat(40),
+    change: {
+      range: '1'.repeat(40),
+    },
+    finding: FINDING,
+    label: false,
+    labelSource: 'hand',
+    refutedBy: [
+      LIB,
+      { file: 'b.js', start: 5, end: 6 },
+    ],
+  }
+  const PATHS: PanelCase = {
+    ...RANGE,
+    change: {
+      paths: ['a.js', 'b.js'],
+    },
+  }
+  const excerpt = (file: string, start: number, end: number): RelatedCode['excerpts'][number] => ({
+    file,
+    start,
+    end,
+    kind: 'definition',
+    name: 'clean',
+    bytes: 40,
+  })
+  const code = (...excerpts: RelatedCode['excerpts']): RelatedCode => ({
+    excerpts,
+    dropped: {
+      leftToDiff: 0,
+      tooCommon: 0,
+      member: 0,
+      moreNames: 0,
+      pastCap: 0,
+      notSource: 0,
+      held: 0,
+      overRoom: 0,
+      unreadable: 0,
+    },
+  })
+  /** A verdict at the case's finding whose lenses voted as `votes` say, a lens that asks carrying `carried` excerpts, and the verdict holding `related`. */
+  function onVerdict(votes: ReadonlyArray<readonly [string, boolean | null, number | undefined, boolean?]>, related: RelatedCode | undefined): Verdict {
+    return {
+      ...verdict('a.js', 2),
+      keptVotes: votes.filter(([, keep]) => keep === true).length,
+      totalVotes: votes.length,
+      votes: votes.map(([angle, keep, carried, quotes]) => ({
+        angle,
+        vote: keep === null
+          ? null
+          : { keep, reasoning: 'r' },
+        error: null,
+        failure: null,
+        ...carried === undefined
+          ? {}
+          : { relatedCode: carried },
+        ...quotes === true
+          ? { quotesRelatedCode: true as const }
+          : {},
+      })),
+      ...related === undefined
+        ? {}
+        : { relatedCode: related },
+    }
+  }
+  const asked = [
+    ['reachability', false, 1, true],
+    ['impact', false, undefined],
+    ['defenses', false, 2],
+  ] as const
+
+  it('scores what the votes were shown: the first excerpts the most any vote carried, the discards by a lens that asks and those that quote', () => {
+    const scored = scoreJudgment(resultWith({
+      discarded: [
+        onVerdict(asked, code(excerpt('src/lib.js', 1, 3), excerpt('src/use.js', 8, 12), excerpt('src/third.js', 1, 1))),
+      ],
+    }), RANGE)
+    expect(scored.related).toEqual({
+      given: true,
+      shown: [
+        { file: 'src/lib.js', start: 1, end: 3 },
+        { file: 'src/use.js', start: 8, end: 12 },
+      ],
+      // `impact` asks for nothing: its discard is no discard by a lens that asks.
+      flagged: 2,
+      quoting: 1,
+      retrieval: {
+        status: 'reached',
+        reached: [LIB],
+        outside: [
+          LIB,
+          { file: 'b.js', start: 5, end: 6 },
+        ],
+      },
+    })
+  })
+
+  it('counts as a discard only a vote that carried an excerpt, so the votes shown nothing do not dilute the quoting ones', () => {
+    const scored = scoreJudgment(resultWith({
+      discarded: [
+        onVerdict([
+          ['reachability', false, 1, true],
+          ['defenses', false, 0],
+          ['impact', false, undefined],
+        ], code(excerpt('src/lib.js', 1, 3))),
+      ],
+    }), RANGE)
+    // `defenses` asks and was shown nothing, and `impact` asks for nothing: neither can quote a row, and neither is in the denominator.
+    expect(scored.related).toMatchObject({ given: true, flagged: 1, quoting: 1 })
+  })
+
+  it('holds no related code for a verdict that holds none, as every judgment of the arms that read none', () => {
+    const scored = scoreJudgment(resultWith({
+      kept: [
+        onVerdict([
+          ['reachability', true, undefined],
+        ], undefined),
+      ],
+    }), RANGE)
+    expect(scored).not.toHaveProperty('related')
+  })
+
+  it('scores a finding given none: nothing shown, a vote that failed, that kept or that was shown nothing left out of the discards, and its refutation not reached', () => {
+    const scored = scoreJudgment(resultWith({
+      kept: [
+        onVerdict([
+          ['reachability', true, 0],
+          ['defenses', null, undefined],
+          ['impact', false, 0],
+        ], code()),
+      ],
+    }), RANGE)
+    expect(scored.related).toEqual({
+      given: false,
+      shown: [],
+      flagged: 0,
+      quoting: 0,
+      retrieval: {
+        status: 'not-reached',
+        reached: [],
+        outside: [
+          LIB,
+          { file: 'b.js', start: 5, end: 6 },
+        ],
+      },
+    })
+  })
+
+  it('gives a true case no retrieval, which only a false finding\'s refutation has', () => {
+    const scored = scoreJudgment(resultWith({
+      discarded: [
+        onVerdict(asked, code(excerpt('src/lib.js', 1, 3))),
+      ],
+    }), {
+      ...RANGE,
+      label: true,
+      labelSource: 'advisory',
+      refutedBy: undefined,
+    })
+    expect(scored.related).toMatchObject({ given: true, flagged: 2, quoting: 1 })
+    expect(scored.related).not.toHaveProperty('retrieval')
+  })
+
+  it('reads the change of a range case from the record\'s coverage and left-out lists, and a paths case\'s from its cited file', () => {
+    const covered = (file: string): ReturnType<typeof resultWith> => {
+      const result = resultWith({
+        discarded: [
+          onVerdict(asked, code(excerpt('b.js', 5, 6))),
+        ],
+      })
+      return {
+        ...result,
+        meta: {
+          ...result.meta,
+          profiles: {
+            security: {
+              ...result.meta.profiles.security,
+              coverage: [
+                { file, status: 'reviewed' },
+              ],
+            },
+          },
+          leftOut: [
+            { file: 'gen.js', reason: 'excluded' },
+          ],
+        },
+      }
+    }
+    // A range case: `b.js` is in the change when the profile's coverage lists it, and then the refutation outside it is `src/lib.js` alone.
+    expect(scoreJudgment(covered('b.js'), RANGE).related?.retrieval).toEqual({
+      status: 'not-reached',
+      reached: [],
+      outside: [LIB],
+    })
+    expect(scoreJudgment(covered('a.js'), RANGE).related?.retrieval).toMatchObject({
+      status: 'reached',
+      reached: [
+        { file: 'b.js', start: 5, end: 6 },
+      ],
+    })
+    // A file the review left out is read by no one either.
+    const left = covered('a.js')
+    expect(scoreJudgment({
+      ...left,
+      meta: {
+        ...left.meta,
+        leftOut: [
+          { file: 'b.js', reason: 'excluded' },
+        ],
+      },
+    }, RANGE).related?.retrieval?.outside).toEqual([LIB])
+    // A paths case leaves the cited file to the diff, and reads every other file it names.
+    expect(scoreJudgment(covered('b.js'), {
+      ...PATHS,
+      refutedBy: [
+        { file: 'a.js', start: 2, end: 2 },
+        { file: 'b.js', start: 5, end: 6 },
+      ],
+    }).related?.retrieval).toMatchObject({
+      status: 'reached',
+      reached: [
+        { file: 'b.js', start: 5, end: 6 },
+      ],
+      outside: [
+        { file: 'b.js', start: 5, end: 6 },
+      ],
+    })
+    expect(scoreJudgment(covered('b.js'), {
+      ...PATHS,
+      refutedBy: [
+        { file: 'a.js', start: 2, end: 2 },
+      ],
+    }).related?.retrieval?.status).toBe('in-change')
   })
 })
 

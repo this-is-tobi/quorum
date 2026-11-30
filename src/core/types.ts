@@ -183,12 +183,14 @@ export interface RelatedCodeReader {
   readonly commit: string
   /**
    * The hits of each of `names` on the listed files, in git's order (path, then line), or `'over'` for a name that holds too many to read. A failure of git rejects
-   * with a `GitError`, which the review counts for the finding it was asked for (`unreadable`); a rejection that is no `QuorumError` fails the whole review.
+   * with a `GitError`, a `QuorumError`: a rejection with any `QuorumError` costs the finding it was asked for its excerpts and is counted for it (`unreadable`), and
+   * a rejection that is no `QuorumError` fails the whole review.
    */
   readonly lookup: (names: readonly string[], signal?: AbortSignal) => Promise<ReadonlyMap<string, readonly RelatedHit[] | 'over'>>
   /**
    * The bytes of each of `paths`, which the listing holds, or `undefined`, before any read, when their sizes together pass `maxBytes`. A path the listing does not hold is a
-   * `RangeError`. A rejection is read as `lookup`'s is: a `GitError` costs the finding its excerpts, any other fails the whole review.
+   * `RangeError`, which is no `QuorumError`. A rejection is read as `lookup`'s is: any `QuorumError`, a `GitError` among them, costs the finding its excerpts
+   * (`unreadable`), and a rejection that is no `QuorumError`, that `RangeError` among them, fails the whole review.
    */
   readonly read: (paths: readonly string[], maxBytes: number, signal?: AbortSignal) => Promise<ReadonlyMap<string, Uint8Array> | undefined>
 }

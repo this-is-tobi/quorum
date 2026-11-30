@@ -3,7 +3,7 @@ import { gapReason } from '../core/result-schema.ts'
 import { inertLine } from '../core/sanitize.ts'
 import type { ContextDocument, ContextReport, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RelatedCode, RelatedCodeMeta, RelatedDropped, RelatedExcerpt, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
 import { cast, contextDocument, contextReport, coverageProfile, coverageRecord, RANGE, relatedResult, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
-import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, judgedWords, modelLines, pathText, profileMetaOf, relatedBasisWords, relatedTotalsWords, relatedWords, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
+import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, judgedWords, modelLines, pathText, profileMetaOf, relatedBasisWords, relatedLeftOutWords, relatedReasonWords, relatedTotalsWords, relatedWords, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
 import { publicView } from './view.ts'
 
 /** A failed vote of the lens `angle`, which failed with `failure`. */
@@ -1877,6 +1877,25 @@ describe('relatedWords', () => {
         none,
       }, [])).toBe(`none (${words})`)
     }
+  })
+
+  it('words the reasons alone, as `none (...)` holds them', () => {
+    const code: RelatedCode = {
+      excerpts: [],
+      dropped: dropped({ tooCommon: 2, overRoom: 1 }),
+    }
+    expect(relatedReasonWords(code)).toBe('2 names too common, 1 excerpt past a vote\'s room')
+    expect(relatedWords(code, [])).toBe(`none (${relatedReasonWords(code)})`)
+    expect(relatedLeftOutWords(code)).toBe(relatedReasonWords(code))
+    expect(relatedReasonWords({
+      excerpts: [],
+      dropped: dropped(),
+    })).toBe('nothing found')
+    // A finding that left nothing out has no words for it, where its `none (...)` says `nothing found`.
+    expect(relatedLeftOutWords({
+      excerpts: [],
+      dropped: dropped(),
+    })).toBeUndefined()
   })
 
   it('writes a file through the writer it is given, so a name that holds `; ` and a space reads as one path', () => {

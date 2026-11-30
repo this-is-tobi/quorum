@@ -678,15 +678,25 @@ function fewerWords(votes: readonly (LensVote | PublicVote)[], given: number): s
  */
 export function relatedWords(code: RelatedCode, votes: readonly (LensVote | PublicVote)[], path: (file: string) => string = asWritten): string {
   if (code.excerpts.length > 0) return `${code.excerpts.map(excerpt => excerptWords(excerpt, path)).join('; ')}${fewerWords(votes, code.excerpts.length)}`
+  return `none (${relatedReasonWords(code)})`
+}
+
+/** What the rules left out of a finding's related code, in `LEFT_OUT_WORDS`' order and a finding's own words, `2 names the change defines, 1 name too common`, or `undefined` when they read nothing to leave out. */
+export function relatedLeftOutWords(code: RelatedCode): string | undefined {
   const left = leftOutOf(code)
   const reasons = LEFT_OUT_WORDS.flatMap(({ count, finding }) => left[count] > 0
     ? [
         finding(left[count]),
       ]
     : [])
-  return `none (${reasons.length === 0
-    ? 'nothing found'
-    : reasons.join(', ')})`
+  return reasons.length === 0
+    ? undefined
+    : reasons.join(', ')
+}
+
+/** What the rules left out of a finding's related code as `relatedLeftOutWords` words it, or `nothing found` when they read nothing to leave out. */
+export function relatedReasonWords(code: RelatedCode): string {
+  return relatedLeftOutWords(code) ?? 'nothing found'
 }
 
 /**

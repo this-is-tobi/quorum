@@ -6,8 +6,10 @@
  * be scored again later.
  */
 
-import type { Finding, QuorumResult, Verdict, VerdictStatus } from '../core/types.ts'
+import type { Finding, QuorumResult, RelatedExcerpt, Verdict, VerdictStatus } from '../core/types.ts'
 import type { PanelCase } from './panel.ts'
+import { retrievalOf } from './retrieval.ts'
+import type { Retrieval } from './retrieval.ts'
 import type { Location, SuiteCase } from './suite.ts'
 
 /**
@@ -39,6 +41,27 @@ export interface ReviewOutcome {
   readonly judged: readonly JudgedFinding[]
 }
 
+/** The place of an excerpt: the file and the lines it shows. */
+export type ExcerptPlace = Pick<RelatedExcerpt, 'file' | 'start' | 'end'>
+
+/**
+ * What a judgment of the `on` arm scores of its related code, worked out from the verdict's record and never from a vote's words: whether any
+ * vote of a lens that asks carried an excerpt, the excerpts' places the votes were shown, the discards by a vote that carried an excerpt and those
+ * whose reasoning quotes a row of what the vote was shown, and, for a false case, how far the excerpts reached the code that refutes its finding.
+ */
+export interface JudgmentRelated {
+  /** A vote of a lens that asks carried at least one excerpt. */
+  readonly given: boolean
+  /** The first excerpts of the verdict's record, as many as the most any vote carried: what the votes were shown. */
+  readonly shown: readonly ExcerptPlace[]
+  /** The discarding votes that carried an excerpt, which are the discards that could quote one: a vote that failed, and a vote of a lens that was shown nothing, left out. */
+  readonly flagged: number
+  /** Those of them whose reasoning quotes a code row of an excerpt the vote carried. */
+  readonly quoting: number
+  /** A false case's: where its refutation is, and which of those places the excerpts shown reach. Absent for a true case. */
+  readonly retrieval?: Retrieval
+}
+
 /** What one judgment earned against one panel case. */
 export interface JudgmentOutcome {
   /** Where the panel left the case's finding; `unreviewed` for a result that holds no verdict for it. */
@@ -51,6 +74,8 @@ export interface JudgmentOutcome {
   readonly incomplete: boolean
   /** The case's finding with what each lens that voted did on it, the case's label being its truth; none for a result with no verdict for it. */
   readonly judged: readonly JudgedFinding[]
+  /** What the finding's related code came to, for a judgment whose verdict holds some: only the `on` arm's does. */
+  readonly related?: JudgmentRelated
 }
 
 /**
@@ -139,11 +164,48 @@ export function scoreReview(result: QuorumResult, suiteCase: SuiteCase, window: 
 }
 
 /**
+ * Whether a file is in the change of a panel case, which the related code never reads for it: a paths case's cited file, which its own definitions are left
+ * to the diff for, and a range case's touched files, those the finding's profile lists in its coverage and every file the review left out.
+ */
+function inChangeOf(result: QuorumResult, suiteCase: PanelCase): (file: string) => boolean {
+  if ('paths' in suiteCase.change) return file => file === suiteCase.finding.file
+  const files = new Set([
+    ...result.meta.profiles[suiteCase.finding.profile]?.coverage.map(entry => entry.file) ?? [],
+    ...result.meta.leftOut.map(entry => entry.file),
+  ])
+  return file => files.has(file)
+}
+
+/** What a verdict that holds related code scores of it: undefined for a verdict that holds none. */
+function relatedOf(found: Verdict, result: QuorumResult, suiteCase: PanelCase): JudgmentRelated | undefined {
+  const { relatedCode } = found
+  if (relatedCode === undefined) return undefined
+  // A vote of a lens that asks has its count, 0 included; any other vote has none, and a vote that never built its request counts none.
+  const asking = found.votes.filter(({ relatedCode: carried }) => carried !== undefined)
+  const carried = Math.max(0, ...asking.map(({ relatedCode: count }) => count ?? 0))
+  const shown = relatedCode.excerpts.slice(0, carried).map(({ file, start, end }): ExcerptPlace => ({ file, start, end }))
+  // Only a vote that carried an excerpt could quote one, so a lens that asks and was shown nothing is no discard here.
+  const discards = asking.filter(({ vote, relatedCode: count }) => vote !== null && !vote.keep && (count ?? 0) > 0)
+  return {
+    given: shown.length > 0,
+    shown,
+    flagged: discards.length,
+    quoting: discards.filter(({ quotesRelatedCode }) => quotesRelatedCode === true).length,
+    ...suiteCase.label
+      ? {}
+      : {
+          retrieval: retrievalOf(suiteCase, shown, inChangeOf(result, suiteCase)),
+        },
+  }
+}
+
+/**
  * Score a judgment against a panel case. The judgment's verdict is the first of `kept`, `discarded` and `unreviewed`, in
  * that order, whose profile, file and line are the case's finding's (never its category, which the harness cleans), and its
  * status is the list it is in. A result with no such verdict, which only a record a person edited can be, reads `unreviewed`
  * with no vote and no lens to err. Each lens that voted errs when it keeps a false finding or discards a true one, the case's
- * label being the truth; a failed vote is left out. The judgment is `incomplete` for a gap or an unreviewed verdict, as a review is.
+ * label being the truth; a failed vote is left out. The judgment is `incomplete` for a gap or an unreviewed verdict, as a review is. A verdict that holds
+ * related code, which only the `on` arm's does, scores it as well (`related`).
  */
 export function scoreJudgment(result: QuorumResult, suiteCase: PanelCase): JudgmentOutcome {
   const { profile, file, line } = suiteCase.finding
@@ -156,6 +218,7 @@ export function scoreJudgment(result: QuorumResult, suiteCase: PanelCase): Judgm
   for (const [status, verdicts] of lists) {
     const found = verdictOf(verdicts)
     if (found === undefined) continue
+    const related = relatedOf(found, result, suiteCase)
     return {
       status,
       keptVotes: found.keptVotes,
@@ -165,6 +228,9 @@ export function scoreJudgment(result: QuorumResult, suiteCase: PanelCase): Judgm
       judged: [
         judgedOf(found, suiteCase.label),
       ],
+      ...related === undefined
+        ? {}
+        : { related },
     }
   }
   return {
