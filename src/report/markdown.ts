@@ -11,7 +11,8 @@
  * 4. `#### Findings`: the kept and unreviewed findings, each with its claim and its evidence, its head naming the review rule it
  *    cites in a code span, and, for a finding a scanner's report gave, the scanner in a code span, `file-level` when the issue
  *    had no line of its own and `marked suppressed` when its report marks it so, and ending, for a profile that reads a coverage
- *    report, with what the tests did to its line (`test coverage: zero hits`);
+ *    report, with what the tests did to its line (`test coverage: zero hits`), and, for a finding whose votes were given related code, the places of its excerpts
+ *    in code spans (`related code: `src/lib/paths.ts:9-31``);
  * 5. `#### Dismissed scanner issues`: the issues a scanner's report gave that the panel dismissed, each with its file, line, rule
  *    id and scanner in code spans and how the lenses voted, the first 20;
  * 6. `#### Gaps`: one line per profile and reason, in fixed words;
@@ -21,7 +22,9 @@
  *    name in a code span;
  * 10. `#### Documents read`: one item for each guidelines, do-not-report or rules document the review read, in the words of
  *    the log's line, its path, commit and hash in code spans;
- * 11. the note that some evidence is left out, when it is, then `---` and the trailer: the version and the source.
+ * 11. `#### Related code`: one item, what the review's related code came to, as the text report's line says it without its first words, the commit in a code span, or why the
+ *    review read none; it holds numbers and words quorum wrote, so the budget never cuts it;
+ * 12. the note that some evidence is left out, when it is, then `---` and the trailer: the version and the source.
  *
  * A section with nothing to list is left out.
  *
@@ -43,7 +46,7 @@ import type { Outcome } from '../core/outcome.ts'
 import { codeSpan, fencedBlock, inertLine } from '../core/sanitize.ts'
 import type { ContextDocument, ContextReport, Flag, IncompleteReason, LeftOutFile, ProfileMeta, PublicProfileMeta, PublicVerdict, PublicView } from '../core/types.ts'
 import type { ScannerVerdict } from './lines.ts'
-import { coverageWords, dismissedScanner, documentWords, evidenceRows, GAP_WORDS, isFileLevel, isSuppressed, judgedWords, levelWord, plural, profileMetaOf, rankedFindings, reportWords, rowText, ruleCountWords, ruleWords, sourcePhrase, testCoverageWords, verdictWhy, votesWords } from './lines.ts'
+import { coverageWords, dismissedScanner, documentWords, evidenceRows, GAP_WORDS, isFileLevel, isSuppressed, judgedWords, levelWord, plural, profileMetaOf, rankedFindings, relatedBasisWords, relatedCountWords, relatedOffWords, relatedPlace, reportWords, rowText, ruleCountWords, ruleWords, SHORT_COMMIT, sourcePhrase, testCoverageWords, verdictWhy, votesWords } from './lines.ts'
 import type { Reporter } from './reporter.ts'
 import { discardedOf, publicView } from './view.ts'
 
@@ -236,6 +239,16 @@ export function testCoverageClause(verdict: PublicVerdict, profile: ProfileMeta 
     : ` · test coverage: ${words}`
 }
 
+/**
+ * What a finding's votes were given of the repository's code beyond the diff as the end of its head, ` · related code: `src/lib/paths.ts:9-31`, `src/api/routes.ts:118-125``,
+ * each excerpt's place in a code span, or nothing for a finding given none and for a review with related code off. The finding's line comment says none of it.
+ */
+function relatedClause({ relatedCode }: PublicVerdict): string {
+  return relatedCode === undefined || relatedCode.excerpts.length === 0
+    ? ''
+    : ` · related code: ${relatedCode.excerpts.map(excerpt => codeSpan(relatedPlace(excerpt))).join(', ')}`
+}
+
 /** The findings, the ones that fail their profile first, then high, medium, unreviewed and low, each group by file and then by line. */
 function findingsListing(view: PublicView): Listing {
   const items = rankedFindings(view).map((verdict): Item => {
@@ -243,7 +256,7 @@ function findingsListing(view: PublicView): Listing {
     const fileLevel = isFileLevel(verdict)
       ? ' · file-level'
       : ''
-    const head = `- **${level}** ${verdict.profile} · ${codeSpan(verdict.file)} line ${verdict.line} · ${codeSpan(verdict.category)}${ruleSpan(verdict)}${scannerSpan(verdict)}${fileLevel}${suppressedClause(verdict)} · ${votesWords(verdict)}${testCoverageClause(verdict, profileMetaOf(view.meta, verdict))}`
+    const head = `- **${level}** ${verdict.profile} · ${codeSpan(verdict.file)} line ${verdict.line} · ${codeSpan(verdict.category)}${ruleSpan(verdict)}${scannerSpan(verdict)}${fileLevel}${suppressedClause(verdict)} · ${votesWords(verdict)}${testCoverageClause(verdict, profileMetaOf(view.meta, verdict))}${relatedClause(verdict)}`
     const evidence = evidenceBlock(verdict)
     return {
       text: `${written(head)}\n\n${written(`  ${codeSpan(verdict.summary)}`)}`,
@@ -341,12 +354,31 @@ function judgedSentence(view: PublicView): string[] {
   ]
 }
 
+/**
+ * The `#### Related code` block, which a review with related code on has, and the budget keeps whole as it keeps the table's head: its heading and one item, what the review's related
+ * code came to without the words its heading says, `- read at `0c41d7e`, the merge base: 3 of 4 findings given some; 7 excerpts, 9412 bytes`, the commit's first characters in a code span, or
+ * `- off for this review, since a diff names no commit to read it at`. Nothing for a review with related code off.
+ */
+function relatedBlock(view: PublicView): string[] {
+  const { relatedCode } = view.meta
+  if (relatedCode === undefined) return []
+  const item = relatedCode.status === 'off'
+    ? `- ${relatedOffWords(relatedCode.reason)}`
+    : `- read at ${[
+      codeSpan(relatedCode.commit.slice(0, SHORT_COMMIT)),
+      relatedBasisWords(view.meta.source),
+    ].filter(part => part !== '').join(', ')}: ${relatedCountWords(relatedCode)}`
+  return [
+    `${written('#### Related code')}\n\n${written(item)}`,
+  ]
+}
+
 const evidenceNote = (count: number): string => written(`The evidence of ${plural(count, 'finding')} is left out, to stay within GitHub's limit: the review's JSON result holds it.`)
 
 /**
  * The summary of a public view, as the module's comment orders it, without a line feed at its end. It is at most
  * `budget` UTF-16 code units, `SUMMARY_BUDGET` unless a caller says, but for what always stays: the marker, the
- * heading, the verdict and a judgment's sentence, the table's head, the headings, the count lines, the note and the trailer. They hold words
+ * heading, the verdict and a judgment's sentence, the table's head, the headings, the count lines, the related code block, the note and the trailer. They hold words
  * quorum wrote, numbers, a version and commit ids, so they fit any budget a person would give.
  *
  * What is over the budget is dropped whole, in this order, until the text fits: the dismissed scanner issues, from the
@@ -375,6 +407,7 @@ export function summaryMarkdown(view: PublicView, outcome: Outcome, budget = SUM
   const flags = listed('#### Flags', view.meta.flags, flag => `- ${flag.code}${flagPlace(flag)}: ${codeSpan(flag.detail)}`)
   const reports = listed('#### Scanner and coverage reports', view.meta.context.reports, reportEntry)
   const documents = listed('#### Documents read', view.meta.context.documents, documentItem)
+  const related = relatedBlock(view)
   const sections = [
     table,
     ...[
@@ -392,6 +425,7 @@ export function summaryMarkdown(view: PublicView, outcome: Outcome, budget = SUM
   const length = (): number => {
     let total = head.length + verdict.length + trailer.length + 4
     for (const section of sections) total += 2 + listingLength(section)
+    for (const block of related) total += 2 + block.length
     if (evidenceCut > 0) total += 2 + evidenceNote(evidenceCut).length
     return total
   }
@@ -425,6 +459,7 @@ export function summaryMarkdown(view: PublicView, outcome: Outcome, budget = SUM
     head,
     verdict,
     ...sections.map(renderListing),
+    ...related,
     ...evidenceCut > 0
       ? [
           evidenceNote(evidenceCut),

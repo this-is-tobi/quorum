@@ -84,6 +84,6 @@ export function viewWriter(mode: ProgressMode, facts: { readonly stderr: ViewStr
     case 'json':
       return jsonWriter(write)
     case 'none':
-      return quietWriter(write)
+      return quietWriter(write, view)
   }
 }

@@ -4,6 +4,8 @@
  */
 
 import { inertJsonLine, inertLine } from '../../core/sanitize.ts'
+import type { ReportView } from '../../report/view.ts'
+import { relatedWarning } from './lines.ts'
 import type { LineLevel, ViewWriter } from './writer.ts'
 
 /** What a writer that holds no timer and draws nothing does to end: nothing. */
@@ -38,11 +40,17 @@ export function jsonWriter(write: (line: string) => void): ViewWriter {
 /** The levels the quiet mode writes. */
 const QUIET_LEVELS: ReadonlySet<LineLevel> = new Set(['warning', 'error'])
 
-/** The mode `none`: the `warning` and `error` lines alone, as plain text, and no event, banner, estimate, notice or summary. */
-export function quietWriter(write: (line: string) => void): ViewWriter {
+/**
+ * The mode `none`: the `warning` and `error` lines alone, as plain text, and no banner, estimate, notice or summary, and of the review's events none but
+ * the two whose line is a warning of related code: the review's reading none though it was asked to, and a lookup git failed, which under the public `view` names no file.
+ */
+export function quietWriter(write: (line: string) => void, view: ReportView = 'full'): ViewWriter {
   return {
     ...NOTHING,
-    sink: () => {},
+    sink: (event) => {
+      const warning = relatedWarning(event, view)
+      if (warning !== undefined) write(inertLine(warning))
+    },
     line: (level, text) => {
       if (QUIET_LEVELS.has(level)) write(inertLine(text))
     },

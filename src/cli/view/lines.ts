@@ -10,7 +10,7 @@ import type { PartOutcome } from '../../core/parts.ts'
 import { MAX_TIMEOUT_MS } from '../../core/ports.ts'
 import { inertLine } from '../../core/sanitize.ts'
 import type { Adaptation, CallFailure, LeftOutFile, QuorumEvent, RelatedStart, UnusableReply } from '../../core/types.ts'
-import { documentLine, durationText, flagWhere, leftOutEntry, listed, reportWords, ruleCountWords, SHORT_COMMIT, tokenWords } from '../../report/lines.ts'
+import { documentLine, durationText, flagWhere, leftOutEntry, listed, pathText, RELATED_BASIS_WORDS, relatedOffWords, reportWords, ruleCountWords, SHORT_COMMIT, tokenWords } from '../../report/lines.ts'
 import type { ReportView } from '../../report/view.ts'
 import { rangeWords, researchRuns, timeLeft } from './eta.ts'
 import type { ViewState } from './model.ts'
@@ -111,24 +111,13 @@ function progressLine(event: QuorumEvent, prefixed: boolean, view: ReportView): 
       return event.relatedCode === undefined
         ? undefined
         : relatedStartWords(event.relatedCode)
+    case 'related-code':
+      return relatedWarning(event, view)
     case 'run:end':
       return `${event.kept} kept, ${event.discarded} discarded, ${event.unreviewed} unreviewed by panel`
     default:
       return undefined
   }
-}
-
-/** How a review's source names the commit related code is read at, in a line. */
-const BASIS_WORDS: Readonly<Record<Extract<RelatedStart, { status: 'on' }>['basis'], string>> = {
-  'merge-base': 'the merge base',
-  head: 'HEAD',
-  commit: 'the reviewed commit',
-}
-
-/** Why a review reads no related code though it was asked to, in a line. */
-const NO_COMMIT_WORDS: Readonly<Record<Extract<RelatedStart, { status: 'off' }>['reason'], string>> = {
-  diff: 'a diff names no commit to read it at',
-  'no-commit-yet': 'the repository has no commit yet to read it at',
 }
 
 /**
@@ -137,12 +126,31 @@ const NO_COMMIT_WORDS: Readonly<Record<Extract<RelatedStart, { status: 'off' }>[
  * It holds a profile's and a lens's id, a commit's first characters and code words, and belongs to the whole review.
  */
 function relatedStartWords(start: RelatedStart): string {
-  if (start.status === 'off') return `warning: related code: off for this review, since ${NO_COMMIT_WORDS[start.reason]}`
-  const at = `read at ${start.commit.slice(0, SHORT_COMMIT)}, ${BASIS_WORDS[start.basis]}`
+  if (start.status === 'off') return `warning: related code: ${relatedOffWords(start.reason)}`
+  const at = `read at ${start.commit.slice(0, SHORT_COMMIT)}, ${RELATED_BASIS_WORDS[start.basis]}`
   const asking = Object.entries(start.lenses)
   return asking.length === 0
     ? `related code: on, ${at}, and no lens of the profiles that run asks for it`
     : `related code: on for ${asking.map(([profile, lenses]) => `${profile}'s ${listed(lenses)}`).join('; ')}, ${at}`
+}
+
+/**
+ * The warning an event gives of related code, or undefined for every other event: that the review reads none though it was asked to (`run:start`), and
+ * that git failed the lookup of a finding's cited row (`related-code`), so its finding goes without. Both belong to the whole review and start with no
+ * profile's id; the quiet mode writes these two lines and no other of the review's. The second names the row, its file written as a finding's head writes
+ * it, bare or a JSON string, and under the public view, whose log leaves out a finding's file and line as `invalidWords`' does, it says `a lookup failed` and names none.
+ */
+export function relatedWarning(event: QuorumEvent, view: ReportView = 'full'): string | undefined {
+  if (event.type === 'run:start') {
+    return event.relatedCode?.status === 'off'
+      ? relatedStartWords(event.relatedCode)
+      : undefined
+  }
+  if (event.type !== 'related-code' || event.failed !== true) return undefined
+  const which = view === 'public'
+    ? 'a lookup'
+    : `the lookup of ${pathText(event.file)}:${event.line}`
+  return `warning: related code: ${which} failed, so its finding goes without related code`
 }
 
 /**

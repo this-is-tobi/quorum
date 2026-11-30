@@ -5,7 +5,7 @@ import { PROFILE_ID_PATTERN } from '../core/profile.ts'
 import { FINGERPRINT_PATTERN } from '../core/stages/research.ts'
 import type { LineTestCoverage, PublicVerdict, PublicView, QuorumResult, ReviewSource, Verdict } from '../core/types.ts'
 import { codeFree, expectCodeWritten, HOSTILE, RLO } from '../testing/markdown.ts'
-import { blankResult, cast, coverageProfile, coverageRecord, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, RANGE, reportResult, SCANNED_CONTEXT, scannedResult, SERVED_AS_TWO, SQL, TOKEN, TRIVY } from '../testing/report.ts'
+import { blankResult, cast, coverageProfile, coverageRecord, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, RANGE, relatedResult, reportResult, SCANNED_CONTEXT, scannedResult, SERVED_AS_TWO, SQL, TOKEN, TRIVY, withoutRelatedCode } from '../testing/report.ts'
 import { profileMetaOf } from './lines.ts'
 import { summaryMarkdown } from './markdown.ts'
 import { commentBody, payload } from './payload.ts'
@@ -610,5 +610,18 @@ describe('payload', () => {
     ]) {
       expect(payloadSchema.parse(JSON.parse(render(result)))).toBeDefined()
     }
+  })
+
+  it('carries a review\'s related code in its summary alone, and no line comment says any', () => {
+    const read = document(relatedResult())
+    const bare = document(withoutRelatedCode(relatedResult()))
+    expect(read.summary).toContain('#### Related code')
+    expect(read.summary).toContain('related code: `src/lib/paths.ts:9-31`')
+    expect(bare.summary).not.toContain('elated code')
+    // The comments, which sit on the code, are as they were.
+    expect(read.comments).toEqual(bare.comments)
+    expect(read.comments[0].body).not.toContain('related')
+    expect({ ...read, summary: '' }).toEqual({ ...bare, summary: '' })
+    expect(payloadSchema.parse(read)).toBeDefined()
   })
 })

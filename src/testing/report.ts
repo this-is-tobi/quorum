@@ -283,6 +283,144 @@ export function judgedResult(): QuorumResult {
   })
 }
 
+/**
+ * A review with related code on, at `0c41d7e`, the merge base: its one kept `security` finding at `src/api/files.ts:42` was given the definition of
+ * `safeJoin` (`src/lib/paths.ts:9-31`) and a caller of `serve` (`src/api/routes.ts:118-125`), of which its `reachability` vote carried the first and its
+ * `defenses` vote both, the `impact` lens asking for none. The review worked out 4 findings' related code and gave 3 some: 7 excerpts of 9412 bytes, 12
+ * comment lines left out, 2 names too common and 1 excerpt past a vote's room.
+ */
+export function relatedResult(): QuorumResult {
+  const commit = id('0c41d7e')
+  const { security } = reportMeta().profiles
+  return reportResult({
+    kept: [
+      {
+        ...SQL,
+        file: 'src/api/files.ts',
+        line: 42,
+        category: 'CWE-22',
+        summary: 'The requested name reaches the file system through safeJoin without a check.',
+        evidence: ' export function serve(root, name) {\n+  const target = safeJoin(root, name)\n   return readFile(target)',
+        evidenceRow: 1,
+        votes: [
+          {
+            ...cast(true),
+            angle: 'reachability',
+            relatedCode: 1,
+          },
+          {
+            ...cast(true),
+            angle: 'impact',
+          },
+          {
+            ...cast(true),
+            angle: 'defenses',
+            relatedCode: 2,
+          },
+        ],
+        relatedCode: {
+          excerpts: [
+            {
+              file: 'src/lib/paths.ts',
+              start: 9,
+              end: 31,
+              kind: 'definition',
+              name: 'safeJoin',
+              bytes: 1130,
+              commentLines: 4,
+            },
+            {
+              file: 'src/api/routes.ts',
+              start: 118,
+              end: 125,
+              kind: 'caller',
+              name: 'serve',
+              bytes: 410,
+            },
+          ],
+          dropped: {
+            leftToDiff: 0,
+            tooCommon: 0,
+            member: 0,
+            moreNames: 0,
+            pastCap: 0,
+            notSource: 0,
+            held: 0,
+            overRoom: 1,
+            unreadable: 0,
+          },
+        },
+      },
+    ],
+    unreviewed: [],
+    discarded: [],
+    meta: {
+      source: {
+        kind: 'range',
+        base: id('1f3a9c2'),
+        mergeBase: commit,
+        head: id('7b2e4d0'),
+        objectFormat: 'sha1',
+      },
+      profiles: {
+        security: {
+          ...security,
+          coverage: [
+            { file: 'src/api/files.ts', status: 'reviewed' },
+          ],
+        },
+      },
+      incomplete: [],
+      leftOut: [],
+      flags: [],
+      relatedCode: {
+        status: 'on',
+        commit,
+        rules: 'b'.repeat(64),
+        findings: 4,
+        given: 3,
+        excerpts: 7,
+        bytes: 9412,
+        commentLines: 12,
+        dropped: {
+          leftToDiff: 0,
+          tooCommon: 2,
+          member: 0,
+          moreNames: 0,
+          noFunction: 0,
+          pastCap: 0,
+          notSource: 0,
+          overRoom: 1,
+          unreadable: 0,
+          noRow: 0,
+          citedFile: 0,
+          reviewCap: 0,
+          stopped: 0,
+        },
+        held: { credential: 0, hidden: 0, addressed: 0 },
+      },
+    },
+  })
+}
+
+/** `result` as a review with related code off records it: no `relatedCode` on a finding, on a vote or in the meta, the rest as it was. */
+export function withoutRelatedCode(result: QuorumResult): QuorumResult {
+  const bare = (verdict: Verdict): Verdict => {
+    const { relatedCode: _code, votes, ...rest } = verdict
+    return {
+      ...rest,
+      votes: votes.map(({ relatedCode: _count, quotesRelatedCode: _quotes, ...vote }) => vote),
+    }
+  }
+  const { relatedCode: _meta, ...meta } = result.meta
+  return {
+    kept: result.kept.map(bare),
+    discarded: result.discarded.map(bare),
+    unreviewed: result.unreviewed.map(bare),
+    meta,
+  }
+}
+
 /** A document the review read: `security`'s guidelines as its own text, 1830 bytes, nothing removed from it; `changes` replaces its fields. */
 export function contextDocument(changes: Partial<ContextDocument> = {}): ContextDocument {
   return {

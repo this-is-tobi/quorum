@@ -131,6 +131,11 @@ export interface ProfileState {
   readonly votes?: number
   readonly cast: number
   readonly kept: number
+  /**
+   * The findings whose related code was worked out (`findings`) and those an excerpt was picked for (`given`), counted from the `related-code` events, once the
+   * profile has a lens that asks for it, from `run:start`. Absent for a profile that has none, and for every profile with related code off.
+   */
+  readonly related?: { readonly given: number, readonly findings: number }
 }
 
 export interface ViewState {
@@ -399,13 +404,29 @@ function bucketed(buckets: ViewState['buckets'], now: number, tokens: number): V
   return { start, tokens: cells }
 }
 
+/** A profile before any stage: its related code counted from 0 when `asking`, which a lens of it does with related code on. */
+function newProfile(asking: boolean): ProfileState {
+  return asking
+    ? {
+        ...NEW_PROFILE,
+        related: { given: 0, findings: 0 },
+      }
+    : NEW_PROFILE
+}
+
 function started(state: ViewState, event: Extract<QuorumEvent, { type: 'run:start' }>, now: number): ViewState {
   const fresh = startState(state.facts)
+  const asking: Readonly<Record<string, readonly string[]>> = event.relatedCode?.status === 'on'
+    ? event.relatedCode.lenses
+    : {}
   return {
     ...fresh,
     startedAt: now,
     prefixed: event.profiles.length > 1,
-    profiles: new Map(event.profiles.map(id => [id, NEW_PROFILE])),
+    profiles: new Map(event.profiles.map(id => [
+      id,
+      newProfile(Object.hasOwn(asking, id) && asking[id].length > 0),
+    ])),
     lenses: new Map(event.profiles.map(id => [id, Object.keys(event.providers[id]?.lenses ?? {}).length])),
     researchProvider: new Map(event.profiles.flatMap((id) => {
       const research = event.providers[id]?.research
@@ -752,6 +773,16 @@ export function fold(state: ViewState, event: QuorumEvent, now: number): ViewSta
         }),
       }
     }
+    case 'related-code':
+      return withProfile(state, event.profile, profile => ({
+        ...profile,
+        related: {
+          given: (profile.related?.given ?? 0) + (event.excerpts > 0
+            ? 1
+            : 0),
+          findings: (profile.related?.findings ?? 0) + 1,
+        },
+      }))
     case 'vote':
       return withProfile({
         ...state,

@@ -10,7 +10,7 @@ import { CUT_ADVICE, failureFix, QUOTA_FIX, STALL_FIX } from '../../core/errors.
 import { inertLine } from '../../core/sanitize.ts'
 import type { ConcurrencyRecord } from '../../core/lanes.ts'
 import type { ContextReport, IncompleteReason, ProfileMeta, QuorumMeta, QuorumResult, StageName } from '../../core/types.ts'
-import { contextSummary, durationText, listed, modelLines, roleTokens, tokenWords } from '../../report/lines.ts'
+import { contextSummary, durationText, listed, modelLines, plural, roleTokens, tokenWords } from '../../report/lines.ts'
 import type { ReportView } from '../../report/view.ts'
 import { rangeWords } from './eta.ts'
 import { stageStart, stageTime } from './model.ts'
@@ -316,6 +316,14 @@ function reportsLine(reports: readonly ContextReport[]): string | undefined {
     : `reports: ${counts.join(', ')}`
 }
 
+/** The related code line: `related code: <g> of <f> finding(s), <e> excerpt(s)`, the findings it was worked out for and a vote carried an excerpt for, and the excerpts: none for a review that read none, which its warning said. */
+function relatedLine(meta: Pick<QuorumMeta, 'relatedCode'>): string | undefined {
+  const { relatedCode } = meta
+  return relatedCode?.status === 'on'
+    ? `related code: ${relatedCode.given} of ${plural(relatedCode.findings, 'finding')}, ${plural(relatedCode.excerpts, 'excerpt')}`
+    : undefined
+}
+
 /** What a reason's entries count, each unit named: `5 part(s)`, `3 vote(s)`, and `2 gap(s)` for entries that count neither. */
 function quantityWords({ parts, votes, other }: GapCount): string {
   return [
@@ -405,7 +413,7 @@ function resultLine(facts: SummaryFacts, view: ReportView): string {
 /**
  * The summary's lines for a review whose events were folded into `state`, in this order, each left out when it has
  * nothing to say: the time, the tokens, by role too (not under the public view), the calls, the models that answered (not under the public view,
- * which names none), a line for each profile that has a document or a rule, how many reports were read, read in part and unread, the gaps with their fixes, where the report went and,
+ * which names none), a line for each profile that has a document or a rule, how many reports were read, read in part and unread, what related code gave, the gaps with their fixes, where the report went and,
  * when a rerun could fill what is missing, how to resume it. A review whose stages never started has no summary. `dash` is the glyph set's.
  */
 export function summaryLines(state: ViewState, facts: SummaryFacts, view: ReportView, dash: string): string[] {
@@ -421,6 +429,7 @@ export function summaryLines(state: ViewState, facts: SummaryFacts, view: Report
       : modelLines(facts.result.meta.calls),
     ...contextSummary(facts.result.meta.context, facts.result.meta.profiles),
     reportsLine(facts.result.meta.context.reports),
+    relatedLine(facts.result.meta),
     gapsLine(state, view, facts.result.meta.profiles),
     resultLine(facts, view),
     resumeLine(facts),

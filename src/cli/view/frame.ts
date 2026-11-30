@@ -144,10 +144,20 @@ function profileRow(id: string, profile: ProfileState, state: ViewState, cells: 
   const { glyphs } = options
   const label = labelOf(id, glyphs)
   if (profile.votes !== undefined) {
+    // the findings an excerpt was picked for, of those whose related code is worked out: only for a profile with a lens that asks
+    const related = profile.related === undefined
+      ? ''
+      : ` ${glyphs.dot} related code ${profile.related.given}/${profile.related.findings}`
+    const head = `${label}panel    `
+    const tail = `  ${profile.cast}/${profile.votes} votes ${glyphs.dot} ${profile.kept} kept${related}`
+    // the count is what a person reads the row for, so the bar gives up the cells that the cut to the terminal would take from it
+    const room = options.columns - 1 - widthOf(head) - widthOf(tail)
     return [
-      { text: `${label}panel    ` },
-      ...bar(profile.cast, profile.votes, cells, profile.stage === 'done', glyphs),
-      { text: `  ${profile.cast}/${profile.votes} votes ${glyphs.dot} ${profile.kept} kept` },
+      { text: head },
+      ...bar(profile.cast, profile.votes, related === ''
+        ? cells
+        : Math.max(0, Math.min(cells, room)), profile.stage === 'done', glyphs),
+      { text: tail },
     ]
   }
   const parts = partsOf(state, id)

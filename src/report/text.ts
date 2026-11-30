@@ -4,14 +4,15 @@
  * 1. a header, what was reviewed, and, for a judge's result (`meta.judged`), the line right under it that says the panel voted on the
  *    findings it was given and that no research read the change, so no file of it is reviewed;
  * 2. the findings, kept and unreviewed together, grouped by file and then by line, each with its claim, its
- *    test coverage when its profile reads a coverage report (`test coverage: zero hits`), its
+ *    test coverage when its profile reads a coverage report (`test coverage: zero hits`), its related code when
+ *    its profile has a lens that asks for it and the review reads some (`related code: src/lib/paths.ts:9-31, the definition of safeJoin`), its
  *    evidence rows and how its lenses voted, its head ending with the review rule it cites and the scanner that gave it,
  *    and, under its head, the line its finder cited when the harness moved it to its quote; the finder's discarded
  *    findings are only counted;
  * 3. the scanner issues the panel dismissed, when there are some: their count and the first five, one line each, the votes of each wrapped as a
  *    finding's are;
  * 4. each profile's level, counts, rules sent and citations refused, coverage and, in a full result, research counts, or, in a
- *    judge's result, the findings its panel was given and that no research ran;
+ *    judge's result, the findings its panel was given and that no research ran, then, when related code is on, its totals, or why it is not;
  * 5. the scanner and coverage reports the review read, one line each, as the log writes them, its tail wrapped as a document's is, the scanner's name kept whole;
  * 6. the documents the review read, one line each, as the log writes them, its tail wrapped as a flag's detail is;
  * 7. the files left out;
@@ -40,7 +41,7 @@ import { profileFailOn } from '../core/outcome.ts'
 import type { Outcome } from '../core/outcome.ts'
 import { inertLine, showHidden } from '../core/sanitize.ts'
 import type { ContextDocument, ContextReport, IncompleteEntry, LeftOutFile, ProfileMeta, PublicGap, PublicMeta, PublicProfileMeta, PublicVerdict, QuorumMeta, Verdict } from '../core/types.ts'
-import { byLocation, coverageWords, dismissedScanner, documentLineParts, durationText, evidenceRows, flagWhere, GAP_WORDS, judgedResearchWords, judgedWords, leftOutEntry, levelWord, modelLines, plural, profileMetaOf, reportLineParts, researchWords, roleLine, rowParts, ruleCountWords, ruleWords, scannerWords, sourcePhrase, testCoverageWords, tokenWords, verdictWhy, votesWords } from './lines.ts'
+import { byLocation, coverageWords, dismissedScanner, documentLineParts, durationText, evidenceRows, flagWhere, GAP_WORDS, judgedResearchWords, judgedWords, leftOutEntry, levelWord, modelLines, pathText, plural, profileMetaOf, relatedBasisWords, relatedTotalsWords, relatedWords, reportLineParts, researchWords, roleLine, rowParts, ruleCountWords, ruleWords, scannerWords, sourcePhrase, testCoverageWords, tokenWords, verdictWhy, votesWords } from './lines.ts'
 import type { Reporter, ReportInput } from './reporter.ts'
 import { discardedOf, isPublicView } from './view.ts'
 
@@ -98,6 +99,9 @@ function line(pieces: readonly Piece[], color: boolean): string {
     : `${ESC}[${SGR[style]}m${shown[index]}${ESC}[0m`).join('')
 }
 
+/** Stands for a space inside a quoted path while a line wraps. A quoted path is a JSON string, which holds no raw control character, so it is never one of the path's own. */
+const IN_PATH = String.fromCharCode(0x1F)
+
 /** The width of a text in code points. */
 const widthOf = (text: string): number => [...text].length
 
@@ -124,13 +128,6 @@ function wrap(head: string, prose: string): string[] {
   }
   if (!empty) lines.push(current)
   return lines
-}
-
-/** The path as a column of a line: bare when it holds ASCII letters, digits and `._/@+~=,-` only, so a terminal can link it, else a JSON string, so no space, quote or colon in a name can pass for a column. */
-function pathText(path: string): string {
-  return /^[\w./@+~=,-]+$/.test(path)
-    ? path
-    : JSON.stringify(path)
 }
 
 /** The first characters of a commit's id, as the header names it. */
@@ -230,7 +227,19 @@ function testCoverageLines(verdict: Verdict | PublicVerdict, profile: ProfileMet
       ]
 }
 
-/** A finding's block: its head, which ends with the rule it cites and the scanner that gave it, where it was cited when it moved, its claim, its test coverage when its profile reads it, its evidence rows, its votes and a blank line. */
+/**
+ * What a finding's votes were given of the repository's code beyond the diff, as the line right under its test coverage: `  related code: <file>:<start>-<end>, the
+ * definition of <name>; ...`, wrapped as its claim is, each path whole and quoted as a finding's head quotes an odd one, or `  related code: none (<reasons>)`. No line for a finding that holds none: one of a profile with no lens that asks,
+ * and every finding of a review with related code off.
+ */
+function relatedLines(verdict: Verdict | PublicVerdict): string[] {
+  if (verdict.relatedCode === undefined) return []
+  // An excerpt's path is written as a finding's is, and kept whole: the spaces of a quoted one are not where the line may wrap.
+  const whole = (file: string): string => pathText(file).replaceAll(' ', IN_PATH)
+  return wrap('  related code:', relatedWords(verdict.relatedCode, verdict.votes, whole)).map(line => inertLine(line.replaceAll(IN_PATH, ' ')))
+}
+
+/** A finding's block: its head, which ends with the rule it cites and the scanner that gave it, where it was cited when it moved, its claim, its test coverage when its profile reads it, its related code when its votes were given some, its evidence rows, its votes and a blank line. */
 function findingLines(verdict: Verdict | PublicVerdict, kept: boolean, color: boolean, profile: ProfileMeta | PublicProfileMeta | undefined): string[] {
   return [
     line([
@@ -244,6 +253,7 @@ function findingLines(verdict: Verdict | PublicVerdict, kept: boolean, color: bo
     ...citedLines(verdict),
     ...wrap('  ', verdict.summary).map(inertLine),
     ...testCoverageLines(verdict, profile),
+    ...relatedLines(verdict),
     ...evidenceLines(verdict, color),
     inertLine(`  ${votesWords(verdict)}`),
     '',
@@ -315,6 +325,13 @@ function profileLines(result: ReportInput): string[] {
         : wrap('  ', researchLine(full.meta.profiles[id].research)).map(inertLine),
     ]
   })
+}
+
+/** What the review's related code came to, after the profiles' lines: its totals, or why it read none, wrapped at 80 columns as a profile's research counts are. None for a review with related code off. */
+function relatedTotalLines(meta: QuorumMeta | PublicMeta): string[] {
+  return meta.relatedCode === undefined
+    ? []
+    : wrap('', relatedTotalsWords(meta.relatedCode, relatedBasisWords(meta.source))).map(inertLine)
 }
 
 /** A document's line, as the log writes it: its head, which holds its path, hash or commit whole, then its tail wrapped at spaces as a flag's detail is. */
@@ -430,6 +447,7 @@ export const text: Reporter = {
       ...orderedFindings(result).flatMap(({ verdict, kept }) => findingLines(verdict, kept, color, profileMetaOf(meta, verdict))),
       ...dismissedLines(result),
       ...profileLines(result),
+      ...relatedTotalLines(meta),
       ...reportLines(meta.context.reports),
       ...meta.context.documents.flatMap(documentLines),
       ...leftOutLines(meta.leftOut),

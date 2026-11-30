@@ -3,7 +3,7 @@ import type { ConcurrencyRecord } from '../../core/lanes.ts'
 import type { IncompleteReason, ProviderCalls, QuorumEvent, RoleCalls, StageName } from '../../core/types.ts'
 import type { ReportView } from '../../report/view.ts'
 import { longReview, replay } from '../../testing/events.ts'
-import { contextDocument, contextReport, reportMeta, reportResult, SQL, TOKEN } from '../../testing/report.ts'
+import { contextDocument, contextReport, relatedResult, reportMeta, reportResult, SQL, TOKEN } from '../../testing/report.ts'
 import { DEFAULT_FACTS, fold, startState } from './model.ts'
 import type { ViewFacts, ViewState } from './model.ts'
 import { cappedFix, rerunCouldFill, summaryLines } from './summary.ts'
@@ -1200,6 +1200,48 @@ describe('summaryLines', () => {
     expect(lines(reviewed(incomplete(reason)))).toContain(`gaps: 1 gap(s) ${reason}: ${fix}`)
     // The public view keeps it: the fix is words quorum wrote.
     expect(lines(reviewed(incomplete(reason)), factsOf(), 'public')).toContain(`gaps: 1 gap(s) ${reason}: ${fix}`)
+  })
+
+  describe('the related code line', () => {
+    const wrote = (result = relatedResult(), view: ReportView = 'full'): string[] => lines(replay(longReview()), factsOf({ result }), view).filter(entry => entry.startsWith('related code:'))
+
+    it('says the related code a review gave, after the reports and before the gaps', () => {
+      expect(wrote()).toEqual(['related code: 3 of 4 findings, 7 excerpts'])
+      // The same under the public view, which holds counts alone.
+      expect(wrote(undefined, 'public')).toEqual(['related code: 3 of 4 findings, 7 excerpts'])
+      const written = lines(replay(longReview()), factsOf({
+        result: relatedResult(),
+      }))
+      const line = written.indexOf('related code: 3 of 4 findings, 7 excerpts')
+      expect(written[line + 1]).toMatch(/^gaps: /)
+      // One finding and one excerpt are said in the singular.
+      const one = relatedResult()
+      const meta = one.meta.relatedCode as Extract<NonNullable<typeof one.meta.relatedCode>, { status: 'on' }>
+      expect(wrote({
+        ...one,
+        meta: {
+          ...one.meta,
+          relatedCode: {
+            ...meta,
+            findings: 1,
+            given: 1,
+            excerpts: 1,
+          },
+        },
+      })).toEqual(['related code: 1 of 1 finding, 1 excerpt'])
+    })
+
+    it('writes no line for a review that read none, whose warning said so, or that has none', () => {
+      const off = relatedResult()
+      expect(wrote({
+        ...off,
+        meta: {
+          ...off.meta,
+          relatedCode: { status: 'off', reason: 'diff' },
+        },
+      })).toEqual([])
+      expect(wrote(reportResult())).toEqual([])
+    })
   })
 
   describe('the reports line', () => {

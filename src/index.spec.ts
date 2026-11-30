@@ -480,4 +480,22 @@ describe('runQuorum', () => {
       '1 kept, 0 discarded, 0 unreviewed by panel',
     ])
   })
+
+  it('sends onProgress the warning that a diff names no commit to read related code at, when the config turns it on', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quorum-index-'))
+    try {
+      const file = join(dir, 'quorum.yaml')
+      writeFileSync(file, 'relatedCode: true\n')
+      isolateEnv({ RESEARCH_MODEL: 'env-model', QUORUM_RESEARCH_CONTEXT_TOKENS: '131072', QUORUM_CONFIG: file })
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => ollamaReply('{"findings":[]}')))
+      const lines: string[] = []
+      const result = await runQuorum(diff, line => lines.push(line))
+      // The review's own line, before any call, and the result says what the line does.
+      expect(lines[0]).toBe('warning: related code: off for this review, since a diff names no commit to read it at')
+      expect(lines.filter(line => line.includes('related code'))).toHaveLength(1)
+      expect(result.meta.relatedCode).toEqual({ status: 'off', reason: 'diff' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -8,7 +8,7 @@ import { VERSION } from '../core/version.ts'
 import { publicView } from '../report/view.ts'
 import { harness } from '../testing/cli.ts'
 import { stubChat } from '../testing/http.ts'
-import { judgedResult, reportResult } from '../testing/report.ts'
+import { judgedResult, relatedResult, reportResult, withoutRelatedCode } from '../testing/report.ts'
 import { EXIT, runCli } from './main.ts'
 import { readResultText, REPORT_USAGE } from './report.ts'
 
@@ -197,6 +197,77 @@ describe('quorum report', () => {
       'payload',
     ])
     expect(unlifted.stdout).not.toBe(lifting.stdout)
+  })
+
+  it('renders a saved result\'s related code, as the review command would, in every format', async () => {
+    const saved = relatedResult()
+    // A vote's reasoning quotes a row of an excerpt, which the full result records and no view shows.
+    saved.kept[0].votes[0].quotesRelatedCode = true
+    write('related.json', inertJson({
+      ...saved,
+      meta: { ...saved.meta, version: VERSION },
+    }))
+    const text = await quorum(['report', 'related.json', '-f', 'text'])
+    expect([text.code, text.stderr]).toEqual([EXIT.ok, ''])
+    expect(text.stdout).toContain('\n  related code: src/lib/paths.ts:9-31, the definition of safeJoin;\n  src/api/routes.ts:118-125, a caller of serve; reachability was shown the first\n  1\n')
+    expect(text.stdout).toContain('\nrelated code at 0c41d7e, the merge base: 3 of 4 findings given some; 7 excerpts,\n')
+    const view = await quorum([
+      'report',
+      'related.json',
+      '--view',
+      'public',
+      '-f',
+      'text',
+    ])
+    expect(view.stdout).toContain('\n  related code: src/lib/paths.ts:9-31, the definition of safeJoin;\n')
+    expect(view.stdout).toContain('\nrelated code at 0c41d7e, the merge base: 3 of 4 findings given some;')
+    const markdown = await quorum([
+      'report',
+      'related.json',
+      '-f',
+      'markdown',
+    ])
+    expect(markdown.stdout).toContain(' · related code: `src/lib/paths.ts:9-31`, `src/api/routes.ts:118-125`\n')
+    expect(markdown.stdout).toContain('#### Related code\n\n- read at `0c41d7e`, the merge base: 3 of 4 findings given some;')
+    // The JSON result keeps what the review recorded, the public view all but the vote's quote.
+    const json = JSON.parse((await quorum(['report', 'related.json', '-f', 'json'])).stdout)
+    expect(json.kept[0].relatedCode.excerpts).toHaveLength(2)
+    expect(json.kept[0].votes[0]).toMatchObject({ relatedCode: 1, quotesRelatedCode: true })
+    expect(json.meta.relatedCode).toMatchObject({
+      status: 'on',
+      findings: 4,
+      given: 3,
+      excerpts: 7,
+    })
+    const hidden = JSON.parse((await quorum([
+      'report',
+      'related.json',
+      '--view',
+      'public',
+      '-f',
+      'json',
+    ])).stdout)
+    expect(hidden.kept[0].votes[0]).toEqual({
+      angle: 'reachability',
+      keep: true,
+      failure: null,
+      relatedCode: 1,
+    })
+    expect(hidden.meta.relatedCode).toMatchObject({ status: 'on', given: 3 })
+    // SARIF and the one-line brief say none of it: the log of a review that read related code is the log of one that read none.
+    write('plain.json', inertJson({
+      ...withoutRelatedCode(saved),
+      meta: {
+        ...withoutRelatedCode(saved).meta,
+        version: VERSION,
+      },
+    }))
+    for (const format of ['sarif', 'brief']) {
+      const read = (await quorum(['report', 'related.json', '-f', format])).stdout
+      expect(read).toBe((await quorum(['report', 'plain.json', '-f', format])).stdout)
+      expect(read.toLowerCase()).not.toContain('related')
+    }
+    expect((await quorum(['report', 'plain.json', '-f', 'text'])).stdout).not.toContain('related code')
   })
 
   it('reads the result from stdin with - or no argument, and refuses a terminal', async () => {

@@ -1,6 +1,6 @@
 # Related code
 
-A vote reads a finding's claim, the code the harness read around the cited line and the diff section of the cited file. A diff holds only the code a change touches, and whether a sink is reachable, or whether a check elsewhere already neutralizes it, often rests on code the change leaves alone: the definition of a function it calls, or the callers of the function it sits in. **Related code** gives the votes of the lenses that ask for it those excerpts, picked by rules of code from the finding's cited row and read from the repository at a commit quorum resolves. It is off unless you turn it on. This page says what it is and why it is off, how to turn it on, which commit it reads, what the rules read, the files it never reads, how comments are treated, the bounds, and what it cannot do.
+A vote reads a finding's claim, the code the harness read around the cited line and the diff section of the cited file. A diff holds only the code a change touches, and whether a sink is reachable, or whether a check elsewhere already neutralizes it, often rests on code the change leaves alone: the definition of a function it calls, or the callers of the function it sits in. **Related code** gives the votes of the lenses that ask for it those excerpts, picked by rules of code from the finding's cited row and read from the repository at a commit quorum resolves. It is off unless you turn it on. This page says what it is and why it is off, how to turn it on, which commit it reads, what the rules read, the files it never reads, how comments are treated, the bounds, what a person sees, and what it cannot do.
 
 ## What related code is, and why it is off
 
@@ -44,8 +44,8 @@ profiles:
 No `QUORUM_*` variable sets it. A flag on a lens changes nothing while the switch is off, so the built-in lenses carry theirs always. `--print-config` prints the switch, and under each profile the lenses that ask, while it is on: [Printing the resolved config](./10-cli.md#printing-the-resolved-config).
 
 - **A reader opens before any call.** With it on, the review opens the repository at the read commit once the source and the context are read, before the banner, the estimate and any call. A reader that cannot open ends the review with exit `2`, and nothing is sent.
-- **The review says so.** Before any call it writes one line on stderr, the lenses that ask by profile, in the profile's order, then the commit and how the source names it: `related code: on for security's reachability and defenses, read at 3a9c2d1, the merge base`. When no lens of the profiles that run asks for it, as with `--profile best-practices`, it says `related code: on, read at 3a9c2d1, the merge base, and no lens of the profiles that run asks for it`, and the run warns once, `relatedCode: is on, and no lens of the quorum's profiles asks for related code: set relatedCode on a lens`.
-- **A source with no commit runs without it, and says so.** A diff file or standard input names no commit to read, and the local changes of a repository with no commit yet have none: the review is the one quorum runs with it off, request for request, and warns `related code: off for this review, since a diff names no commit to read it at`, or `... since the repository has no commit yet to read it at`. The result records `meta.relatedCode` as `off`, with `diff` or `no-commit-yet` for its reason.
+- **The review says so.** Before any call it writes one line on stderr, the lenses that ask by profile, in the profile's order, then the commit and how the source names it: `related code: on for security's reachability and defenses, read at 3a9c2d1, the merge base`. When no lens of the profiles that run asks for it, as with `--profile best-practices`, it says `related code: on, read at 3a9c2d1, the merge base, and no lens of the profiles that run asks for it`, and the run warns once, `relatedCode: is on, and no lens of the quorum's profiles asks for related code: set relatedCode on a lens`. Under `--progress none`, which writes the warnings and the errors alone, the start line is not written and the warnings are; under `--progress json` it is the `relatedCode` of the `run:start` event: [What a person sees](#what-a-person-sees).
+- **A source with no commit runs without it, and says so.** A diff file or standard input names no commit to read, and the local changes of a repository with no commit yet have none: the review is the one quorum runs with it off, request for request, and warns `related code: off for this review, since a diff names no commit to read it at`, or `... since the repository has no commit yet to read it at`, in every progress mode but `json`, whose event says it. The result records `meta.relatedCode` as `off`, with `diff` or `no-commit-yet` for its reason.
 - **A path review counts it in its bounds.** The estimate a path review prints before any call counts the block each vote of a lens that asks may carry, so the token cap it derives holds them: [The bounds of a path review](./15-sources.md#the-bounds-of-a-path-review).
 - **`quorum mcp` and a patch suite refuse it.** The MCP server refuses a config that turns it on when it starts, since its calling agent can write the commits it would read: [The MCP server](./90-mcp.md). A patch suite refuses a configuration that turns it on, since a patch names no commit to read it at: [Benchmarks](./70-bench.md).
 
@@ -129,6 +129,64 @@ Why: related code is there to show a check, and a comment is none. A planted or 
 - **The diff block is the same with and without it.** The block is chosen from the room a request has without related code, so related code never pushes out any of the diff a vote reads without it, and on a small window it may hold one excerpt or none, counted (`overRoom`).
 - **An overflow is said, never a gap.** Every drop is counted in the finding's record and the review's: a vote with less related code reads all of the diff it reads without it, so it is no less than a vote without it, and no cap of related code makes a review incomplete.
 - **Every vote is reserved with its block** under the token cap, as every call is.
+
+## What a person sees
+
+A review that reads related code says what it gave, in every format and in the live view. Every line is written from an event or a field of the result, never from what a vote said, and every path in one passes `inertLine`, or a code span in Markdown, as every path in a report does. A review with related code off writes none of it, and its reports are the ones it always wrote.
+
+Under a finding of a profile with a lens that asks, after its claim and its test coverage and before its evidence, the text report names the excerpts its votes were given, each as its file, its lines and what it answers, wrapped at 80 columns as the claim is. A file is written as the finding's own is: bare when it holds ASCII letters, digits and `._/@+~=,-` only, else as a JSON string, kept whole at a wrap, so a name that holds `; ` and spaces never reads as two excerpts:
+
+```text
+HIGH  security  src/api/files.ts:42  CWE-22
+  The requested name reaches the file system through safeJoin without a check.
+  related code: src/lib/paths.ts:9-31, the definition of safeJoin;
+  src/api/routes.ts:118-125, a caller of serve
+      41   export function serve(root, name) {
+   >  42 +   const target = safeJoin(root, name)
+      43     return readFile(target)
+  kept by 3 of 3 lenses
+```
+
+- **An excerpt cut at its byte cap** ends with ` (cut)`.
+- **A lens that was shown fewer** closes the line, `; reachability was shown the first 1` for the first, `, defenses the first 1` for the next ones, `none` for 0: every voter is sent the same excerpts in the same order, and a vote that did not have the room carried a prefix.
+- **A finding given none** says why, `  related code: none (2 names the change defines, 1 name too common)`, in the words of the counts below, with the finding's own words for the reasons that count findings: `no function around the cited row`, `its lookup failed`, `no cited row of its own`, `its file is one related code does not read`, `past the review's 32 MiB of files` and `stopped`. When the rules found nothing to say, `none (nothing found)`.
+- **A finding of a profile with no lens that asks** has no line, whatever the review reads: `best-practices`' findings never do.
+
+After the last profile's lines the text report totals what the review gave, or says why it gave none:
+
+```text
+related code at 0c41d7e, the merge base: 3 of 4 findings given some; 7 excerpts,
+  9412 bytes; 12 comment lines left out; 2 names too common, 1 excerpt past a
+  vote's room
+related code: off for this review, since a diff names no commit to read it at
+```
+
+The totals read `<g> of <f> finding(s) given some`: the findings the review worked out related code for, and those a vote carried an excerpt for; then the excerpts and their bytes, an integer, as a document's are; then the comment lines left out and the counts of what the rules dropped, each part left out at 0. The counts, each through the plural of its noun, in this order, and a finding's line says the same words for the names and the excerpts:
+
+| Count | The review's totals | A finding's line |
+| --- | --- | --- |
+| Names a touched file defines | `<n> name(s) the change defines` | the same |
+| Names with too many definitions or call sites | `<n> name(s) too common` | the same |
+| Member names defined more than once | `<n> member name(s) defined more than once` | the same |
+| Names past the 8 looked up | `<n> name(s) past the 8 looked up` | the same |
+| No function around the cited row | `<n> finding(s) with no function around the cited row` | `no function around the cited row` |
+| Excerpts past the caps | `<n> excerpt(s) past a finding's 4 definitions and 3 callers` | the same |
+| Excerpts not read as source | `<n> excerpt(s) not read as source` | the same |
+| Excerpts held | `<n> excerpt(s) held (<k> credential(s), <k> hidden character(s), <k> addressed to a reviewer)`, each kind left out at 0 | `<n> excerpt(s) held` |
+| Excerpts past a vote's room | `<n> excerpt(s) past a vote's room` | the same |
+| Lookups git failed | `<n> lookup(s) git failed` | `its lookup failed` |
+| No cited row | `<n> finding(s) with no cited row` | `no cited row of its own` |
+| A file related code does not read | `<n> finding(s) in a file related code does not read` | `its file is one related code does not read` |
+| Past the review's 32 MiB of files | `<n> finding(s) past the review's 32 MiB of files` | `past the review's 32 MiB of files` |
+| Stopped | `<n> finding(s) stopped` | `stopped` |
+
+The other places say it as follows:
+
+- **The live view** ends the panel row of a profile with a lens that asks with the findings given some, of those worked out so far: `security  panel    ████████░░░░░░░░░░░░  12/30 votes · 3 kept · related code 4/6`. The bar gives up cells before the count is cut: [The live view](./10-cli.md#the-live-view). The row counts the findings an excerpt was picked for, and the totals count the findings a vote carried an excerpt to, so on a small window, where no vote has the room for what was picked, the row can end at `4/4` while the totals read `3 of 4 findings given some`.
+- **The progress lines** hold the start line and the off warning ([Turning it on](#turning-it-on)) and one warning more, written when git failed a finding's lookup, so its finding goes without: `warning: related code: the lookup of src/api/files.ts:42 failed, so its finding goes without related code`. It names the row, its file written as the finding's is, starts with no profile's id and is a warning, so `--progress none` writes it, and the off warning, which is the only other line of the review's events it writes: [The modes](./10-cli.md#the-modes). Under `--view public`, whose log names no finding's file or line, it reads `warning: related code: a lookup failed, so its finding goes without related code`, in every mode that writes it. A program that calls `runQuorum` is sent them through `onProgress`: [Library API](../95-reference/30-library-api.md).
+- **The summary on stderr** has one line, after the reports line and before the gaps: `related code: 3 of 4 findings, 7 excerpts`. A review whose related code is off (a diff, or no commit yet) writes none, since its warning said so; a review that opened a reader writes its totals in every report, this line among them, even when no lens of its profiles asks, as `0 of 0 findings, 0 excerpts`: [The summary](./10-cli.md#the-summary).
+- **The Markdown summary** ends a finding's head with its excerpts in code spans, `` · related code: `src/lib/paths.ts:9-31`, `src/api/routes.ts:118-125` ``, nothing for a finding given none, and has a `#### Related code` block after the documents read, one item, the totals without the words its heading says and the commit in a code span: ``- read at `0c41d7e`, the merge base: 3 of 4 findings given some; 7 excerpts, 9412 bytes; ...``. The budget keeps the block whole. A finding's line comment and the SARIF log say none of it: [Reports for GitHub](./80-reports.md#related-code-in-the-reports).
+- **`quorum report`** writes them from a saved result, through the same reporters, in every format and under `--view public`, which keeps the excerpts' places, the counts and each vote's count, and never whether a vote's reasoning quotes a row of an excerpt: [`quorum report`](./10-cli.md#quorum-report).
 
 ## What it cannot do
 

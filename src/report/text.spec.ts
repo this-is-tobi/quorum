@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Outcome } from '../core/outcome.ts'
-import type { ContextReport, Flag, IncompleteEntry, LeftOutFile, LensVote, LineTestCoverage, PublicView, QuorumResult, ResearchRecord, ReviewSource, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
-import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, judgedResult, LIFTED, PASS, reportMeta, reportResult, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, SQLI, TOKEN, UPLOAD } from '../testing/report.ts'
-import { inertLine } from '../core/sanitize.ts'
+import { HIDDEN_CLASS, inertLine } from '../core/sanitize.ts'
+import type { ContextReport, Flag, IncompleteEntry, LeftOutFile, LensVote, LineTestCoverage, PublicView, QuorumResult, RelatedCode, ResearchRecord, ReviewSource, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
+import { blankResult, cast, contextDocument, contextReport, coverageProfile, coverageRecord, dismissedAt, FAILED, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, judgedResult, LIFTED, PASS, relatedResult, reportMeta, reportResult, scannedResult, SCANNER_REPORTS, SERVED_AS_TWO, SQL, SQLI, TOKEN, UPLOAD } from '../testing/report.ts'
 import { documentLine } from './lines.ts'
 import { text } from './text.ts'
 import { publicView } from './view.ts'
@@ -1530,5 +1530,282 @@ describe('text', () => {
       '  with a missed branch, 6 not measured, 40 covered; read in part',
       '  2 lcov: could not be read',
     ])
+  })
+
+  it('writes a finding\'s related code after its claim, and the totals after the profiles', () => {
+    const lines = render(relatedResult())
+    expect(lines).toEqual([
+      'quorum 0.6.0 · range 1f3a9c2...7b2e4d0 · security · 1 file',
+      '',
+      'HIGH  security  src/api/files.ts:42  CWE-22',
+      '  The requested name reaches the file system through safeJoin without a check.',
+      '  related code: src/lib/paths.ts:9-31, the definition of safeJoin;',
+      '  src/api/routes.ts:118-125, a caller of serve; reachability was shown the first',
+      '  1',
+      '      41   export function serve(root, name) {',
+      '   >  42 +   const target = safeJoin(root, name)',
+      '      43     return readFile(target)',
+      '  kept by 3 of 3 lenses',
+      '',
+      'security (fail-on high): 1 kept, 0 unreviewed, 0 discarded',
+      '  1 of 1 file reviewed',
+      '  research: 1 part(s), 3 finding(s) listed, 3 to the panel',
+      'related code at 0c41d7e, the merge base: 3 of 4 findings given some; 7 excerpts,',
+      '  9412 bytes; 12 comment lines left out; 2 names too common, 1 excerpt past a',
+      '  vote\'s room',
+      'took 41s, 48.1k tokens in and 4.19k out',
+      'exit 1, findings: a gating profile kept a finding at or above its fail-on level',
+      '',
+    ])
+    // The lines hold quorum's words and a path, so color marks none of them.
+    const colored = render(relatedResult(), FINDINGS, true)
+    expect(colored.slice(4, 7)).toEqual(lines.slice(4, 7))
+    expect(colored.slice(15, 18)).toEqual(lines.slice(15, 18))
+    // The public view keeps the counts and the places, so it says the same.
+    const view = render(publicView(relatedResult()))
+    expect(view.slice(4, 7)).toEqual(lines.slice(4, 7))
+    const totals = view.findIndex(line => line.startsWith('related code at'))
+    expect(view.slice(totals, totals + 3)).toEqual(lines.slice(15, 18))
+  })
+
+  it('writes a finding given nothing as `none` and its reasons, and none for a finding of a profile with no lens that asks', () => {
+    const given = (changes: Partial<RelatedCode>): Verdict => ({
+      ...relatedResult().kept[0],
+      relatedCode: {
+        excerpts: [],
+        dropped: {
+          leftToDiff: 0,
+          tooCommon: 0,
+          member: 0,
+          moreNames: 0,
+          pastCap: 0,
+          notSource: 0,
+          held: 0,
+          overRoom: 0,
+          unreadable: 0,
+        },
+        ...changes,
+      },
+    })
+    /** The finding's related code as one line: its wrapped lines, from the first to the evidence, joined at the spaces they were wrapped at. */
+    const wrote = (verdict: Verdict): string[] => {
+      const lines = render(reportResult({
+        kept: [verdict],
+        unreviewed: [],
+        discarded: [],
+        meta: { relatedCode: relatedResult().meta.relatedCode },
+      }))
+      const from = lines.findIndex(line => line.startsWith('  related code:'))
+      return [
+        lines.slice(from, lines.findIndex(line => line.startsWith('      41'))).map((line, index) => index === 0
+          ? line
+          : line.trim()).join(' '),
+      ]
+    }
+    expect(wrote(given({}))).toEqual(['  related code: none (nothing found)'])
+    expect(wrote(given({ none: 'cited-file' }))).toEqual(['  related code: none (its file is one related code does not read)'])
+    expect(wrote(given({ none: 'no-row' }))).toEqual(['  related code: none (no cited row of its own)'])
+    expect(wrote(given({
+      dropped: {
+        leftToDiff: 2,
+        tooCommon: 1,
+        member: 0,
+        moreNames: 0,
+        noFunction: true,
+        pastCap: 0,
+        notSource: 0,
+        held: 0,
+        overRoom: 0,
+        unreadable: 0,
+      },
+    }))).toEqual(['  related code: none (2 names the change defines, 1 name too common, no function around the cited row)'])
+    // A finding of a profile with no lens that asks, `best-practices`, records none, so its block has no line, beside a finding of `security` that has one.
+    const both = relatedResult()
+    const advice: Verdict = {
+      ...SQL,
+      profile: 'best-practices',
+      file: 'src/api/routes.ts',
+      line: 7,
+    }
+    const lines = render(reportResult({
+      kept: [both.kept[0], advice],
+      unreviewed: [],
+      discarded: [],
+      meta: {
+        profiles: { security: both.meta.profiles.security, 'best-practices': both.meta.profiles.security },
+        relatedCode: both.meta.relatedCode,
+      },
+    }))
+    expect(lines.filter(line => line.startsWith('  related code:'))).toEqual(['  related code: src/lib/paths.ts:9-31, the definition of safeJoin;'])
+    const adviceAt = lines.findIndex(line => line.startsWith('HIGH  best-practices'))
+    expect(adviceAt).toBeGreaterThan(0)
+    expect(lines.slice(adviceAt, lines.indexOf('', adviceAt)).some(line => line.includes('related code'))).toBe(false)
+  })
+
+  it('writes the totals as the review that read none says why, and names the commit by the source that gives it', () => {
+    const off = (reason: 'diff' | 'no-commit-yet'): string[] => render(blankResult({
+      relatedCode: { status: 'off', reason },
+    }))
+    // The line wraps at 80 columns as a profile's research counts do, after the last profile's lines.
+    expect(off('diff').slice(-5, -2)).toEqual([
+      '  research: 0 part(s), 0 finding(s) listed, 0 to the panel',
+      'related code: off for this review, since a diff names no commit to read it at',
+      'took 0.0s, no token count reported',
+    ])
+    expect(off('no-commit-yet').slice(-6, -2)).toEqual([
+      '  research: 0 part(s), 0 finding(s) listed, 0 to the panel',
+      'related code: off for this review, since the repository has no commit yet to',
+      '  read it at',
+      'took 0.0s, no token count reported',
+    ])
+    const commit = 'e'.repeat(40)
+    const at = (source: ReviewSource): string => render({
+      ...relatedResult(),
+      meta: {
+        ...relatedResult().meta,
+        source,
+      },
+    }).find(line => line.startsWith('related code at'))!
+    expect(at({ kind: 'local', head: commit, objectFormat: 'sha1' })).toMatch(/^related code at 0c41d7e, HEAD: 3 of 4 findings/)
+    expect(at({
+      kind: 'paths',
+      commit,
+      paths: ['src'],
+      skips: true,
+      objectFormat: 'sha1',
+    })).toMatch(/^related code at 0c41d7e, the reviewed commit: 3 of 4 findings/)
+  })
+
+  it('writes no related code line for a review with it off, and no totals for a result that records none', () => {
+    expect(render(reportResult()).filter(line => line.includes('related code'))).toEqual([])
+    // A result a program wrote by hand with a finding's record and no meta of it says the finding's own and no totals.
+    const hand = relatedResult()
+    const { relatedCode: _meta, ...without } = hand.meta
+    const lines = render({ ...hand, meta: without })
+    expect(lines.filter(line => line.startsWith('related code at'))).toEqual([])
+    expect(lines.filter(line => line.startsWith('  related code:')).length).toBe(1)
+  })
+
+  it('quotes an excerpt\'s odd path as a finding\'s head does, and keeps it whole at a wrap, so no name reads as two excerpts', () => {
+    const odd = relatedResult()
+    const [security] = odd.kept
+    const lookalike = 'src/api/a.ts:1-2, a caller of serve; src/api/evil.ts'
+    const result: QuorumResult = {
+      ...odd,
+      kept: [
+        {
+          ...security,
+          relatedCode: {
+            ...security.relatedCode!,
+            excerpts: [
+              security.relatedCode!.excerpts[0],
+              { ...security.relatedCode!.excerpts[1], file: lookalike },
+            ],
+          },
+        },
+      ],
+    }
+    for (const lines of [
+      render(result),
+      render(publicView(result)),
+    ]) {
+      const claim = lines.findIndex(line => line.startsWith('  The requested name'))
+      const related = lines.slice(claim + 1, lines.findIndex(line => line.startsWith('      41')))
+      // The first excerpt fills its line, and the quoted path, with the spaces of its own, moves whole to the next.
+      expect(related).toEqual([
+        '  related code: src/lib/paths.ts:9-31, the definition of safeJoin;',
+        '  "src/api/a.ts:1-2, a caller of serve; src/api/evil.ts":118-125, a caller of',
+        '  serve; reachability was shown the first 1',
+      ])
+      // Outside its quotes the line holds one definition and one caller, as many as the finding was given.
+      expect(related.join(' ').replaceAll(/"[^"]*"/g, '').match(/, (?:the definition of|a caller of) /g)).toHaveLength(2)
+    }
+    // A path with a hidden character is quoted too, and the override is shown as the code point; the ordinary paths of the first excerpt above stay bare.
+    const hidden = {
+      ...result,
+      kept: [
+        {
+          ...result.kept[0],
+          relatedCode: {
+            ...result.kept[0].relatedCode!,
+            excerpts: [
+              { ...result.kept[0].relatedCode!.excerpts[0], file: `src/${RLO}x.ts` },
+            ],
+          },
+        },
+      ],
+    }
+    expect(render(hidden).find(line => line.startsWith('  related code:'))).toBe('  related code: "src/<U+202E>x.ts":9-31, the definition of safeJoin')
+  })
+
+  it('writes a hostile excerpt path, name and commit as inert text, in the finding\'s line and in the totals', () => {
+    const hostile = relatedResult()
+    const [security] = hostile.kept
+    const result: QuorumResult = {
+      ...hostile,
+      kept: [
+        {
+          ...security,
+          relatedCode: {
+            ...security.relatedCode!,
+            excerpts: [
+              {
+                file: `src/${RLO}x${ESC}[2J${BEL}\n##[add-mask]::.ts`,
+                start: 1,
+                end: 9,
+                kind: 'definition',
+                name: `safe${ESC}Join`,
+                bytes: 100,
+              },
+            ],
+          },
+        },
+      ],
+      meta: {
+        ...hostile.meta,
+        relatedCode: {
+          ...hostile.meta.relatedCode!,
+          commit: `abc${ESC}[2Jdef`.padEnd(40, 'a'),
+        } as typeof hostile.meta.relatedCode,
+      },
+    }
+    const hidden = new RegExp(`[${HIDDEN_CLASS}]`, 'u')
+    // A public view is a result quorum writes, whose commit is an id: only a full result a program built by hand can hold another.
+    const viewed = {
+      ...result,
+      meta: { ...result.meta, relatedCode: hostile.meta.relatedCode },
+    }
+    for (const color of [false, true]) {
+      for (const [lines, commit] of [
+        [
+          render(result, FINDINGS, color),
+          'abc<U+001B>[2J',
+        ],
+        [
+          render(publicView(viewed), FINDINGS, color),
+          '0c41d7e',
+        ],
+      ] as const) {
+        const claim = lines.findIndex(line => line.startsWith('  The requested name'))
+        const related = lines.slice(claim + 1, lines.findIndex(line => line.startsWith('      41')))
+        const totals = lines.filter(line => line.startsWith('related code at'))
+        // The path holds hidden characters, so it is quoted as a finding's is: its controls are JSON escapes, its override is shown as the code point, and the line still breaks only between words.
+        const escape = String.fromCharCode(0x5C)
+        expect(related).toEqual([
+          `  related code: "src/<U+202E>x${escape}u001b[2J${escape}u0007${escape}n##<U+005B>add-mask]::.ts":1-9, the definition`,
+          '  of safe<U+001B>Join',
+        ])
+        expect(totals).toEqual([
+          expect.stringContaining(`related code at ${commit}, the merge base: 3 of 4 findings`),
+        ])
+        for (const line of [
+          ...related,
+          ...totals,
+        ]) {
+          expect(line).toBe(inertLine(line))
+          expect(line).not.toMatch(hidden)
+        }
+      }
+    }
   })
 })

@@ -823,7 +823,7 @@ describe('renderEvent', () => {
     })).toBeUndefined()
   })
 
-  it.each<[string, RelatedStart | undefined, string | undefined]>([
+  it.each<[string, RelatedStart | QuorumEvent | undefined, string | undefined, string?]>([
     [
       'a profile\'s lenses in its order, with the commit and how the source names it',
       {
@@ -883,16 +883,42 @@ describe('renderEvent', () => {
       'warning: related code: off for this review, since the repository has no commit yet to read it at',
     ],
     ['nothing when the review has no related code to say', undefined, undefined],
-  ])('writes the start of a review\'s related code from its run:start event: %s', (_, relatedCode, line) => {
-    const event: QuorumEvent = {
-      ...started(['security']),
-      ...relatedCode === undefined
-        ? {}
-        : { relatedCode },
-    }
+    [
+      'a lookup git failed, as a warning that names the row, and under the public view names none',
+      lookup({ failed: true }),
+      'warning: related code: the lookup of src/api/files.ts:42 failed, so its finding goes without related code',
+      'warning: related code: a lookup failed, so its finding goes without related code',
+    ],
+    [
+      'a lookup git failed at a file with a space, quoted as a finding\'s head quotes it',
+      lookup({ failed: true, file: 'src/my file; a.ts' }),
+      'warning: related code: the lookup of "src/my file; a.ts":42 failed, so its finding goes without related code',
+      'warning: related code: a lookup failed, so its finding goes without related code',
+    ],
+    [
+      'nothing for a lookup that went well, whatever it gave',
+      lookup({ excerpts: 2, bytes: 1540 }),
+      undefined,
+    ],
+    [
+      'nothing for a finding given none for the rules\' own reasons',
+      lookup({ none: 'cited-file' }),
+      undefined,
+    ],
+  ])('writes the start line, the off warning and a failed lookup\'s warning from their events: %s', (_, given, line, publicLine = line) => {
+    const event: QuorumEvent = given !== undefined && 'type' in given
+      ? given
+      : {
+          ...started(['security']),
+          ...given === undefined
+            ? {}
+            : { relatedCode: given },
+        }
     // The line is the review's, so no profile's prefix starts it.
     expect(renderEvent(event)).toBe(line)
     expect(renderEvent(event, true)).toBe(line)
+    // The public view's log leaves out a finding's file and line, as it does for a finding dropped as invalid.
+    expect(renderEvent(event, true, 'public')).toBe(publicLine)
   })
 
   it('prefixes a profile\'s lines, and never the flag or totals lines', () => {
@@ -941,6 +967,23 @@ function started(profiles: string[]): QuorumEvent {
         lenses: { impact: API },
       },
     ])),
+  }
+}
+
+/** The `related-code` event of the finding at `src/api/files.ts:42` that was given nothing, `changes` made to it. */
+function lookup(changes: Partial<Extract<QuorumEvent, { type: 'related-code' }>> = {}): QuorumEvent {
+  return {
+    type: 'related-code',
+    profile: 'security',
+    findingId: 'f',
+    file: 'src/api/files.ts',
+    line: 42,
+    excerpts: 0,
+    bytes: 0,
+    commentLines: 0,
+    held: { credential: 0, hidden: 0, addressed: 0 },
+    durationMs: 3,
+    ...changes,
   }
 }
 
