@@ -97,7 +97,7 @@ const KIND_WORDS: Readonly<Record<DocumentKind, string>> = {
 }
 
 /** How many characters of a commit's id, and of a document's hash, a line shows. */
-const SHORT_COMMIT = 7
+export const SHORT_COMMIT = 7
 const SHORT_HASH = 12
 
 /** How a line writes what it names of a document that has a place: its path, its commit and its hash. */

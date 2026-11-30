@@ -325,7 +325,9 @@ const REPOSITORY_REFUSAL = 'reads a document of the repository, which runQuorum 
  * prints on stderr after its banner, never the banner or a warning. A configuration error, a missing
  * model included, rejects with a `ConfigError`, even for an empty diff. It cannot read the documents of the
  * repository that a `{ repository }` entry names, so a config that lists one is refused, before any call, at
- * the entry: build the quorum with `fromConfig` and pass `readContext`'s context to `review`.
+ * the entry: build the quorum with `fromConfig` and pass `readContext`'s context to `review`. A diff names no commit to read related
+ * code at, so a config that turns `relatedCode` on reviews it without, and the result records `meta.relatedCode` as `off`: open a reader
+ * with `openRelatedCode` and pass it to `review` of a quorum built with `fromConfig` to review a source that names one.
  *
  * @deprecated Use loadConfig and fromConfig
  *

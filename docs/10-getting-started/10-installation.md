@@ -185,7 +185,10 @@ Options:
       --send <path>        Send a file held as a secret to the models all the same; repeat it to send several
       --sarif <path>       Read a SARIF log a scan wrote, written [<profile>=]<path>; its issues on the change are judged like findings; repeat it to read several
       --sonarqube <path>   Read a saved SonarQube api/issues/search response, written [<profile>=]<path>; repeat it to read several
+      --lcov <path>        Read an lcov tracefile a test run wrote, for the profiles that read test coverage; repeat it to read several, and they are merged
       --scan-root <dir>    The absolute directory the scanners ran in, stripped from the absolute paths their reports name; the repository's top level by default
+      --related-code       Give the votes of the lenses that ask the repository's code a finding's line names, read at a commit quorum resolves
+      --no-related-code    Turn related code off for this review, over the config's relatedCode
       --allow-incomplete   Exit 0 instead of 4 when every gap is a vote that failed in passing: a dropped connection, a timeout, or an HTTP 408, 409, 429 or 5xx
       --fail-on <level>    Exit 1 for a kept finding at or above high, medium or low, or never with none; <profile>=<level> sets one profile
   -f, --format <format>    Write the report on stdout in this format: text, json, brief, markdown, payload or sarif; text on a terminal, else json

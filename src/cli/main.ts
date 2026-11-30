@@ -10,6 +10,7 @@ import { reviewSettings } from '../config/settings.ts'
 import type { SettingsFacts } from '../config/settings.ts'
 import { isScanRoot } from '../context/paths.ts'
 import { readContext } from '../context/read.ts'
+import { openRelatedCode } from '../context/related.ts'
 import { reportRequestIssues } from '../context/reports.ts'
 import type { ReportRequest } from '../context/reports.ts'
 import { systemClock } from '../core/clock.ts'
@@ -75,6 +76,8 @@ const USAGE = [
   '      --sonarqube <path>   Read a saved SonarQube api/issues/search response, written [<profile>=]<path>; repeat it to read several',
   '      --lcov <path>        Read an lcov tracefile a test run wrote, for the profiles that read test coverage; repeat it to read several, and they are merged',
   '      --scan-root <dir>    The absolute directory the scanners ran in, stripped from the absolute paths their reports name; the repository\'s top level by default',
+  '      --related-code       Give the votes of the lenses that ask the repository\'s code a finding\'s line names, read at a commit quorum resolves',
+  '      --no-related-code    Turn related code off for this review, over the config\'s relatedCode',
   '      --allow-incomplete   Exit 0 instead of 4 when every gap is a vote that failed in passing: a dropped connection, a timeout, or an HTTP 408, 409, 429 or 5xx',
   '      --fail-on <level>    Exit 1 for a kept finding at or above high, medium or low, or never with none; <profile>=<level> sets one profile',
   '  -f, --format <format>    Write the report on stdout in this format: text, json, brief, markdown, payload or sarif; text on a terminal, else json',
@@ -106,6 +109,8 @@ const OPTIONS = {
   sonarqube: { type: 'string', multiple: true },
   lcov: { type: 'string', multiple: true },
   'scan-root': { type: 'string', multiple: true },
+  'related-code': { type: 'boolean' },
+  'no-related-code': { type: 'boolean' },
   'allow-incomplete': { type: 'boolean' },
   'fail-on': { type: 'string', multiple: true },
   format: { type: 'string', short: 'f', multiple: true },
@@ -160,7 +165,7 @@ type Flags = ReturnType<typeof parseFlags<typeof OPTIONS>>
  * their size is the change's.
  *
  * Its flags are `--config`, `--profile`, `--range`, `--local`, `--staged`, `--trust-repo-config`, `--path`,
- * `--at`, `--no-default-skips`, `--large`, `--send`, `--sarif`, `--sonarqube`, `--lcov`, `--scan-root`, `--allow-incomplete`, `--fail-on`, `--format`, `--output`,
+ * `--at`, `--no-default-skips`, `--large`, `--send`, `--sarif`, `--sonarqube`, `--lcov`, `--scan-root`, `--related-code`, `--no-related-code`, `--allow-incomplete`, `--fail-on`, `--format`, `--output`,
  * `--color`, `--progress`, `--view`, `--state`, `--no-state`, `--print-config`, `--help` and `--version`; a usage error prints the usage after its message. Its
  * settings are the config file `--config` or `QUORUM_CONFIG`
  * names (`--config` resolved against `io.cwd`, `QUORUM_CONFIG` an absolute path), and the `QUORUM_*`
@@ -182,6 +187,14 @@ type Flags = ReturnType<typeof parseFlags<typeof OPTIONS>>
  * no profile that runs reads test coverage, is a configuration error right after the config loads, before any git (`reportRequestIssues`). A report's file
  * that is missing, a link, over 16 MiB or in no known format is never an exit 2: it is a gap of its profile. `--print-config` takes none of the four, and
  * `quorum mcp` defines none.
+ *
+ * Related code, the repository's code outside the diff that a finding's cited row names, is off unless the config's `relatedCode` or `--related-code`
+ * turns it on, and `--no-related-code` turns a config's off (both flags together are a usage error, before any config). With it on, a reader of the commit the
+ * source names (a range's merge base, the HEAD of `--local` and `--staged`, a path review's commit) is opened once the context is read, before the
+ * banner, the estimate and any call (`openRelatedCode`), and handed to the estimate of a path review, so its derived cap counts the blocks, and to the review.
+ * A reader that cannot open exits 2 with its refusal, naming `--no-related-code`. A diff file or standard input names no commit, and local changes before
+ * a first commit have none yet: the review runs as it would without related code and says so in one warning line. With it off, every request, line and
+ * result is what it was before.
  *
  * A file held back as a secret is sent all the same when `--send <path>` names it, repeatable, or the config's
  * `send` lists it: the path is the one the diff writes and the `left out:` line prints, matched exactly. The
@@ -295,6 +308,7 @@ export async function runCli(io: CliIO): Promise<number> {
   let state: string | undefined
   let noState: boolean
   let reports: ReportFlags
+  let related: boolean | undefined
   try {
     if (values.config === '') {
       throw new ConfigError([
@@ -314,6 +328,7 @@ export async function runCli(io: CliIO): Promise<number> {
     state = stateDirectory(values)
     noState = values['no-state'] === true
     reports = reportRequests(values)
+    related = relatedFlag(values)
     spec = await sourceSpec(io, values, positionals)
   } catch (error) {
     // The first signal ends the read of a diff at once: it is no usage error, and no usage follows it.
@@ -348,6 +363,7 @@ export async function runCli(io: CliIO): Promise<number> {
       configPath: values.config,
       selection,
       failOn,
+      relatedCode: related,
     })
     // A report for a profile that does not run, or for none while several run, is refused with the configuration, before any git: a typo never drops a report.
     const unfit = reportRequestIssues(config, reports.requests)
@@ -389,6 +405,17 @@ export async function runCli(io: CliIO): Promise<number> {
       reports: reports.requests,
       scanRoot: reports.scanRoot,
     })
+    // Related code is read at the commit the source names, which a reader opens once, before any call: one that cannot is refused here, before the banner, and a source that names no commit (a diff, the local changes before a first commit) opens none, and the review says so.
+    const reader = config.relatedCode === true
+      ? await openRelatedCode({
+          source: read.source,
+          cwd: io.cwd,
+          env: io.env,
+          platform: io.platform ?? process.platform,
+          signal: io.signal,
+          git: io.git,
+        })
+      : undefined
     // Only now is the review built: an error from the source or the context above still writes the environment's warnings, as before.
     quorum = built
     const kept = await keptState(io, view, config.providers, { flag: state, off: noState, repository: read.repository })
@@ -396,7 +423,14 @@ export async function runCli(io: CliIO): Promise<number> {
     writeWarnings(view, quorum.warnings)
     for (const line of bannerLines(config, plan.view)) view.line('banner', line)
     const bounded = spec?.kind === 'paths'
-      ? pathBounds(view, quorum, { diff: read.diff, send, context }, config, values.large === true, mode === 'json'
+      ? pathBounds(view, quorum, {
+          diff: read.diff,
+          send,
+          context,
+          ...reader === undefined
+            ? {}
+            : { relatedCode: true as const },
+        }, config, values.large === true, mode === 'json'
           ? EXACT_WORDS
           : undefined)
       : undefined
@@ -426,7 +460,14 @@ export async function runCli(io: CliIO): Promise<number> {
       leftOut: read.leftOut,
       send,
       context,
-    }, { interrupt: io.signal, store, ...bounded?.limits })
+    }, {
+      interrupt: io.signal,
+      store,
+      ...bounded?.limits,
+      ...reader === undefined
+        ? {}
+        : { relatedCode: reader },
+    })
     reviewed = true
     const { reused } = result.meta
     if (reused !== undefined && reused.research + reused.votes > 0) view.line('notice', `reused from the saved state: ${reused.research} research call(s), ${reused.votes} vote(s)`)
@@ -507,7 +548,7 @@ function runtimeOf(): RuntimeRecord {
  * is `derived` unless the config sets it, the deadline `default` (a path review's own 24 hours, not derived from the estimate) unless the config sets
  * it, and the finding cap `derived` unless the config sets `findingsCap` or `maxFindings`.
  */
-function pathBounds(view: ViewWriter, quorum: Quorum, input: { readonly diff: string, readonly send: readonly string[], readonly context: ReviewContext }, config: ResolvedConfig, large: boolean, words?: NumberWords): PathBounds {
+function pathBounds(view: ViewWriter, quorum: Quorum, input: { readonly diff: string, readonly send: readonly string[], readonly context: ReviewContext, readonly relatedCode?: true }, config: ResolvedConfig, large: boolean, words?: NumberWords): PathBounds {
   const first = quorum.estimate(input)
   const findingsCap = config.findingsCap ?? config.maxFindings ?? findingsCapOf(first)
   const derived = config.findingsCap === undefined && config.maxFindings === undefined
@@ -594,6 +635,22 @@ function stateDirectory(values: Flags['values']): string | undefined {
   if (given[0] === '') throw refuse('--state', 'must name a directory')
   if (values['print-config']) throw refuse('--print-config', 'reads no diff and calls no model, so it takes no --state')
   return given[0]
+}
+
+/**
+ * The switch of related code the flags give, over the config's `relatedCode`: `true` for `--related-code`, `false` for `--no-related-code`,
+ * and undefined for neither, which leaves the config's. Both are a usage error, checked with the other flags, before the source and any config.
+ */
+function relatedFlag(values: Flags['values']): boolean | undefined {
+  if (values['related-code'] === true && values['no-related-code'] === true) {
+    throw new ConfigError([
+      { path: '--related-code', message: 'cannot be given with --no-related-code' },
+    ])
+  }
+  if (values['related-code'] === true) return true
+  return values['no-related-code'] === true
+    ? false
+    : undefined
 }
 
 /** What `reportRequests` makes of the report flags: the reports to read, in the order of the formats and then of the flags, and the scan root they were written at. */
