@@ -206,8 +206,12 @@ function listed(items: readonly string[]): string {
     : names
 }
 
-/** The labels of the hidden characters of an added line, less the ones the rules leave alone. */
-function lineLabels(text: string, line: number): string[] {
+/**
+ * The labels of the hidden characters of one line of a file, less the ones the rules leave alone (the tab, a byte-order mark that
+ * starts line 1, the joiners inside an RGI emoji). `line` is the line's number in its file, from 1: a flag reads the added lines of a
+ * diff and related code the rows of an excerpt, each with its own line, since the line feeds between rows are hidden characters too.
+ */
+export function hiddenIn(text: string, line: number): string[] {
   const shown = line === 1 && text.startsWith(BOM)
     ? text.slice(BOM.length)
     : text
@@ -217,11 +221,11 @@ function lineLabels(text: string, line: number): string[] {
 }
 
 /**
- * The names of the patterns that an added line matches in either of two forms: with its hidden
+ * The names of the patterns that a text addressed to an AI reviewer matches in either of two forms: with its hidden
  * characters removed, for one inside a word, and with each read as a space, for one between words.
- * A pattern that matches both forms counts once.
+ * A pattern that matches both forms counts once. A flag reads an added line at a time, and related code an excerpt whole.
  */
-function addressedNames(text: string): string[] {
+export function addressedIn(text: string): string[] {
   const forms = [
     stripHidden(text),
     spaceHidden(text),
@@ -284,8 +288,8 @@ export function diffFlags(sections: ReadonlyMap<string, string>, change = true):
     const addressed = newTally()
     const suppressed = newTally()
     for (const { line, text } of addedLines(sections, path)) {
-      record(hidden, line, lineLabels(text, line))
-      record(addressed, line, addressedNames(text))
+      record(hidden, line, hiddenIn(text, line))
+      record(addressed, line, addressedIn(text))
       if (change) record(suppressed, line, suppressionNames(text))
     }
     flags.push(...flagOf('hidden-characters', where, hidden), ...flagOf('ai-addressed-text', where, addressed), ...flagOf('suppression-added', where, suppressed))

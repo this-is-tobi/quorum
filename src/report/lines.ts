@@ -12,6 +12,7 @@ import { elapsedWords } from '../core/duration.ts'
 import { ownData } from '../core/facts.ts'
 import type { Outcome, OutcomeStatus } from '../core/outcome.ts'
 import { failsItsProfile } from '../core/outcome.ts'
+import { plural } from '../core/words.ts'
 import type { ContextDocument, ContextRecord, ContextReport, CoverageEntry, CoverageStatus, DocumentKind, Flag, IncompleteReason, IssueOutcome, LeftOutFile, LineTestCoverage, ProfileMeta, PublicMeta, PublicProfileMeta, PublicVerdict, PublicView, QuorumMeta, QuorumResult, ResearchRecord, ReviewSource, ScannerFound, StageName, Usage, Verdict, VoteFailure } from '../core/types.ts'
 import { voteFailed } from './view.ts'
 
@@ -48,12 +49,8 @@ export function durationText(ms: number): string {
     : elapsedWords(ms)
 }
 
-/** `1 gap`, `2 gaps`: the count, then the noun in the form the count takes. */
-export function plural(count: number, word: string, many = `${word}s`): string {
-  return `${count} ${count === 1
-    ? word
-    : many}`
-}
+/** The count of a noun is the core's, which related code writes its own counts with; the reports import it from here. */
+export { plural }
 
 /**
  * A file the review left out as a line names it: the file as a JSON string, as a flag's is, or `<no path>` for
