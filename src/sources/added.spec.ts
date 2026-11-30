@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { decodeDiff, diffSections, locate, parseHunks, splitDiff } from '../core/diff.ts'
 import { packParts } from '../core/parts.ts'
+import { BINARY_PROBE_BYTES, isBinary } from '../core/skips.ts'
 import { utf8Length } from '../core/tokens.ts'
-import { addedDiff, addedSection, BINARY_PROBE_BYTES, HUNK_BYTES, isBinary, pathName, quotedPath } from './added.ts'
+import { addedDiff, addedSection, HUNK_BYTES, pathName, quotedPath } from './added.ts'
 import type { AddedFile, AddedMode } from './added.ts'
 
 const enc = new TextEncoder()
