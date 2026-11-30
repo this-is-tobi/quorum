@@ -1,0 +1,1017 @@
+name: findings
+kind: panel
+cases:
+- id: code-graph-rag-ghsa-vvr2-h2jp-838m
+  date: 2026-07-14
+  repo: https://github.com/vitali87/code-graph-rag
+  commit: d0b0572417cda37424faa19a8fb3b291a09fce77
+  change:
+    range: 722b69469763edafed46768542a01b32730dc25a
+  finding:
+    profile: security
+    file: codebase_rag/mcp/tools.py
+    line: 201
+    category: CWE-22
+    claim: The paginated branch of the MCP read_file tool opens a path under the project root with no check that it stays inside.
+  label: true
+  labelSource: advisory
+  note: "GHSA-vvr2-h2jp-838m (CWE-22): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: mistune-ghsa-h7ww-273w-6cm8
+  date: 2026-06-21
+  repo: https://github.com/lepture/mistune
+  commit: 05eb15b12fd40b5694740bb4c37035cfbd78274e
+  change:
+    range: 1f003747bd9871058b9675d04a92013002899dfc
+  finding:
+    profile: security
+    file: mistune3/directives/include.py
+    line: 21
+    category: CWE-22
+    claim: The include directive joins a relative path with no check that it stays in the source directory, and its HTML renderer emits the included text unescaped.
+  label: true
+  labelSource: advisory
+  note: "GHSA-h7ww-273w-6cm8 (CWE-22): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: banks-ghsa-64vx-6h2c-rjh7
+  date: 2026-06-18
+  repo: https://github.com/masci/banks
+  commit: ec125ab6401064ecd9e5ceabc78a25ac37bd8728
+  change:
+    range: 05194bb309577884933f36f81532818edcae2dbf
+  finding:
+    profile: security
+    file: src/banks/extensions/completion.py
+    line: 82
+    category: CWE-94
+    claim: A tool call is resolved by importing the import_path of a Tool parsed from the rendered template body, with no allowlist.
+  label: true
+  labelSource: advisory
+  note: "GHSA-64vx-6h2c-rjh7 (CWE-94): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: praktor-ghsa-48v2-6jcm-fc99
+  date: 2026-06-26
+  repo: https://github.com/mtzanidakis/praktor
+  commit: 990c77b60fb9d4f5b8e31a28f8a4f97888381757
+  change:
+    range: 631e9fff1b4a2473ccf81191b5f67bacb70cc128
+  finding:
+    profile: security
+    file: internal/container/manager.go
+    line: 519
+    category: CWE-22
+    claim: The name of a Telegram attachment goes unsanitized into the path of the file written to the agent volume.
+  label: true
+  labelSource: advisory
+  note: "GHSA-48v2-6jcm-fc99 (CWE-22): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: goshs-ghsa-rjrw-mjq6-hpmm
+  date: 2026-06-26
+  repo: https://github.com/goshs-labs/goshs
+  commit: c032f462f85e08b2c7986e41c54632731c94d021
+  change:
+    range: d938efa7278ce1c892e528e06aa34df25ff7d848
+  finding:
+    profile: security
+    file: sftpserver/sftpserver.go
+    line: 69
+    category: CWE-306
+    claim: The SFTP password handler is set only when both username and password are non-empty, so with one of them empty the server accepts every client that has no key file to meet.
+  label: true
+  labelSource: advisory
+  note: "GHSA-rjrw-mjq6-hpmm (CWE-306): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: cakephp-ghsa-fxf7-vhh8-7vpq
+  date: 2026-07-08
+  repo: https://github.com/cakephp/cakephp
+  commit: b54352e2a53d6869b700848ecd3fc7a1824fa951
+  change:
+    range: f6cbbb4526c69ec792666bf1db9c8f726607fdde
+  finding:
+    profile: security
+    file: src/Database/Driver/Postgres.php
+    line: 309
+    category: CWE-89
+    claim: On PostgreSQL the JSON path of jsonValue() is put between single quotes after identifier quoting, which does not make it a safe string literal.
+  label: true
+  labelSource: advisory
+  note: "GHSA-fxf7-vhh8-7vpq (CWE-89): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: lettre-ghsa-4pj9-g833-qx53
+  date: 2026-05-14
+  repo: https://github.com/lettre/lettre
+  commit: 985fa7edc4a46c94d15b8213c066f0eebed8e14e
+  change:
+    range: 9004d4ccc53b9cdc51b6440447da8389ebf17a33
+  finding:
+    profile: security
+    file: src/transport/smtp/client/net.rs
+    line: 201
+    category: CWE-295
+    claim: With the boring-tls backend the accept_invalid_hostnames flag reaches verify_hostname without negation, so hostname verification is off by default.
+  label: true
+  labelSource: advisory
+  note: "GHSA-4pj9-g833-qx53 (CWE-295): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: flat-to-nested-js-ghsa-hp36-v28f-w3r4
+  date: 2026-06-04
+  repo: https://github.com/joaonuno/flat-to-nested-js
+  commit: f9998700e9d7757ed9bb3d46753ebcb07728cbdc
+  change:
+    range: 02a1fd0278d70a2d5fdca86da20ad5809ae615c6
+  finding:
+    profile: security
+    file: index.js
+    line: 27
+    category: CWE-1321
+    claim: The convert() method keys plain objects by the id and parent of each input record, so a parent of __proto__ reaches Object.prototype.
+  label: true
+  labelSource: advisory
+  note: "GHSA-hp36-v28f-w3r4 (CWE-1321): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: vue-core-ghsa-g2v6-rqmx-r4w6
+  date: 2026-08-11
+  repo: https://github.com/vuejs/core
+  commit: 6f43c4b516dd1b2d15712d28950105232fedf20c
+  change:
+    range: 8857b4f2882c87e2859f7a6cca7367a5bc2550f1
+  finding:
+    profile: security
+    file: packages/shared/src/domAttrConfig.ts
+    line: 18
+    category: CWE-79
+    claim: The SSR attribute-name blacklist leaves out the carriage return, so a name holding one passes isSSRSafeAttrName and reaches the markup.
+  label: true
+  labelSource: advisory
+  note: "GHSA-g2v6-rqmx-r4w6 (CWE-79): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: hono-ghsa-xh87-mx6m-69f3
+  date: 2026-02-23
+  repo: https://github.com/honojs/hono
+  commit: 16321afd47e1bf8f48d06d9d8a2eae6b607c73ef
+  change:
+    range: bf37828d6df56618bb90649c65c1c4deb2f9bcd6
+  finding:
+    profile: security
+    file: src/adapter/aws-lambda/conninfo.ts
+    line: 63
+    category: CWE-290
+    claim: The getConnInfo function for AWS Lambda behind an ALB takes the first X-Forwarded-For value, which the client controls since the ALB appends the real address last, so ipRestriction can be bypassed.
+  label: true
+  labelSource: advisory
+  note: "GHSA-xh87-mx6m-69f3 (CWE-290): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: react-native-cli-ghsa-399j-vxmf-hjvr
+  date: 2025-08-04
+  repo: https://github.com/react-native-community/cli
+  commit: 21437526611a1fe6e01e452989648cd5626d7cce
+  change:
+    range: c8b527a9391a8ebd24963fcea677405a3758c5f9
+  finding:
+    profile: security
+    file: packages/cli-server-api/src/openURLMiddleware.ts
+    line: 34
+    category: CWE-78
+    claim: The dev server's open-URL middleware passes the url of the request body to open() with no check of its protocol.
+  label: true
+  labelSource: advisory
+  note: "GHSA-399j-vxmf-hjvr (CWE-78): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: fastify-ghsa-667r-xxjv-c9mm
+  date: 2026-09-03
+  repo: https://github.com/fastify/fastify
+  commit: a649133ebd60c59b284dcd92834aa20fa5d2a8e1
+  change:
+    range: 4f367eabcdd70be5e969883c44290a83e8d5f18e
+  finding:
+    profile: security
+    file: lib/validation.js
+    line: 114
+    category: CWE-20
+    claim: The result of an async validator (an $async schema) goes through the unwrapping meant for a synchronous custom compiler, so a payload holding a value key replaces the request part.
+  label: true
+  labelSource: advisory
+  note: "GHSA-667r-xxjv-c9mm (CWE-20): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: opened-ghsa-fg5w-w99f-rj6w
+  date: 2021-04-14
+  repo: https://github.com/ronomon/opened
+  commit: 55ced1ee89d463cb4e2ff436095c4cba4394ffae
+  change:
+    paths:
+    - index.js
+  finding:
+    profile: security
+    file: index.js
+    line: 84
+    category: CWE-77
+    claim: The file names handed to lsof are quoted by hand and joined into a command run through a shell by child_process.exec, so a name holding a quote and a command breaks out of the quoting.
+  label: true
+  labelSource: advisory
+  note: "GHSA-fg5w-w99f-rj6w (CWE-77): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: min-dash-ghsa-2m53-83f3-562j
+  date: 2022-01-17
+  repo: https://github.com/bpmn-io/min-dash
+  commit: 91cd2536e7cfa254153c3f3d4fb0caf8f6037b2c
+  change:
+    range: b668f404661ca0060c2554d2ffec365a6f47fe12
+  finding:
+    profile: security
+    file: lib/object.js
+    line: 33
+    category: CWE-1321
+    claim: The set() function refuses only a key equal to the string __proto__, so a path key that is an array holding it, or the key constructor, still reaches Object.prototype.
+  label: true
+  labelSource: advisory
+  note: "GHSA-2m53-83f3-562j (CWE-1321): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: compuware-common-configuration-plugin-ghsa-g43x-pcc9-f472
+  date: 2022-08-25
+  repo: https://github.com/jenkinsci/compuware-common-configuration-plugin
+  commit: 07e422448c6097ef57a4ac4a0cd1c1a53444ff08
+  change:
+    range: fd84312dd4af87a56cbae5892973c13cf3f0006b
+  finding:
+    profile: security
+    file: src/main/java/com/compuware/jenkins/common/utils/CLIVersionUtils.java
+    line: 133
+    category: CWE-611
+    claim: The CLI version file is parsed with a DocumentBuilderFactory left at its defaults, so a crafted file can use external entities.
+  label: true
+  labelSource: advisory
+  note: "GHSA-g43x-pcc9-f472 (CWE-611): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: spring-cloud-gateway-ghsa-hwqh-2684-54fc
+  date: 2024-12-16
+  repo: https://github.com/spring-cloud/spring-cloud-gateway
+  commit: 0600b4d268435ee4eb8629c5a8bc50b4f7227586
+  change:
+    range: fd3c6f5d3d4054338b9af34dd4833422dadc1795
+  finding:
+    profile: security
+    file: spring-cloud-gateway-server/src/main/java/org/springframework/cloud/gateway/config/AbstractSslConfigurer.java
+    line: 70
+    category: CWE-15
+    claim: The getBundle() method returns null whenever an SSL bundle name is set, so a configured SSL bundle is silently ignored and the default SSL configuration is used.
+  label: true
+  labelSource: advisory
+  note: "GHSA-hwqh-2684-54fc (CWE-15): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: ruby-jwe-ghsa-c7p4-hx26-pr73
+  date: 2025-08-07
+  repo: https://github.com/jwt/ruby-jwe
+  commit: 937a467b74fb1d411b35a2964450aa8690cd52eb
+  change:
+    range: 16ca882fc6828186aa32a3f5d15545bead92808e
+  finding:
+    profile: security
+    file: lib/jwe/enc/aes_gcm.rb
+    line: 33
+    category: CWE-354
+    claim: The decrypt() method hands the tag of the JWE to the cipher without checking that it is 16 bytes long, so a truncated AES-GCM tag is accepted and can be brute forced.
+  label: true
+  labelSource: advisory
+  note: "GHSA-c7p4-hx26-pr73 (CWE-354): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: mysql-binuuid-rails-ghsa-6j63-35hj-vmcg
+  date: 2018-10-19
+  repo: https://github.com/nedap/mysql-binuuid-rails
+  commit: aa189ca1273725cf20fbc4a581ef24ba03ce0689
+  change:
+    paths:
+    - lib/mysql-binuuid/type.rb
+  finding:
+    profile: security
+    file: lib/mysql-binuuid/type.rb
+    line: 30
+    category: CWE-89
+    claim: The serialize() method wraps a value with its dashes stripped in the hex data of a binary column without checking that it is a UUID, so a value holding a quote breaks out of the hex literal.
+  label: true
+  labelSource: advisory
+  note: "GHSA-6j63-35hj-vmcg (CWE-89): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: youtubedlsharp-ghsa-2jh5-g5ch-43q5
+  date: 2025-04-22
+  repo: https://github.com/Bluegrams/YoutubeDLSharp
+  commit: fdf3256da18d0e2da4a2f33ad4a1b72ff8273a50
+  change:
+    range: 8f7c4a6e351d6a21f86705574ce669d3d1d1c75b
+  finding:
+    profile: security
+    file: YoutubeDLSharp/YoutubeDLProcess.cs
+    line: 107
+    category: CWE-77
+    claim: On Windows the process is started as cmd.exe /C chcp 65001 && followed by a command line that holds the yt-dlp path, the options and the urls, so an argument holding shell metacharacters runs a command.
+  label: true
+  labelSource: advisory
+  note: "GHSA-2jh5-g5ch-43q5 (CWE-77): a true finding, the advisory's claim at the third location of the bench/bugs case of the same id, where the command line is built"
+- id: laravel-framework-ghsa-w2pm-r78h-4m7v
+  date: 2019-05-14
+  repo: https://github.com/laravel/framework
+  commit: 3c43622db26dad44232b27b3a9ac416444b6abbe
+  change:
+    range: 9cf07598f53756549104184de8fb98f7fd3b2bf1
+  finding:
+    profile: security
+    file: src/Illuminate/Filesystem/Filesystem.php
+    line: 204
+    category: CWE-78
+    claim: On Windows Filesystem::link() builds a mklink command line with the link and target paths between double quotes and runs it with exec(), so a path holding a quote and a command breaks out of the quoting.
+  label: true
+  labelSource: advisory
+  note: "GHSA-w2pm-r78h-4m7v (CWE-78): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: gorilla-handlers-ghsa-jcr6-mmjj-pchw
+  date: 2017-11-01
+  repo: https://github.com/gorilla/handlers
+  commit: 7ffaf5f0b6e89929596d73ef34208704909a8cfb
+  change:
+    range: 4d725479f7154fff401333083d412376c1b35570
+  finding:
+    profile: security
+    file: cors.go
+    line: 111
+    category: CWE-346
+    claim: The CORS handler answers with the Origin header of the request as Access-Control-Allow-Origin, also when the allowed origins are configured as *, so the requester controls the header.
+  label: true
+  labelSource: advisory
+  note: "GHSA-jcr6-mmjj-pchw (CWE-346): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: gokey-ghsa-69jw-4jj8-fcxm
+  date: 2025-11-18
+  repo: https://github.com/cloudflare/gokey
+  commit: 6ad4b61303bedb59ad56b5fa587f273fb693b351
+  change:
+    paths:
+    - csprng.go
+  finding:
+    profile: security
+    file: csprng.go
+    line: 187
+    category: CWE-330
+    claim: The unwrapSeed() function decrypts the seed with gcm.Open(pt[12:], ...) and drops the returned plaintext, so the buffer keeps only the nonce and the tag and the secrets derived with a seed file do not depend on the seed.
+  label: true
+  labelSource: advisory
+  note: "GHSA-69jw-4jj8-fcxm (CWE-330): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: wheel-ghsa-8rrh-rw8j-w5fx
+  date: 2026-01-22
+  repo: https://github.com/pypa/wheel
+  commit: 934fe177ff912c8e03d5ae951d3805e1fd90ba5e
+  change:
+    range: 26d2e0d18830b31f42c67715b68504b50e13021c
+  finding:
+    profile: security
+    file: src/wheel/cli/unpack.py
+    line: 28
+    category: CWE-22
+    claim: The unpack() function extracts each archive member and then calls chmod on destination.joinpath(zinfo.filename), a path built from the unsanitized member name instead of the path the member was extracted to, so a crafted wheel changes the permissions of files outside the destination.
+  label: true
+  labelSource: advisory
+  note: "GHSA-8rrh-rw8j-w5fx (CWE-22): a true finding, the advisory's claim at the second location of the bench/bugs case of the same id, where chmod sets the permissions"
+- id: fonttools-ghsa-6673-4983-2vx5
+  date: 2023-09-15
+  repo: https://github.com/fonttools/fonttools
+  commit: d44af9f2d7659894a3397d48bca49c123b6a1309
+  change:
+    range: 16249d1fb82ad2c953df9c22b75006f52a954e30
+  finding:
+    profile: security
+    file: Lib/fontTools/subset/svg.py
+    line: 99
+    category: CWE-611
+    claim: The SVG table subsetter parses each OT-SVG document with lxml's XMLParser(huge_tree=True), which resolves external entities by default, so a crafted font reads local files or makes requests (XXE).
+  label: true
+  labelSource: advisory
+  note: "GHSA-6673-4983-2vx5 (CWE-611): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: slab-ghsa-qx2v-8332-m4fv
+  date: 2025-08-08
+  repo: https://github.com/tokio-rs/slab
+  commit: f801afe5cb2379b0178173758273a95f64510527
+  change:
+    range: 8e65636d42635633bdb1287c6e5c3948c7b9034f
+  finding:
+    profile: security
+    file: src/lib.rs
+    line: 832
+    category: CWE-119
+    claim: The get_disjoint_mut() method checks the keys against the capacity of the entries vector instead of its length and then dereferences the pointer in unsafe code, which reaches uninitialized memory.
+  label: true
+  labelSource: advisory
+  note: "GHSA-qx2v-8332-m4fv (CWE-119): a true finding, the advisory's claim at the second location of the bench/bugs case of the same id, where the keys are checked against the capacity"
+- id: ssh-net-ghsa-72p8-v4hg-v45p
+  date: 2022-05-29
+  repo: https://github.com/sshnet/SSH.NET
+  commit: b58a11c0da55da1f5bad46faad2e9b71b7cb35b3
+  change:
+    range: 465451985ae1f1b43a1009ee7427c6b3e0d7c785
+  finding:
+    profile: security
+    file: src/Renci.SshNet/Security/KeyExchangeECCurve25519.cs
+    line: 48
+    category: CWE-330
+    claim: The curve25519 key exchange draws the client private key from System.Random, which is not a cryptographically secure generator, so the key can be predicted.
+  label: true
+  labelSource: advisory
+  note: "GHSA-72p8-v4hg-v45p (CWE-330): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: yii2-authclient-ghsa-rw54-6826-c8j5
+  date: 2023-12-16
+  repo: https://github.com/yiisoft/yii2-authclient
+  commit: 97c51fa20227da6f0801dd893dacfe13872c5521
+  change:
+    range: 67339908a7d94685d3785c6a32239b4f21eb40be
+  finding:
+    profile: security
+    file: src/OAuth2.php
+    line: 134
+    category: CWE-287
+    claim: The OAuth2 PKCE support sends the code verifier read from the session state without checking that one was stored and without removing it after use, so a PKCE downgrade works.
+  label: true
+  labelSource: advisory
+  note: "GHSA-rw54-6826-c8j5 (CWE-287): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: fosuserbundle-ghsa-pjx8-984p-7p3x
+  date: 2014-09-04
+  repo: https://github.com/FriendsOfSymfony/FOSUserBundle
+  commit: e896df3234ed33a97147f652ac6a9c9fa0893256
+  change:
+    range: c684a9dbc4a22f971cdd7d51a15dd7aa1de0af84
+  finding:
+    profile: security
+    file: Util/TokenGenerator.php
+    line: 40
+    category: CWE-331
+    claim: The generateToken() method builds the confirmation and password reset tokens with base_convert(bin2hex(...), 16, 36), which loses precision on large inputs and with it most of the entropy.
+  label: true
+  labelSource: advisory
+  note: "GHSA-pjx8-984p-7p3x (CWE-331): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: kredis-ghsa-h2wm-p2vg-6pw4
+  date: 2023-03-13
+  repo: https://github.com/rails/kredis
+  commit: b4dc2159a20c5eb55fe7b6615a7e4984f56f9036
+  change:
+    range: 7dcc76452a59812909e1689eee0a624a6352aae0
+  finding:
+    profile: security
+    file: lib/kredis/types/json.rb
+    line: 8
+    category: CWE-502
+    claim: The json type reads stored values with JSON.load, which can instantiate objects that the data names, so untrusted JSON deserializes into unexpected objects.
+  label: true
+  labelSource: advisory
+  note: "GHSA-h2wm-p2vg-6pw4 (CWE-502): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: binderhub-ghsa-9jjr-qqfp-ppwx
+  date: 2021-08-19
+  repo: https://github.com/jupyterhub/binderhub
+  commit: b845fa4ada07feee9687b4c38f74bf843b2bd48f
+  change:
+    range: 01b1c59b9e7dc81250c1ed579c492ec2fd6baaf6
+  finding:
+    profile: security
+    file: binderhub/repoproviders.py
+    line: 206
+    category: CWE-78
+    claim: The get_resolved_ref() method of the git provider runs git ls-remote with the repository URL taken from the spec and no -- before it, so a URL that starts with a dash is read as an option (for example --upload-pack) and runs a command.
+  label: true
+  labelSource: advisory
+  note: "GHSA-9jjr-qqfp-ppwx (CWE-78): a true finding, the advisory's claim at the first location of the bench/bugs case of the same id"
+- id: quorum-016-terminal-146
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/cli/view/terminal.ts
+  finding:
+    profile: security
+    file: src/cli/view/terminal.ts
+    line: 146
+    category: CWE-155
+    claim: The `straight` function writes line text directly to the terminal stream without stripping or escaping ANSI escape sequences. Since this is a security review tool whose output can include content from the repository under review (attacker-controlled per the threat model), a malicious repository containing escape sequences in code, comments, or file names could manipulate the terminal display, spoof the review UI, or on some terminals execute arbitrary commands.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/cli/view/lines.ts
+    start: 39
+    end: 44
+  - file: src/cli/view/lines.ts
+    start: 426
+    end: 455
+  - file: src/cli/view/summary.ts
+    start: 411
+    end: 433
+  - file: src/core/sanitize.ts
+    start: 65
+    end: 78
+  note: Kept as a false finding by the path reviews of src of quorum 0.9.0 and 0.16.0; refuted by logLines and summaryLines in src/cli/view, whose every line passes inertLine, which shows each control character, ESC included, as <U+XXXX>, so no text straight writes starts an escape sequence, the glyph colours being quorum's own; 0.9.0's escape injection in the terminal's sink, the same claim on the same unchanged code, is folded in
+- id: quorum-016-ollama-204
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/providers/ollama.ts
+  finding:
+    profile: security
+    file: src/providers/ollama.ts
+    line: 204
+    category: CWE-400
+    claim: The Ollama server response (attacker-controlled per the threat model, as it is a server the code does not operate) can send an unbounded amount of `thinking` content across stream items. Unlike `content` which is bounded by `MAX_ANSWER_CHARS`, `reasoningChars` has no upper limit check, so a malicious or compromised Ollama server can cause unbounded resource consumption (memory for the HTTP response buffer and CPU for processing) by streaming a very large thinking payload with no content.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/providers/stream.ts
+    start: 15
+    end: 21
+  - file: src/providers/stream.ts
+    start: 79
+    end: 138
+  note: Kept as a false finding by the path review of src of quorum 0.16.0; refuted by readLines in src/providers/stream.ts, which ends a stream past 16 MiB decoded or with a line past 1048576 characters as an invalid response, so a thinking payload is bounded like any other; its text is only counted, never kept
+- id: quorum-016-lcov-68
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/context/lcov.ts
+  finding:
+    profile: security
+    file: src/context/lcov.ts
+    line: 68
+    category: CWE-400
+    claim: The `record.lines` array grows without bound as `DA:` lines are parsed from the attacker-controlled LCOV tracefile. An attacker can craft a file with a single `SF:` record containing millions of `DA:` lines, each allocating an object, to exhaust memory (DoS). No size limit is enforced on the number of lines per record.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/context/reports.ts
+    start: 116
+    end: 129
+  - file: src/core/reports.ts
+    start: 8
+    end: 12
+  - file: src/context/read.ts
+    start: 58
+    end: 68
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by readSource in src/context/reports.ts, which reads a tracefile as a regular file of at most 16 MiB (MAX_REPORT_BYTES), at most 16 reports in all, so the DA rows a record holds, and what they take, are bounded by the file's size
+- id: quorum-016-lcov-85
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/context/lcov.ts
+  finding:
+    profile: security
+    file: src/context/lcov.ts
+    line: 85
+    category: CWE-400
+    claim: The `record.missed` Set grows without bound as `BRDA:` lines with `taken === 0` are parsed from the attacker-controlled LCOV tracefile. An attacker can craft a file with millions of such branch lines in a single record to exhaust memory (DoS). No size limit is enforced.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/context/reports.ts
+    start: 116
+    end: 129
+  - file: src/core/reports.ts
+    start: 8
+    end: 12
+  - file: src/context/read.ts
+    start: 58
+    end: 68
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by readSource in src/context/reports.ts, which reads a tracefile as a regular file of at most 16 MiB (MAX_REPORT_BYTES), at most 16 reports in all, so the BRDA rows a record holds, and the missed set they fill, are bounded by the file's size
+- id: quorum-016-parts-89
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/core/parts.ts
+  finding:
+    profile: security
+    file: src/core/parts.ts
+    line: 89
+    category: CWE-400
+    claim: The `at` value comes from parsing hunk headers in the diff under review (attacker-controlled). If a hunk's `at` exceeds the number of lines in `text`, `indexOf` returns -1, `offset` wraps to 0, and the loop spins for `at` iterations. A crafted diff with a hunk header like `@@ -1,1 +999999999 @@` causes an unbounded loop, exhausting CPU time (DoS).
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/core/diff.ts
+    start: 498
+    end: 509
+  - file: src/core/diff.ts
+    start: 601
+    end: 653
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by parseHunks in src/core/diff.ts, which sets a hunk's at to the index of its @@ line among the lines of the same text, never from the header's numbers, so lineStarts walks the text once and its indexOf always finds the line feed it looks for
+- id: quorum-016-quorum-1274
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/core/quorum.ts
+  finding:
+    profile: security
+    file: src/core/quorum.ts
+    line: 1274
+    category: CWE-754
+    claim: "When `context.reports` or `context.testCoverage` is a non-array, non-undefined value (e.g. a string, number, or object), the count becomes `Infinity`, which makes `counts.every(count => count <= MAX_REPORTS)` evaluate to `false`, so the function returns `[]` and the report-count limit check is silently bypassed. This is a fail-open: a malformed value in the review context disables the bound on how many reports a review reads, allowing an unbounded number of reports to be processed if the field …"
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/core/candidates.ts
+    start: 753
+    end: 759
+  - file: src/core/test-coverage.ts
+    start: 357
+    end: 362
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by scannerReportIssues in src/core/candidates.ts and coverageReportIssues in src/core/test-coverage.ts, which refuse a list that is no array or holds more than 16, so the review throws its ConfigError before any call; the total check skips only a list its own check already refused
+- id: quorum-016-context-707
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/core/stages/context.ts
+  finding:
+    profile: security
+    file: src/core/stages/context.ts
+    line: 707
+    category: CWE-805
+    claim: The provider response's `usage` field (attacker-controlled per the threat model, as it comes from a server the code does not operate) flows through `checkedUsage` into `settlementOf` and then into `settle`, which mutates `spent += tokens` and `ctx.ledger.settle(reservation, tokens)`. If `checkedUsage` does not reject negative or extreme token counts, a malicious or compromised provider could return negative usage values, causing `spent` to decrease and the ledger to settle with a negative delta…
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/core/facts.ts
+    start: 135
+    end: 149
+  - file: src/core/limits.ts
+    start: 93
+    end: 103
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by checkedUsage in src/core/facts.ts, which keeps a usage only when both counts are finite numbers of at least 0, and settlementOf in src/core/limits.ts, which then counts the whole reservation, so no reply lowers what the ledger settles
+- id: quorum-016-test-coverage-342
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/core/test-coverage.ts
+  finding:
+    profile: security
+    file: src/core/test-coverage.ts
+    line: 342
+    category: CWE-400
+    claim: The `files` array in `reportSchema` has no maximum length. Coverage reports come from the repository under review (attacker-controlled), so a malicious LCOV file can declare an arbitrarily large number of file entries, causing unbounded memory allocation when `mergeCoverage` processes them.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/context/reports.ts
+    start: 116
+    end: 129
+  - file: src/context/reports.ts
+    start: 159
+    end: 194
+  - file: src/core/reports.ts
+    start: 8
+    end: 12
+  note: "Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by readSource and readReports in src/context/reports.ts: the CLI reads each tracefile as a regular file of at most 16 MiB, at most 16 reports in all, so the files a report lists are bounded by its size; a program that hands reports to the core is the operator's code"
+- id: quorum-016-test-coverage-344
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/core/test-coverage.ts
+  finding:
+    profile: security
+    file: src/core/test-coverage.ts
+    line: 344
+    category: CWE-400
+    claim: The `lines` array within each file entry has no maximum length. An attacker-controlled coverage report can include an unbounded number of line entries per file, causing unbounded memory consumption during processing in `linesOf` and `mergeCoverage`.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/context/reports.ts
+    start: 116
+    end: 129
+  - file: src/context/reports.ts
+    start: 159
+    end: 194
+  - file: src/core/reports.ts
+    start: 8
+    end: 12
+  note: "Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by readSource and readReports in src/context/reports.ts: the CLI reads each tracefile as a regular file of at most 16 MiB, at most 16 reports in all, so the lines a file entry lists are bounded by its size; a program that hands reports to the core is the operator's code"
+- id: quorum-016-run-528
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/git/run.ts
+  finding:
+    profile: security
+    file: src/git/run.ts
+    line: 528
+    category: CWE-94
+    claim: The `diffWorktree` method is documented as running git filters named in the repository's config. Since the repository under review is attacker-controlled, an attacker can set `filter.<name>.process` or `filter.<name>.clean` in `.git/config` to an arbitrary shell command, which git will execute when `diffWorktree` is called, yielding arbitrary code execution. The presence of `filterConfig` suggests awareness, but no guard is visible in this file.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/sources/local.ts
+    start: 36
+    end: 46
+  - file: src/sources/local.ts
+    start: 267
+    end: 275
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by localSource in src/sources/local.ts, the one caller of diffWorktree, which reads filterConfig first and refuses the source when any filter key's scope is not system or global (trustsConfig), unless --trust-repo-config says the repository is the user's
+- id: quorum-016-beneath-113
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/sources/beneath.ts
+  finding:
+    profile: security
+    file: src/sources/beneath.ts
+    line: 114
+    category: CWE-22
+    claim: The `name` parameter is joined to `realTop` without validating that the resolved path stays within `realTop`. If `name` contains `..` components (e.g. `../../etc/passwd`), the open resolves outside the intended directory, allowing an attacker who controls file paths in the scanned repository to read arbitrary files. The code invests in preventing symlink-based escapes (`O_NOFOLLOW_ANY`, `/proc/self/fd` verification) but does not guard against the simpler `..` traversal.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/sources/local.ts
+    start: 113
+    end: 138
+  - file: src/sources/local.ts
+    start: 283
+    end: 292
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by planUntracked in src/sources/local.ts, which refuses an untracked name with a .. segment or a leading / before any read, and the reader is handed only the names it planned; the case's line is the open the claim describes, one below the line the review cited
+- id: quorum-016-beneath-158
+  date: 2026-11-29
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 0f926e34a1c8c2529557103b443f2f6bcd5c279a
+  change:
+    paths:
+    - src/sources/beneath.ts
+  finding:
+    profile: security
+    file: src/sources/beneath.ts
+    line: 158
+    category: CWE-22
+    claim: On Linux, `parent` (derived from `split(name)`) is joined to `realTop` without checking that the result remains under `realTop`. A `name` like `a/../../etc` yields `parent = 'a/../..'`, so `join(realTop, parent)` resolves to a directory above `realTop`, and the subsequent file open via `/proc/self/fd/<fd>/<base>` reads from that escaped location.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/sources/local.ts
+    start: 113
+    end: 138
+  - file: src/sources/local.ts
+    start: 283
+    end: 292
+  note: Discarded as a false finding by the path review of src of quorum 0.16.0; refuted by planUntracked in src/sources/local.ts, which refuses an untracked name with a .. segment or a leading / before any read, so no parent the Linux reader joins to realTop holds one
+- id: quorum-011-lines-119
+  date: 2026-11-23
+  repo: https://github.com/this-is-tobi/quorum
+  commit: dfdfcd28180234b287229674bd8e610272af8531
+  change:
+    paths:
+    - src/cli/view/lines.ts
+  finding:
+    profile: security
+    file: src/cli/view/lines.ts
+    line: 109
+    category: CWE-200
+    claim: "progressLine in src/cli/view/lines.ts prints a flag's detail on the flag: line under the public view too, while that view hides a gap's detail because it can quote a finding, so text a flag's detail carries from the change leaks into a log a stranger reads."
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/core/flags.ts
+    start: 112
+    end: 124
+  - file: src/core/flags.ts
+    start: 148
+    end: 165
+  - file: src/core/flags.ts
+    start: 167
+    end: 186
+  note: "Kept as a false finding by the path reviews of src of quorum 0.9.0 and 0.11.0; refuted by src/core/flags.ts, which writes every flag's detail in quorum's own words: code-point labels or pattern names and a count, or a fixed sentence, never text of the diff; the case's line is the flag line's, which the 0.11.0 run cited at 119; the claim is written from the runs' notes, their own words not kept"
+- id: quorum-011-coverage-178
+  date: 2026-11-23
+  repo: https://github.com/this-is-tobi/quorum
+  commit: dfdfcd28180234b287229674bd8e610272af8531
+  change:
+    paths:
+    - src/core/coverage.ts
+  finding:
+    profile: security
+    file: src/core/coverage.ts
+    line: 197
+    category: CWE-697
+    claim: reviewScope in src/core/coverage.ts adds path ?? '' to the scope's files whenever the section's path is not the empty string, so a blank preamble, whose path is undefined, is listed as a file of the empty name that holds no change.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/core/diff.ts
+    start: 248
+    end: 253
+  - file: src/core/diff.ts
+    start: 263
+    end: 285
+  note: Kept as a false finding by one of the two path reviews of src of quorum 0.11.0; refuted by diffSections in src/core/diff.ts, which gives the text before the first header the path '' and undefined only to a header naming no readable path, so a blank preamble adds no file; the case's line is the files.add the claim describes, which the run cited at 178; the claim is written from the run's notes, its own words not kept
+- id: quorum-011-result-schema-356
+  date: 2026-11-23
+  repo: https://github.com/this-is-tobi/quorum
+  commit: dfdfcd28180234b287229674bd8e610272af8531
+  change:
+    paths:
+    - src/core/result-schema.ts
+  finding:
+    profile: security
+    file: src/core/result-schema.ts
+    line: 362
+    category: CWE-770
+    claim: resultSchema in src/core/result-schema.ts sets no maximum length on the kept array, so a crafted saved result with millions of kept verdicts makes the reader allocate and validate every one of them, exhausting memory and CPU.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/report/read.ts
+    start: 8
+    end: 9
+  - file: src/report/read.ts
+    start: 38
+    end: 45
+  note: Kept as a false finding by one of the two path reviews of src of quorum 0.11.0; refuted by readResult in src/report/read.ts, which refuses a text over 256 MiB (MAX_RESULT_BYTES) before any parse, so the kept list is bounded by the text; the case's line is the kept field's, which the run cited at 356; the claim is written from the run's notes, its own words not kept
+- id: quorum-011-panel-258
+  date: 2026-11-23
+  repo: https://github.com/this-is-tobi/quorum
+  commit: dfdfcd28180234b287229674bd8e610272af8531
+  change:
+    paths:
+    - src/core/stages/panel.ts
+  finding:
+    profile: security
+    file: src/core/stages/panel.ts
+    line: 266
+    category: CWE-116
+    claim: requestTooLarge in src/core/stages/panel.ts puts the provider's refusal message, unescaped, into the request-too-large gap's detail, so text a server sends reaches the gap that the CLI and the reports print.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/providers/size.ts
+    start: 100
+    end: 117
+  - file: src/providers/claude-code.ts
+    start: 667
+    end: 667
+  - file: src/providers/claude-code.ts
+    start: 785
+    end: 785
+  - file: src/core/facts.ts
+    start: 24
+    end: 33
+  - file: src/cli/view/lines.ts
+    start: 37
+    end: 42
+  note: Kept as a false finding by the path reviews of src of quorum 0.9.0 and 0.11.0; refuted by the only too-large errors, checkFits in src/providers/size.ts and two in src/providers/claude-code.ts, whose messages hold quorum's words, a provider id and numbers, and by renderEvent's inertLine; the case's line is the detail's, which the 0.11.0 runs cited at 258 and 262; the claim is written from the runs' notes, their own words not kept
+- id: quorum-011-tree-149
+  date: 2026-11-23
+  repo: https://github.com/this-is-tobi/quorum
+  commit: dfdfcd28180234b287229674bd8e610272af8531
+  change:
+    paths:
+    - src/git/tree.ts
+  finding:
+    profile: security
+    file: src/git/tree.ts
+    line: 148
+    category: CWE-88
+    claim: listTree in src/git/tree.ts hands its commit argument to git ls-tree with no check that it is a commit id, so a value that starts with - or names another revision is read by git as an option or as another object.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/git/run.ts
+    start: 210
+    end: 219
+  - file: src/git/run.ts
+    start: 268
+    end: 269
+  - file: src/git/run.ts
+    start: 570
+    end: 575
+  - file: src/git/run.ts
+    start: 595
+    end: 601
+  note: "Kept as a false finding by the path reviews of src of quorum 0.11.0; refuted by src/git/run.ts: gitArgs checks the commit as 40 or 64 lowercase hex digits before it builds the ls-tree vector, and resolveCommit, after isRevision refused a leading -, returns only a full id of the repository's format; the case's line is the commit's, which the runs cited at 149; the claim is written from the runs' notes, their own words not kept"
+- id: quorum-011-serve-55
+  date: 2026-11-23
+  repo: https://github.com/this-is-tobi/quorum
+  commit: dfdfcd28180234b287229674bd8e610272af8531
+  change:
+    paths:
+    - src/mcp/serve.ts
+  finding:
+    profile: security
+    file: src/mcp/serve.ts
+    line: 106
+    category: CWE-117
+    claim: serveMcp in src/mcp/serve.ts hands openSession a log writer that writes each text to stderr without inertLine, unlike its own log, so a session line built from a failure's text can put escape sequences or forged lines into the operator's log.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/mcp/tool.ts
+    start: 298
+    end: 305
+  - file: src/mcp/tool.ts
+    start: 364
+    end: 364
+  - file: src/mcp/tool.ts
+    start: 440
+    end: 447
+  - file: src/cli/io.ts
+    start: 70
+    end: 79
+  note: Left unreviewed as a false finding by one of the two path reviews of src of quorum 0.11.0, its defenses vote cut off; refuted by src/mcp/tool.ts, whose every note to the session's log is quorum's own words and numbers or errorLines' text, and errorLines in src/cli/io.ts, which passes each line through inertLine; the case's line is the writer's, which the run cited at 55; the claim is written from the run's notes, its own words not kept
+- id: quorum-011-limits-100
+  date: 2026-11-23
+  repo: https://github.com/this-is-tobi/quorum
+  commit: dfdfcd28180234b287229674bd8e610272af8531
+  change:
+    paths:
+    - src/core/limits.ts
+  finding:
+    profile: security
+    file: src/core/limits.ts
+    line: 100
+    category: CWE-1284
+    claim: settlementOf in src/core/limits.ts adds the reply's inputTokens and outputTokens with no check that they are non-negative, so a server that reports a negative usage lowers what the review settles against its token cap.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/core/facts.ts
+    start: 115
+    end: 149
+  - file: src/core/stages/context.ts
+    start: 633
+    end: 635
+  note: Kept as a false finding by one of the two path reviews of src of quorum 0.11.0; refuted by checkedUsage in src/core/facts.ts, which keeps a usage only when both counts are finite numbers of at least 0, and its call in src/core/stages/context.ts before the settlement, so settlementOf never sees a negative count; the claim is written from the run's notes, its own words not kept
+- id: quorum-010-bench-472
+  date: 2026-11-22
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 2a21afa56b0c8ed74fe43052ed12026e92c8e6a1
+  change:
+    paths:
+    - src/cli/bench.ts
+  finding:
+    profile: security
+    file: src/cli/bench.ts
+    line: 472
+    category: CWE-150
+    claim: writeReports in src/cli/bench.ts writes the bench report's Markdown to stdout as it is, with no inertLine, so text from a suite's cases or the reviews' results can carry escape sequences or workflow commands into the terminal or a CI log.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/bench/report.ts
+    start: 636
+    end: 681
+  note: Kept as a false finding by the path review of src of quorum 0.10.0; refuted by reportMarkdown in src/bench/report.ts, which returns its lines joined after lines.map(inertLine), so every line written is inert; the claim is written from the run's notes, its own words not kept
+- id: quorum-010-errors-19
+  date: 2026-11-22
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 2a21afa56b0c8ed74fe43052ed12026e92c8e6a1
+  change:
+    paths:
+    - src/core/errors.ts
+  finding:
+    profile: security
+    file: src/core/errors.ts
+    line: 21
+    category: CWE-209
+    claim: The OutputError constructor in src/core/errors.ts puts the first 200 characters of the model's reply into its message, so the error line the CLI writes carries text that planted content in the diff can steer into a public CI log.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/cli/io.ts
+    start: 53
+    end: 79
+  - file: src/cli/io.ts
+    start: 94
+    end: 115
+  note: Kept as a false finding by the path review of src of quorum 0.10.0; refuted by errorLines in src/cli/io.ts, which under the public view writes an OutputError as its stage and reason alone, with no snippet, and passes every line through inertLine; the case's line is the message's, which the run cited at 19; the claim is written from the run's notes, its own words not kept
+- id: quorum-009-resolve-198
+  date: 2026-11-22
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 3ff0f8234beb152db686ce39d25789a4a27200a7
+  change:
+    paths:
+    - src/config/resolve.ts
+  finding:
+    profile: security
+    file: src/config/resolve.ts
+    line: 198
+    category: CWE-319
+    claim: cleartextWarnings in src/config/resolve.ts only warns when a provider's key would go over plain http to a host other than this machine, so the review goes on and sends the key in cleartext.
+  label: false
+  labelSource: hand
+  note: "Kept as a false finding by the path review of src of quorum 0.9.0; refuted by the threat model, not by code: a key sent over plain http to another machine is a warning by design, documented, for a gateway on a LAN, and the config that names the URL is the operator's; the claim is written from the run's notes, its own words not kept"
+- id: quorum-009-secrets-360
+  date: 2026-11-22
+  repo: https://github.com/this-is-tobi/quorum
+  commit: 3ff0f8234beb152db686ce39d25789a4a27200a7
+  change:
+    paths:
+    - src/core/secrets.ts
+  finding:
+    profile: security
+    file: src/core/secrets.ts
+    line: 360
+    category: CWE-201
+    claim: isSecretName in src/core/secrets.ts returns false for a template such as .env.example, so the file skips the secret check and a real key committed in it is sent to the hosted model.
+  label: false
+  labelSource: hand
+  refutedBy:
+  - file: src/sources/paths.ts
+    start: 120
+    end: 133
+  - file: src/core/coverage.ts
+    start: 77
+    end: 98
+  note: "Kept as a false finding by the path review of src of quorum 0.9.0; refuted by the content check, credentialIn, which the path source applies to every file it reads (src/sources/paths.ts) and a diff review to every section (heldFiles, src/core/coverage.ts): only the name gate is skipped, and a template that holds a key is held; the claim is written from the run's notes, its own words not kept"
