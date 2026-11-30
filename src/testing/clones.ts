@@ -31,7 +31,7 @@ const APP_ROOT = [
   'const fs = require(\'node:fs\')',
   'const path = require(\'node:path\')',
   'function read(base, name) {',
-  '  return fs.readFileSync(path.join(base, name))',
+  '  return fs.readFileSync(path.join(base, clean(name)))',
   '}',
   'module.exports = { read }',
 ]
@@ -39,7 +39,7 @@ const APP_ROOT = [
 const APP_CHILD = [
   ...APP_ROOT.slice(0, 5),
   'function serve(request) {',
-  '  return read(\'/srv\', request.query.file)',
+  '  return read(\'/srv\', clean(request.query.file))',
   '}',
   'module.exports = { read, serve }',
 ]
@@ -61,8 +61,10 @@ const text = (lines: readonly string[]): string => `${lines.join('\n')}\n`
 /**
  * Builds the origin: a repository whose root commit holds `src/app.js` (six lines), `src/lib.js` (four) and
  * `src/app.test.js` (two), and whose child commit adds three lines to `src/app.js` and a symbolic link,
- * `src/link.js`, to `lib.js`. It allows a fetch of any commit and a partial clone, as a host a person clones
- * from may.
+ * `src/link.js`, to `lib.js`. The two rows a panel case cites, line 4 and line 7 of `src/app.js`, each name
+ * `clean`, which `src/lib.js` defines at lines 1 to 3 and the changes leave alone, so a finding on either gets
+ * related code. The files are text for the readers, and no spec runs them. It allows a fetch of any commit and
+ * a partial clone, as a host a person clones from may.
  */
 export function buildOrigin(): Origin {
   const built = buildRepository([

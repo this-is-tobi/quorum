@@ -21,7 +21,7 @@ import type { ConfigIssue } from '../core/errors.ts'
 import { PROFILE_ID_PATTERN } from '../core/profile.ts'
 import { relatedCommit } from '../core/related.ts'
 import { RULE_ID } from '../core/rules.ts'
-import type { GivenFinding, LeftOutFile, Quorum, ReviewSource } from '../core/types.ts'
+import type { GivenFinding, LeftOutFile, Quorum, RelatedCodeReader, ReviewSource } from '../core/types.ts'
 import { configurationLabel } from './records.ts'
 import { commitSchema, idSchema, isDay, loadPatchSuite, locationSchema, MAX_CASES, MAX_FILE, MAX_PATCH_TOTAL_BYTES, MAX_REPO, MAX_TRIALS, readSuiteData, repeatedIds, sha256, textOf, textSchema } from './suite.ts'
 import type { CasePath, Location, Suite, SuiteData } from './suite.ts'
@@ -121,14 +121,24 @@ export function clonePlace(repo: string): ClonePlace | undefined {
 }
 
 /**
+ * The place of `repo`'s clone, for a repository a case names, which the suite's schema held to one.
+ *
+ * @throws {RangeError} when `repo` has no place
+ */
+function placeOf(repo: string): ClonePlace {
+  const place = clonePlace(repo)
+  if (place === undefined) throw new RangeError('repo must be an https:// URL of a repository: https://<host>/<owner>/<name>')
+  return place
+}
+
+/**
  * The directory of `repo`'s clone under `clones`: `<clones>/<host>/<owner>/<name>`.
  *
  * @throws {RangeError} when `repo` has no place
  */
 export function cloneDirectory(clones: string, repo: string): string {
-  const place = clonePlace(repo)
-  if (place === undefined) throw new RangeError('repo must be an https:// URL of a repository: https://<host>/<owner>/<name>')
-  return join(clones, place.host, place.owner, place.name)
+  const { host, owner, name } = placeOf(repo)
+  return join(clones, host, owner, name)
 }
 
 /** The finding a case holds, as `Quorum.judge` takes it: its claim is the summary, and its rule is the finding's, when it cites one. */
@@ -266,13 +276,18 @@ export async function loadBenchSuite(directory: string, label = directory): Prom
     : { kind: 'patch', suite: await loadPatchSuite(directory, label, read) }
 }
 
-/** What a reader made of a case's change: the diff the panel reads, where it came from, what the read left out, and the lines of each refuting file at the read commit. */
+/** What a reader made of a case's change: the diff the panel reads, where it came from, what the read left out, the lines of each refuting file at the read commit, and the reader of its related code. */
 export interface CaseChange {
   readonly diff: string
   readonly source: ReviewSource
   readonly leftOut: readonly LeftOutFile[]
   /** The line count of each file of the case's `refutedBy` that the read commit holds as a regular file. */
   readonly lines: ReadonlyMap<string, number>
+  /**
+   * The reader of the clone at the case's read commit, which the judgments of the `on` arm give the votes of the lenses that ask. The bench runs no
+   * git, so the caller that reads the change opens it; a case with none has an `on` judgment that fails, and a reader of 8a's, which gives none, still reads.
+   */
+  readonly related?: RelatedCodeReader
 }
 
 /** What a fetch brings: `commit` of `repo`, its history `depth` commits deep (2 gives a range case its base's side). */
@@ -310,11 +325,12 @@ export interface PanelConfiguration {
   readonly send?: readonly string[]
 }
 
-/** A selected case whose clone lacks something: its index in the suite, its id and what a fetch brings. */
+/** A selected case whose clone lacks something: its index in the suite, its id, what a fetch brings, and the place of its clone, where a repository's `.git` and non-`.git` spellings meet. */
 export interface MissingCase {
   readonly index: number
   readonly id: string
   readonly what: 'clone' | 'commit'
+  readonly place: ClonePlace
   readonly fetch: Fetch
 }
 
@@ -324,20 +340,28 @@ export interface PanelCheck {
   readonly missing: readonly MissingCase[]
 }
 
-/** The fetches that bring what `missing` lacks: one for each repository and commit, at the larger depth, in the order of the first case that needs it. */
+/**
+ * The fetches that bring what `missing` lacks: one for each clone's place and commit, so a repository written with and without `.git` is one, at the
+ * larger depth, in the order of the first case that needs it and with the spelling of its repository.
+ */
 export function fetchesOf(missing: readonly MissingCase[]): Fetch[] {
   const fetches = new Map<string, Fetch>()
-  for (const { fetch } of missing) {
-    const key = `${fetch.repo} ${fetch.commit}`
+  for (const { place, fetch } of missing) {
+    const key = `${place.host}/${place.owner}/${place.name} ${fetch.commit}`
     const earlier = fetches.get(key)
-    if (earlier === undefined || earlier.depth < fetch.depth) {
+    if (earlier === undefined) {
       fetches.set(key, fetch)
+    } else if (earlier.depth < fetch.depth) {
+      fetches.set(key, { ...earlier, depth: fetch.depth })
     }
   }
   return [
     ...fetches.values(),
   ]
 }
+
+/** The path of an issue in `suite.yaml`, at the case it is about: `cases.<n>` and the segments after it. */
+type IssuePath = (...segments: PropertyKey[]) => string
 
 /** Why the read left a file out, as an issue words it: the reason, and the rule of a skipped or a held file. */
 function leftOutWords(entry: LeftOutFile): string {
@@ -347,7 +371,7 @@ function leftOutWords(entry: LeftOutFile): string {
 }
 
 /** The issues a case's finding has against the change read: its file must be a section of the diff, and its line in a hunk. */
-function findingIssues(finding: CaseFinding, change: CaseChange, at: (...segments: PropertyKey[]) => string): ConfigIssue[] {
+function findingIssues(finding: CaseFinding, change: CaseChange, at: IssuePath): ConfigIssue[] {
   const sections = splitDiff(change.diff)
   if (!sections.has(finding.file)) {
     const left = change.leftOut.find(({ file }) => file === finding.file)
@@ -372,7 +396,7 @@ function findingIssues(finding: CaseFinding, change: CaseChange, at: (...segment
 }
 
 /** The issues the refutations of a case have against the read commit's files: each a regular file, holding its lines. */
-function refutationIssues(suiteCase: PanelCase, change: CaseChange, at: (...segments: PropertyKey[]) => string): ConfigIssue[] {
+function refutationIssues(suiteCase: PanelCase, change: CaseChange, at: IssuePath): ConfigIssue[] {
   const short = (relatedCommit(change.source) ?? suiteCase.commit).slice(0, 7)
   const issues: ConfigIssue[] = []
   for (const [position, { file, end }] of (suiteCase.refutedBy ?? []).entries()) {
@@ -396,7 +420,7 @@ function refutationIssues(suiteCase: PanelCase, change: CaseChange, at: (...segm
  * The issues of a configuration against a case: it must run the case's profile, and its estimate of the judgment must pass.
  * A case whose clone is missing has no `change` yet, so its configurations are asked the first half alone.
  */
-function configurationIssues(finding: CaseFinding, change: CaseChange | undefined, configurations: readonly PanelConfiguration[], at: (...segments: PropertyKey[]) => string): ConfigIssue[] {
+function configurationIssues(finding: CaseFinding, change: CaseChange | undefined, configurations: readonly PanelConfiguration[], at: IssuePath): ConfigIssue[] {
   const issues: ConfigIssue[] = []
   for (const [position, { path, quorum, send }] of configurations.entries()) {
     // The label a progress line gives it.
@@ -466,7 +490,7 @@ export async function checkPanelCases(suite: PanelSuite, selected: readonly Pane
   let total = 0
   for (const { suiteCase, index } of ordered) {
     signal?.throwIfAborted()
-    const at = (...segments: PropertyKey[]): string => configPath(['cases', index, ...segments], file)
+    const at: IssuePath = (...segments) => configPath(['cases', index, ...segments], file)
     const named = (error: unknown): Error => new Error(`${at()}: ${error instanceof Error
       ? error.message
       : String(error)}`, { cause: error })
@@ -479,6 +503,7 @@ export async function checkPanelCases(suite: PanelSuite, selected: readonly Pane
           index,
           id: suiteCase.id,
           what: error.what,
+          place: placeOf(suiteCase.repo),
           fetch: error.fetch,
         })
         issues.push(...configurationIssues(suiteCase.finding, undefined, configurations, at))

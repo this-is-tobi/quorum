@@ -1,7 +1,9 @@
+import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { ResolvedConfig } from '../config/resolve.ts'
 import type { ConfigInput } from '../config/schema.ts'
 import { documentSha256 } from '../core/documents.ts'
+import { RELATED_RULES_VERSION } from '../core/related.ts'
 import { BUILT_IN, BUILT_IN_IDS } from '../profiles/index.ts'
 import { resolvedConfig } from '../testing/bench.ts'
 import { canonicalSettings, fingerprint, newSalt, providerIdentity } from './fingerprint.ts'
@@ -956,12 +958,14 @@ describe('a panel suite\'s fingerprint', () => {
       'kind',
       'maxReviewTokens',
       'profiles',
+      'relatedRules',
       'reviewTimeoutMs',
     ])
     expect(form).toMatchObject({
       kind: 'panel',
       concurrency: 'auto',
       maxReviewTokens: 2000000,
+      relatedRules: RELATED_RULES_VERSION,
       reviewTimeoutMs: 1800000,
     })
     expect(form.profiles).toHaveLength(1)
@@ -991,6 +995,42 @@ describe('a panel suite\'s fingerprint', () => {
     expect(set.send).toEqual(['src/.env'])
     expect(Object.hasOwn(form, 'exclude')).toBe(false)
     expect(Object.hasOwn(form, 'send')).toBe(false)
+  })
+
+  it('fingerprints a panel configuration with its lenses\' flags and the rules\' version', () => {
+    const config = of(PROVIDER)
+    const text = canonicalSettings(config, 'panel')
+    const form = formOf(config)
+    // The built-in security profile flags two of its lenses, and the form holds them.
+    expect(form.profiles[0].profile.lenses.map(({ id, relatedCode }: { id: string, relatedCode?: true }) => [id, relatedCode])).toEqual([
+      ['reachability', true],
+      ['impact', undefined],
+      ['defenses', true],
+    ])
+    // The version of the rules that pick the code is one more key of the form, and it is in what the HMAC covers.
+    expect(RELATED_RULES_VERSION).toMatch(/^[0-9a-f]{64}$/)
+    expect(form.relatedRules).toBe(RELATED_RULES_VERSION)
+    const keyed = (settings: string): string => createHmac('sha256', Buffer.from(SALT, 'hex')).update(settings).digest('hex')
+    expect(panelOf(config)).toBe(keyed(text))
+    expect(panelOf(config)).not.toBe(keyed(text.replace(RELATED_RULES_VERSION, 'f'.repeat(64))))
+    // The same profile with no lens asking is another panel, as a vote that asks for related code is another request.
+    const unflagged = resolvedConfig({
+      providers: { p: PROVIDER },
+      profiles: {
+        security: {
+          lenses: BUILT_IN.get('security')!.lenses.map(({ id, question }) => ({ id, question, relatedCode: false })),
+        },
+      },
+    } as ConfigInput)
+    expect(formOf(unflagged).relatedRules).toBe(RELATED_RULES_VERSION)
+    expect(alike(unflagged, config)).toBe(false)
+  })
+
+  it('keeps a patch run as before', () => {
+    const config = of(PROVIDER)
+    expect(canonicalSettings(config)).not.toMatch(/relatedCode|relatedRules/)
+    expect(canonicalSettings(config, 'patch')).toBe(canonicalSettings(config))
+    expect(fingerprint(config, SALT)).toBe('f55669a5bb98cb55e4416cdaf20ca6aa12a3154a45df7b0cfea145478a3d81a8')
   })
 
   it('never holds a key, and refuses a salt as a patch fingerprint does', () => {

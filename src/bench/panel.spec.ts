@@ -7,7 +7,7 @@ import { ConfigError } from '../core/errors.ts'
 import type { ProfileBudgets } from '../core/budgets.ts'
 import type { Estimate, Quorum, ReviewSource } from '../core/types.ts'
 import { GitError } from '../git/run.ts'
-import { PANEL_SUITE, PATCHES, writePanelSuite, writeSuite } from '../testing/bench.ts'
+import { PANEL_SUITE, PATCHES, SUITE, writePanelSuite, writeSuite } from '../testing/bench.ts'
 import { ARM_WORDS, ARMS, CaseMissingError, checkPanelCases, cloneDirectory, clonePlace, fetchesOf, givenOf, loadBenchSuite } from './panel.ts'
 import type { CaseChange, CaseReader, MissingCase, PanelCase, PanelConfiguration, PanelSuite } from './panel.ts'
 import { loadSuite } from './suite.ts'
@@ -25,6 +25,7 @@ afterEach(() => {
 const sha256 = (data: string): string => createHash('sha256').update(data).digest('hex')
 const FILE = 'demo/suite.yaml'
 const REPOSITORY = 'https://github.com/example/project'
+const PROJECT_PLACE = { host: 'github.com', owner: 'example', name: 'project' }
 
 type Panel = typeof PANEL_SUITE
 
@@ -85,9 +86,44 @@ async function loadedPanel(suite: object = PANEL_SUITE): Promise<PanelSuite> {
 }
 
 describe('the arms', () => {
-  it('names off and off again, in the order a run takes them', () => {
-    expect(ARMS).toEqual(['off', 'off-again'])
-    expect(ARMS.map(arm => ARM_WORDS[arm])).toEqual(['off', 'off again'])
+  it('names off, off again and on, in the order a run takes them', () => {
+    expect(ARMS).toEqual(['off', 'off-again', 'on'])
+    expect(ARMS.map(arm => ARM_WORDS[arm])).toEqual(['off', 'off again', 'on'])
+  })
+})
+
+describe('caseMissingError', () => {
+  it('says what the clone lacks, and carries what a fetch brings', () => {
+    const fetch = {
+      repo: REPOSITORY,
+      commit: '4'.repeat(40),
+      depth: 2 as const,
+    }
+    const clone = new CaseMissingError('clone', fetch)
+    const commit = new CaseMissingError('commit', fetch)
+    expect(clone).toBeInstanceOf(Error)
+    expect([
+      clone.name,
+      clone.message,
+      clone.what,
+      clone.fetch,
+    ]).toEqual([
+      'CaseMissingError',
+      'the clone lacks its clone',
+      'clone',
+      fetch,
+    ])
+    expect([
+      commit.name,
+      commit.message,
+      commit.what,
+      commit.fetch,
+    ]).toEqual([
+      'CaseMissingError',
+      'the clone lacks its commit',
+      'commit',
+      fetch,
+    ])
   })
 })
 
@@ -121,6 +157,13 @@ describe('loadBenchSuite', () => {
   it('reads a suite of kind patch, or of none, as the patch suite loadSuite reads', async () => {
     writeSuite(directory)
     const read = await loadBenchSuite(directory, 'demo')
+    expect(read).toEqual({ kind: 'patch', suite: await loadSuite(directory, 'demo') })
+  })
+
+  it('reads a suite that says kind patch as the patch suite loadSuite reads', async () => {
+    writeSuite(directory, { ...SUITE, kind: 'patch' })
+    const read = await loadBenchSuite(directory, 'demo')
+    expect(read.kind).toBe('patch')
     expect(read).toEqual({ kind: 'patch', suite: await loadSuite(directory, 'demo') })
   })
 
@@ -830,18 +873,21 @@ describe('checkPanelCases', () => {
         index: 0,
         id: 'p1',
         what: 'commit',
+        place: PROJECT_PLACE,
         fetch: { repo: REPOSITORY, commit: shared, depth: 1 },
       },
       {
         index: 1,
         id: 'r1',
         what: 'commit',
+        place: PROJECT_PLACE,
         fetch: { repo: REPOSITORY, commit: shared, depth: 2 },
       },
       {
         index: 2,
         id: 'o1',
         what: 'clone',
+        place: { host: 'github.com', owner: 'example', name: 'other' },
         fetch: {
           repo: other,
           commit: '5'.repeat(40),
@@ -906,6 +952,7 @@ describe('checkPanelCases', () => {
       index,
       id: `c${index}`,
       what: 'commit',
+      place: PROJECT_PLACE,
       fetch: fetch(depth),
     })
     expect(fetchesOf([
@@ -921,6 +968,30 @@ describe('checkPanelCases', () => {
       fetch(2),
     ])
     expect(fetchesOf([])).toEqual([])
+  })
+
+  it('lists one fetch for a repository written with and without .git', async () => {
+    const commit = '4'.repeat(40)
+    const bare = `${REPOSITORY}.git`
+    const cases: PanelCase[] = [
+      { ...f1, id: 'p1', commit },
+      { ...t1, id: 'r1', commit, repo: bare },
+    ]
+    const many = await loadedPanel({ ...PANEL_SUITE, cases })
+    const check = await checkPanelCases(many, many.cases, readerOf({
+      p1: new CaseMissingError('commit', { repo: REPOSITORY, commit, depth: 1 }),
+      r1: new CaseMissingError('commit', { repo: bare, commit, depth: 2 }),
+    }).reader, [
+      configuration('a.yaml'),
+    ], OPTIONS)
+    expect(check.missing.map(({ place }) => place)).toEqual([PROJECT_PLACE, PROJECT_PLACE])
+    // The first case's spelling is the line's, and the larger depth is its depth.
+    expect(fetchesOf(check.missing)).toEqual([
+      { repo: REPOSITORY, commit, depth: 2 },
+    ])
+    expect(fetchesOf([...check.missing].reverse())).toEqual([
+      { repo: bare, commit, depth: 2 },
+    ])
   })
 
   it('refuses a finding whose file is no section of the change, one the read left out, and one whose line is off every hunk', async () => {

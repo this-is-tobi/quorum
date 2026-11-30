@@ -126,6 +126,26 @@ afterEach(() => {
 const out = (name = 'demo'): string => join(root, 'quorum-bench', name)
 const lines = (): string[] => readFileSync(join(out(), 'results.jsonl'), 'utf8').split('\n').filter(line => line !== '')
 
+/** What a recorded judgment holds of its finding, as the specs below read it. */
+interface RecordedVerdict {
+  readonly relatedCode?: { readonly excerpts: object[] }
+  readonly votes: ReadonlyArray<{ readonly angle: string, readonly relatedCode?: number }>
+}
+interface Recorded {
+  readonly case: string
+  readonly arm: string
+  readonly result: { readonly kept: RecordedVerdict[] }
+}
+const recorded = (): Recorded[] => lines().map(line => JSON.parse(line) as Recorded)
+
+/** The bodies of the votes a run sent, in the order sent, each with its fences' nonces made alike, so two requests built alike are equal. */
+function votesSent(fetch: ReturnType<typeof stubModels>): string[] {
+  return fetch.mock.calls
+    .map(([, init]) => (init as { body: string }).body)
+    .filter(body => body.includes('<untrusted-claim-'))
+    .map(body => body.replaceAll(/untrusted-([a-z-]+)-[0-9a-f]{8}/g, 'untrusted-$1-N'))
+}
+
 /** Run quorum with `argv` in the working directory, the models of `models` behind fetch, and the isolated git environment of the origin. */
 async function bench(argv: string[], options: { models?: Parameters<typeof stubModels>[0], env?: Record<string, string>, signal?: AbortSignal, onStderr?: (text: string) => void, onFetch?: (fetch: ReturnType<typeof stubModels>) => void } = {}) {
   const fetch = stubModels(options.models ?? MODELS)
@@ -150,7 +170,7 @@ async function bench(argv: string[], options: { models?: Parameters<typeof stubM
 }
 
 describe('quorum bench --clones, the plan', () => {
-  it('prints the plan of a dry run: the clones ready, the configurations\' panels, the arms and the judgments, and writes nothing', async () => {
+  it('plans three arms in a dry run', async () => {
     const { code, stdout, stderr, fetch } = await bench([
       ...RUN.slice(0, -1),
       '--dry-run',
@@ -163,9 +183,9 @@ describe('quorum bench --clones, the plan', () => {
       'Configurations:',
       '  1. a.yaml',
       '     security: panel m1 @ http://localhost:11434',
-      'Arms: off, off again',
+      'Arms: off, off again, on',
       'Trials: 1',
-      'Judgments: 4 planned, 0 recorded, 4 to run, at most 1 at a time',
+      'Judgments: 6 planned, 0 recorded, 6 to run, at most 1 at a time',
       'Run directory: quorum-bench/demo',
       'Dry run: no judgment was run, and nothing was written.',
       '',
@@ -196,9 +216,9 @@ describe('quorum bench --clones, the plan', () => {
       '     security: panel m1 @ http://localhost:11434',
       '  2. b.yaml',
       '     security: panel m2 @ http://localhost:11434',
-      'Arms: off, off again',
+      'Arms: off, off again, on',
       'Trials: 2',
-      'Judgments: 16 planned, 0 recorded, 16 to run, at most 1 at a time',
+      'Judgments: 24 planned, 0 recorded, 24 to run, at most 1 at a time',
       '',
     ].join('\n'))
   })
@@ -239,7 +259,7 @@ describe('quorum bench --clones, the plan', () => {
     ])
     expect(selected.code).toBe(0)
     expect(selected.stderr).toContain('Suite demo (a panel suite): 2 of 3 cases, 1 true finding and 1 false one\nClones under clones: 2 of 2 cases ready\n')
-    expect(lines()).toHaveLength(4)
+    expect(lines()).toHaveLength(6)
   })
 
   it('refuses a run while a clone lacks a selected case\'s commit, naming it and the dry run', async () => {
@@ -331,6 +351,42 @@ describe('quorum bench --clones, the plan', () => {
     expect(existsSync(join(root, 'quorum-bench'))).toBe(false)
   })
 
+  it('refuses a configuration that turns related code on', async () => {
+    writeFileSync(join(root, 'c.yaml'), config('m1', 'relatedCode: true\n'))
+    const { code, stdout, stderr, fetch } = await bench([
+      'bench',
+      '-c',
+      'c.yaml',
+      '--clones',
+      'clones',
+      'demo',
+    ])
+    expect([code, stdout, stderr]).toEqual([
+      2,
+      '',
+      'Error: relatedCode: is on in the configuration, and a panel suite\'s arms turn related code on and off themselves: turn it off in the configuration\n',
+    ])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(existsSync(join(root, 'quorum-bench'))).toBe(false)
+  })
+
+  it('writes a hostile --clones value inertly in the clones line', async () => {
+    const hostile = `evil${String.fromCharCode(0x1B)}[2J\n::error::forged`
+    const { code, stdout } = await bench([
+      'bench',
+      '-c',
+      'a.yaml',
+      '--clones',
+      hostile,
+      '--dry-run',
+      'demo',
+    ])
+    expect(code).toBe(0)
+    expect(stdout).toContain('Clones under evil<U+001B>[2J<U+000A>::error::forged: 0 of 2 cases ready; to fetch:\n')
+    expect(stdout).not.toContain(String.fromCharCode(0x1B))
+    expect(stdout.split('\n').some(line => line.startsWith('::'))).toBe(false)
+  })
+
   it('refuses configurations that differ only in their research provider as one panel, and says why', async () => {
     const researched = (model: string): string => `providers:\n  local: {protocol: openai-compatible, baseUrl: "http://localhost:11434/v1", model: m1, contextTokens: 131072}\n  research: {protocol: openai-compatible, baseUrl: "http://localhost:11434/v1", model: ${model}, contextTokens: 131072}\nroles:\n  research: research\n  voter: local\n`
     writeFileSync(join(root, 'c.yaml'), researched('r1'))
@@ -397,7 +453,7 @@ describe('quorum bench --clones, the plan', () => {
 })
 
 describe('quorum bench --clones, a run', () => {
-  it('judges every case in each arm, records a line per judgment with its arm, and writes the paired report', async () => {
+  it('judges every case in each of three arms, records a line per judgment with its arm, and writes the paired report', async () => {
     const { code, stdout, stderr } = await bench(RUN)
     expect(code).toBe(0)
     // The plan and the progress are on stderr, and stdout holds the report alone.
@@ -407,24 +463,80 @@ describe('quorum bench --clones, a run', () => {
       'Configurations:',
       '  1. a.yaml',
       '     security: panel m1 @ http://localhost:11434',
-      'Arms: off, off again',
+      'Arms: off, off again, on',
       'Trials: 1',
-      'Judgments: 4 planned, 0 recorded, 4 to run, at most 1 at a time',
+      'Judgments: 6 planned, 0 recorded, 6 to run, at most 1 at a time',
       'Run directory: quorum-bench/demo',
-      '[1/4] ',
+      '[1/6] ',
     ].join('\n'))).toBe(true)
     expect(stdout.startsWith('# quorum bench: demo\n')).toBe(true)
     const records = lines().map(line => JSON.parse(line) as { case: string, arm: string })
     expect(records.map(record => `${record.case} ${record.arm}`)).toEqual([
       't1 off',
       't1 off-again',
+      't1 on',
       'f1 off',
       'f1 off-again',
+      'f1 on',
     ])
     expect(JSON.parse(readFileSync(join(out(), 'run.json'), 'utf8'))).toMatchObject({ format: 2, kind: 'panel' })
     expect(stdout).toBe(readFileSync(join(out(), 'report.md'), 'utf8'))
     expect(stdout).toContain('- 1, off again against off, true findings: 0.0 points [-79.3, +79.3]; 0 lost, 0 gained, 1 tied; p = 1.0000, mid-p 1.0000')
     expect(JSON.parse(readFileSync(join(out(), 'report.json'), 'utf8'))).toMatchObject({ kind: 'panel', suite: 'demo' })
+  })
+
+  it('judges each case in three arms, giving the votes of the on arm related code from the clone', async () => {
+    const { code, stderr, fetch } = await bench(RUN)
+    expect(code).toBe(0)
+    expect(stderr).toMatch(new RegExp(`^\\[6/6\\] trial 1, case f1, configuration 1 \\(a\\.yaml\\), arm on: a false finding, kept by 3 of 3 lenses; ${DURATION}$`, 'm'))
+    const records = recorded()
+    expect(records.map(({ case: id, arm }) => `${id} ${arm}`)).toEqual([
+      't1 off',
+      't1 off-again',
+      't1 on',
+      'f1 off',
+      'f1 off-again',
+      'f1 on',
+    ])
+    // Both cited rows name clean, which src/lib.js defines and neither change touches, so each case's on verdict holds its definition.
+    for (const { arm, result } of records) {
+      const [verdict] = result.kept
+      const asking = verdict.votes.filter(({ relatedCode }) => relatedCode !== undefined).map(({ angle }) => angle).toSorted()
+      if (arm === 'on') {
+        expect(verdict.relatedCode?.excerpts).toEqual([
+          {
+            file: 'src/lib.js',
+            start: 1,
+            end: 3,
+            kind: 'definition',
+            name: 'clean',
+            bytes: expect.any(Number),
+          },
+        ])
+        expect(asking).toEqual(['defenses', 'reachability'])
+      } else {
+        expect(verdict.relatedCode).toBeUndefined()
+        expect(asking).toEqual([])
+      }
+    }
+    // The requests: the votes of a judgment go together (one job at a time), three each in the order of the plan, and only the on arm's carry the block.
+    const votes = votesSent(fetch)
+    expect(votes).toHaveLength(18)
+    const judgments = [0, 3, 6, 9, 12, 15].map(from => votes.slice(from, from + 3))
+    expect(judgments.map(group => group.filter(body => body.includes('untrusted-related-code-N')).length)).toEqual([0, 0, 2, 0, 0, 2])
+    // The off arms' votes are 8a's, digest for digest: those of off again are built alike, and the on arm's lens that does not ask sends the same request.
+    for (const [off, again, on] of [
+      judgments.slice(0, 3),
+      judgments.slice(3),
+    ]) {
+      expect(again.toSorted()).toEqual(off.toSorted())
+      expect(on.filter(body => off.includes(body))).toHaveLength(1)
+    }
+  })
+
+  it('keeps run.json\'s kind right after its format', async () => {
+    await bench(RUN)
+    expect(Object.keys(JSON.parse(readFileSync(join(out(), 'run.json'), 'utf8'))).slice(0, 3)).toEqual(['format', 'kind', 'quorum'])
   })
 
   it('prints a progress line per judgment: the arm, the label and the verdict', async () => {
@@ -437,12 +549,14 @@ describe('quorum bench --clones, a run', () => {
       'demo',
     ])
     expect(code).toBe(0)
-    expect(stderr).toMatch(new RegExp(`^\\[1/4\\] trial 1, case t1, configuration 1 \\(b\\.yaml\\), arm off: a true finding, discarded, kept by 0 of 3 lenses; ${DURATION}$`, 'm'))
-    expect(stderr).toMatch(new RegExp(`^\\[2/4\\] trial 1, case t1, configuration 1 \\(b\\.yaml\\), arm off again: a true finding, discarded, kept by 0 of 3 lenses; ${DURATION}$`, 'm'))
-    expect(stderr).toMatch(new RegExp(`^\\[3/4\\] trial 1, case f1, configuration 1 \\(b\\.yaml\\), arm off: a false finding, discarded, kept by 0 of 3 lenses; ${DURATION}$`, 'm'))
+    expect(stderr).toMatch(new RegExp(`^\\[1/6\\] trial 1, case t1, configuration 1 \\(b\\.yaml\\), arm off: a true finding, discarded, kept by 0 of 3 lenses; ${DURATION}$`, 'm'))
+    expect(stderr).toMatch(new RegExp(`^\\[2/6\\] trial 1, case t1, configuration 1 \\(b\\.yaml\\), arm off again: a true finding, discarded, kept by 0 of 3 lenses; ${DURATION}$`, 'm'))
+    expect(stderr).toMatch(new RegExp(`^\\[3/6\\] trial 1, case t1, configuration 1 \\(b\\.yaml\\), arm on: a true finding, discarded, kept by 0 of 3 lenses; ${DURATION}$`, 'm'))
+    expect(stderr).toMatch(new RegExp(`^\\[4/6\\] trial 1, case f1, configuration 1 \\(b\\.yaml\\), arm off: a false finding, discarded, kept by 0 of 3 lenses; ${DURATION}$`, 'm'))
     const kept = await bench([...RUN, '--out', 'again'])
-    expect(kept.stderr).toMatch(new RegExp(`^\\[1/4\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm off: a true finding, kept by 3 of 3 lenses; ${DURATION}$`, 'm'))
-    expect(kept.stderr).toMatch(new RegExp(`^\\[2/4\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm off again: a true finding, kept by 3 of 3 lenses; ${DURATION}$`, 'm'))
+    expect(kept.stderr).toMatch(new RegExp(`^\\[1/6\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm off: a true finding, kept by 3 of 3 lenses; ${DURATION}$`, 'm'))
+    expect(kept.stderr).toMatch(new RegExp(`^\\[2/6\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm off again: a true finding, kept by 3 of 3 lenses; ${DURATION}$`, 'm'))
+    expect(kept.stderr).toMatch(new RegExp(`^\\[3/6\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm on: a true finding, kept by 3 of 3 lenses; ${DURATION}$`, 'm'))
   })
 
   it('judges a case of a profile that extends security in its configuration', async () => {
@@ -472,6 +586,18 @@ describe('quorum bench --clones, a run', () => {
       ['team'],
       ['team'],
       ['team'],
+      ['team'],
+      ['team'],
+    ])
+    // The inherited lenses ask for related code, so the votes of the on arm carry it.
+    const given = lines().map(line => JSON.parse(line) as { arm: string, result: { kept: Array<{ relatedCode?: unknown }> } })
+    expect(given.map(({ arm, result }) => [arm, result.kept[0].relatedCode !== undefined])).toEqual([
+      ['off', false],
+      ['off-again', false],
+      ['on', true],
+      ['off', false],
+      ['off-again', false],
+      ['on', true],
     ])
   })
 
@@ -480,7 +606,7 @@ describe('quorum bench --clones, a run', () => {
     const again = await bench(RUN)
     expect(again.code).toBe(0)
     expect(again.fetch).not.toHaveBeenCalled()
-    expect(again.stderr).toContain('Judgments: 4 planned, 4 recorded, 0 to run, at most 1 at a time\n')
+    expect(again.stderr).toContain('Judgments: 6 planned, 6 recorded, 0 to run, at most 1 at a time\n')
     const more = await bench([
       ...RUN.slice(0, -1),
       '--trials',
@@ -488,7 +614,7 @@ describe('quorum bench --clones, a run', () => {
       'demo',
     ])
     expect(more.code).toBe(0)
-    expect(lines()).toHaveLength(8)
+    expect(lines()).toHaveLength(12)
   })
 
   it('runs again the judgments that came back incomplete with --retry-incomplete', async () => {
@@ -507,12 +633,12 @@ describe('quorum bench --clones, a run', () => {
     }
     const first = await bench(RUN, { onFetch: refuseSecondVote })
     expect(first.code).toBe(0)
-    expect(first.stderr).toMatch(new RegExp(`^\\[1/4\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm off: a true finding, kept by 2 of 3 lenses; 1 gap; ${DURATION}$`, 'm'))
-    expect(lines()).toHaveLength(4)
-    expect((await bench([...RUN, '--retry-incomplete', '--dry-run'])).stdout).toContain('Judgments: 4 planned, 4 recorded, 1 to run (1 of them again), at most 1 at a time\n')
+    expect(first.stderr).toMatch(new RegExp(`^\\[1/6\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm off: a true finding, kept by 2 of 3 lenses; 1 gap; ${DURATION}$`, 'm'))
+    expect(lines()).toHaveLength(6)
+    expect((await bench([...RUN, '--retry-incomplete', '--dry-run'])).stdout).toContain('Judgments: 6 planned, 6 recorded, 1 to run (1 of them again), at most 1 at a time\n')
     const retried = await bench([...RUN, '--retry-incomplete'])
     expect(retried.code).toBe(0)
-    expect(lines()).toHaveLength(5)
+    expect(lines()).toHaveLength(7)
     expect(retried.stderr).toMatch(new RegExp(`^\\[1/1\\] trial 1, case t1, configuration 1 \\(a\\.yaml\\), arm off: a true finding, kept by 3 of 3 lenses; ${DURATION}$`, 'm'))
   })
 
@@ -523,8 +649,8 @@ describe('quorum bench --clones, a run', () => {
     const { code, stderr } = await bench(RUN)
     expect(code).toBe(0)
     expect(stderr).toContain('warning: results.jsonl: its last line was cut short, as a stopped run leaves it: that judgment runs again\n')
-    expect(stderr).toContain('Judgments: 4 planned, 3 recorded, 1 to run, at most 1 at a time\n')
-    expect(lines()).toHaveLength(4)
+    expect(stderr).toContain('Judgments: 6 planned, 5 recorded, 1 to run, at most 1 at a time\n')
+    expect(lines()).toHaveLength(6)
     for (const line of lines()) expect(() => JSON.parse(line)).not.toThrow()
   })
 
@@ -554,7 +680,7 @@ describe('quorum bench --clones, a run', () => {
       expect(code).toBe(0)
       expect(fetch).not.toHaveBeenCalled()
       expect(stderr).not.toContain('Clones under')
-      expect(stderr).toContain('Judgments: 4 planned, 4 recorded, 0 to run, at most 1 at a time\n')
+      expect(stderr).toContain('Judgments: 6 planned, 6 recorded, 0 to run, at most 1 at a time\n')
       expect(stdout).toBe(readFileSync(join(out(), 'report.md'), 'utf8'))
       expect(readFileSync(results, 'utf8')).toBe(kept)
     }
@@ -568,9 +694,10 @@ describe('quorum bench --clones, a run', () => {
     ])
     expect(cut.code).toBe(0)
     expect(cut.stderr).toContain('warning: results.jsonl: its last line was cut short, as a stopped run leaves it: that judgment runs again\n')
-    expect(cut.stderr).toContain('Judgments: 4 planned, 3 recorded, 0 to run, at most 1 at a time\n')
+    expect(cut.stderr).toContain('Judgments: 6 planned, 5 recorded, 0 to run, at most 1 at a time\n')
     expect(cut.stdout).toContain('| 1 | off | 2 of 2 |')
-    expect(cut.stdout).toContain('| 1 | off again | 1 of 2 |')
+    expect(cut.stdout).toContain('| 1 | off again | 2 of 2 |')
+    expect(cut.stdout).toContain('| 1 | on | 1 of 2 |')
   })
 
   it('refuses --report-only where --out holds no run, writing nothing', async () => {
@@ -594,11 +721,11 @@ describe('quorum bench --clones, a run', () => {
     ])
     expect(capped.code).toBe(4)
     expect(lines()).toHaveLength(1)
-    expect(capped.stderr).toMatch(/^--max-run-tokens: the run reached its cap of 1 tokens \(it spent \d+\), so 3 judgment\(s\) were not run; the next run runs them$/m)
+    expect(capped.stderr).toMatch(/^--max-run-tokens: the run reached its cap of 1 tokens \(it spent \d+\), so 5 judgment\(s\) were not run; the next run runs them$/m)
     expect(capped.stdout).toBe(readFileSync(join(out(), 'report.md'), 'utf8'))
     const next = await bench(RUN)
     expect(next.code).toBe(0)
-    expect(lines()).toHaveLength(4)
+    expect(lines()).toHaveLength(6)
     expect(next.stderr).not.toContain('--max-run-tokens')
   })
 
@@ -610,11 +737,11 @@ describe('quorum bench --clones, a run', () => {
     })
     expect(failed.code).toBe(4)
     expect(lines()).toHaveLength(0)
-    expect(failed.stderr).toMatch(/^\[1\/4\] trial 1, case t1, configuration 1 \(a\.yaml\), arm off: failed: /m)
+    expect(failed.stderr).toMatch(/^\[1\/6\] trial 1, case t1, configuration 1 \(a\.yaml\), arm off: failed: /m)
     expect(failed.stdout).toBe(readFileSync(join(out(), 'report.md'), 'utf8'))
     const next = await bench(RUN)
     expect(next.code).toBe(0)
-    expect(lines()).toHaveLength(4)
+    expect(lines()).toHaveLength(6)
   })
 
   it('exits 130 on an interrupt, keeping the records and writing the reports', async () => {
@@ -622,7 +749,7 @@ describe('quorum bench --clones, a run', () => {
     const { code, stderr } = await bench(RUN, {
       signal: controller.signal,
       onStderr: (text) => {
-        if (text.startsWith('[1/4]')) controller.abort()
+        if (text.startsWith('[1/6]')) controller.abort()
       },
     })
     expect(code).toBe(130)

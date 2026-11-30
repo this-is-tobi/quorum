@@ -35,11 +35,15 @@ const MIB = 1_048_576
 const FILE_MODES: ReadonlySet<string> = new Set(['100644', '100755'])
 const NOT_LISTED = 'a path to read must be a file the listing holds'
 
-/** What a person does about a commit the reader cannot read: a clone's reader needs the objects whole, any other review can go without related code. */
-function fixOf(flag: string): string {
-  return flag === FLAG_OF_CLONES
-    ? 'fetch the commit\'s objects whole'
-    : 'review with --no-related-code'
+/**
+ * What a person does about a commit the reader cannot read: a clone's reader needs the objects whole, any other review can go without
+ * related code. A listing over its cap is no object a fetch brings, so a clone's case is left out instead.
+ */
+function fixOf(flag: string, listingOver: boolean): string {
+  if (flag !== FLAG_OF_CLONES) return 'review with --no-related-code'
+  return listingOver
+    ? 'leave the case out with --case'
+    : 'fetch the commit\'s objects whole'
 }
 
 /** A size in the words of a message: whole MiB as MiB, else bytes. */
@@ -117,8 +121,8 @@ export async function openRelatedCodeWith(options: RelatedCodeOptions, caps: Rea
   if (typeof named !== 'string') return undefined
   const flag = options.flag ?? flagOf(options.source)
   const short = named.slice(0, 7)
-  const refusal = (words: string): ConfigError => new ConfigError([
-    { path: flag, message: `related code ${words}: ${fixOf(flag)}` },
+  const refusal = (words: string, listingOver = false): ConfigError => new ConfigError([
+    { path: flag, message: `related code ${words}: ${fixOf(flag, listingOver)}` },
   ])
   const unreadable = (why: string): ConfigError => refusal(`cannot read the commit ${short} it is read at (${why})`)
 
@@ -135,7 +139,7 @@ export async function openRelatedCodeWith(options: RelatedCodeOptions, caps: Rea
       : error
   })
   if (found === 'missing') throw unreadable('the repository does not hold it')
-  if (found === 'over') throw refusal(`would list more than ${sizeWords(caps.listingBytes)} of file names at ${short}, more than quorum reads`)
+  if (found === 'over') throw refusal(`would list more than ${sizeWords(caps.listingBytes)} of file names at ${short}, more than quorum reads`, true)
   const { commit, files } = found
 
   return {
@@ -171,7 +175,7 @@ export async function openRelatedCodeWith(options: RelatedCodeOptions, caps: Rea
  *
  * @throws ConfigError at the flag, before any call, when the commit cannot be read (it does not resolve, or git cannot list it: a
  * partial clone lacking a blob is one, and nothing is fetched for it) or its listing holds more than 16 MiB of file names; the message
- * says how to review without related code, or at `--clones` how to fetch the commit whole
+ * says how to review without related code, or at `--clones` how to fetch the commit whole, or to leave the case out when the listing is over
  * @throws GitError when git cannot be run to open the repository
  */
 export function openRelatedCode(options: RelatedCodeOptions): Promise<RelatedCodeReader | undefined> {

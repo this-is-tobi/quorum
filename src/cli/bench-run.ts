@@ -93,16 +93,23 @@ export function selectCases<C extends { readonly id: string }>(cases: readonly C
     : cases.filter(({ id }) => ids.includes(id))
 }
 
+/** What a run says of a configuration it refuses, in the words of the suite's kind. */
+export interface ConfigurationRefusals {
+  /** A profile that lists a `{ repository }` document: a bench case has no commit to read the file from. */
+  readonly repository: string
+  /** A configuration that turns `relatedCode` on: a patch suite's cases name no commit to read related code at, and a panel suite's arms turn it on and off themselves. */
+  readonly related: string
+}
+
 /**
  * Each configuration, in order: loaded with the run's `--profile` selection, then built once, as a review
  * builds it, so one that cannot be built is refused before any call, and its warnings are known. With no
  * `--config`, the usual resolution is the one configuration. The first that fails ends the run, after the
  * environment's warnings, since a deprecated or mistyped variable is often what caused the error. A configuration whose profile
- * lists a `{ repository }` document is refused with `refusal`, each at its entry: a bench case has no commit to read the file from.
- * One that turns `relatedCode` on is refused with `related`, at `relatedCode`, when the caller gives one: a suite whose cases are patches
- * names no commit to read related code at.
+ * lists a `{ repository }` document is refused with `refusals.repository`, each at its entry, and one that turns `relatedCode` on with
+ * `refusals.related`, at `relatedCode`.
  */
-export async function loadConfigurations(io: CliIO, options: BenchOptions, refusal: string, related?: string): Promise<LoadedConfiguration[]> {
+export async function loadConfigurations(io: CliIO, options: BenchOptions, refusals: ConfigurationRefusals): Promise<LoadedConfiguration[]> {
   const selection = options.profiles === undefined
     ? undefined
     : { ids: options.profiles, path: '--profile' }
@@ -119,8 +126,8 @@ export async function loadConfigurations(io: CliIO, options: BenchOptions, refus
         selection,
       })
       const reads = config.profiles.flatMap(({ repository }) => repository)
-      if (reads.length > 0) throw new ConfigError(reads.map(({ at }) => ({ path: at, message: refusal })))
-      if (related !== undefined && config.relatedCode === true) throw usageIssue('relatedCode', related)
+      if (reads.length > 0) throw new ConfigError(reads.map(({ at }) => ({ path: at, message: refusals.repository })))
+      if (config.relatedCode === true) throw usageIssue('relatedCode', refusals.related)
       const quorum = await fromConfig(config, { env: io.env })
       loaded.push({
         path,

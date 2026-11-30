@@ -1,13 +1,15 @@
 /**
  * The run of a panel suite in `quorum bench`: it judges each selected case's finding, in each arm, with every
  * configuration's panel alone, on the change read from a clone the person made under `--clones`, records each
- * judgment in a run directory it can resume, and reports the arms side by side. It ties the bench modules to
- * the CLI as `bench.ts` does for a patch suite: the plan, the dry run's clones and fetch lines, the refusals,
- * the progress lines and the exit codes, and it never fetches, since reading a clone is `clones.ts`.
+ * judgment in a run directory it can resume, and reports the arms side by side. The `on` arm gives the votes
+ * of the lenses that ask the related code of the case's clone, through the reader `clones.ts` opens with the
+ * change. It ties the bench modules to the CLI as `bench.ts` does for a patch suite: the plan, the dry run's
+ * clones and fetch lines, the refusals (a configuration that turns related code on among them), the progress
+ * lines and the exit codes, and it never fetches, since reading a clone is `clones.ts`.
  */
 
 import { resolve } from 'node:path'
-import { ARM_WORDS, ARMS, checkPanelCases, clonePlace, fetchesOf } from '../bench/panel.ts'
+import { ARM_WORDS, ARMS, checkPanelCases, fetchesOf } from '../bench/panel.ts'
 import type { MissingCase, PanelCase, PanelCheck, PanelConfiguration, PanelSuite } from '../bench/panel.ts'
 import { buildPanelReport, judgmentScore, panelReportMarkdown } from '../bench/panel-report.ts'
 import type { JudgmentScore } from '../bench/panel-report.ts'
@@ -31,7 +33,11 @@ import { errorMessage } from './io.ts'
 import type { CliIO } from './io.ts'
 import { profileProviders } from './render.ts'
 
-const REPOSITORY_MESSAGE = 'names a document of the repository, which a panel suite does not read: name the file with { file }'
+/** What a panel run says of a configuration it refuses: a document of the repository is no part of a panel suite, and the `on` arm turns related code on by itself, so a configuration's own switch would make every `off` judgment refuse for want of a reader. */
+const REFUSALS = {
+  repository: 'names a document of the repository, which a panel suite does not read: name the file with { file }',
+  related: 'is on in the configuration, and a panel suite\'s arms turn related code on and off themselves: turn it off in the configuration',
+}
 const CLONES_REQUIRED = 'a panel suite reads its cases from clones: name the directory that holds them'
 const FETCH_ADVICE = 'quorum bench --dry-run lists what to fetch'
 /** What a duplicate configuration says in a panel run: a panel suite runs no research, so the likelier cause is a configuration that differs only in the finder. */
@@ -97,7 +103,7 @@ function readClones(io: CliIO, label: string, clones: string, suite: PanelSuite,
 async function check(io: CliIO, options: BenchOptions, suite: PanelSuite): Promise<Checked> {
   const clones = clonesOf(options)
   const selected = selectCases(suite.cases, options.cases)
-  const loaded = await loadConfigurations(io, options, REPOSITORY_MESSAGE)
+  const loaded = await loadConfigurations(io, options, REFUSALS)
   const run = await checkRun(io, options, suite, loaded, 'panel', SAME_PANEL)
   const read = clones === undefined
     ? NOTHING_READ
@@ -192,18 +198,14 @@ function planLines(plan: {
  * clone itself, or its commit. A run refuses these before it writes anything; the dry run lists what to fetch.
  */
 function missingIssues(missing: readonly MissingCase[], label: string): ConfigIssue[] {
-  return missing.map(({ index, what, fetch }) => {
-    // The schema held every `repo` to a place under the clones.
-    const { host, owner, name } = clonePlace(fetch.repo) as NonNullable<ReturnType<typeof clonePlace>>
-    return {
-      path: configPath(['cases', index], `${label}/suite.yaml`),
-      message: what === 'clone'
-        ? `no clone of ${fetch.repo} at ${host}/${owner}/${name} under --clones: ${FETCH_ADVICE}`
-        : `the clone of ${fetch.repo} lacks the commit ${fetch.commit}${fetch.depth === 2
-          ? ' or its parent'
-          : ''}: ${FETCH_ADVICE}`,
-    }
-  })
+  return missing.map(({ index, what, place, fetch }) => ({
+    path: configPath(['cases', index], `${label}/suite.yaml`),
+    message: what === 'clone'
+      ? `no clone of ${fetch.repo} at ${place.host}/${place.owner}/${place.name} under --clones: ${FETCH_ADVICE}`
+      : `the clone of ${fetch.repo} lacks the commit ${fetch.commit}${fetch.depth === 2
+        ? ' or its parent'
+        : ''}: ${FETCH_ADVICE}`,
+  }))
 }
 
 /** Where the panel left a judgment's finding, as its progress line puts it. */

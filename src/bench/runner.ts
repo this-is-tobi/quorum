@@ -20,6 +20,7 @@ import type { Suite } from './suite.ts'
 const OVERSIZED_RECORD = 'its record is over the size a line of results.jsonl holds'
 const UNKNOWN_REVIEW = 'its case or its configuration is not in the run'
 const UNKNOWN_JUDGMENT = 'its case has no change read, or its configuration is not in the run'
+const NO_READER = 'its case has no reader of related code'
 
 /** One planned review: a trial of a case with a configuration. */
 export interface BenchReview {
@@ -101,7 +102,7 @@ export type JudgmentEvent
 
 export interface RunJudgmentsOptions extends RunOptions {
   readonly suite: PanelSuite
-  /** The change each case's panel reads, by case id, as the validation read it: no clone is read during a run. */
+  /** The change each case's panel reads, by case id, as the validation read it: no change is read during a run, and the `on` arm reads the clone again through the case's `related` reader. */
   readonly changes: ReadonlyMap<string, CaseChange>
   readonly configurations: readonly RunnerConfiguration[]
   readonly judgments: readonly BenchJudgment[]
@@ -305,10 +306,12 @@ export async function runReviews(options: RunReviewsOptions): Promise<RunReviews
 
 /**
  * Run the planned judgments of a panel suite as `runReviews` runs reviews: each judgment gets a quorum of its own, and judges its case's finding
- * with its configuration's panel alone, through `Quorum.judge`, on the change the validation read (`changes`), so no clone is read during a run.
- * It is recorded with its `arm`. A judgment that rejects, a `ProviderDownError` among them (no vote was cast, and a voter was found down), is
- * `failed` and not recorded, so the next run runs it again, and so is one whose case has no change read. The abort, the token cap, the size of
- * a record, a write that fails and an `events` that throws are as `runReviews` says.
+ * with its configuration's panel alone, through `Quorum.judge`, on the change the validation read (`changes`), so no change is read during a run.
+ * A judgment of the `on` arm passes the case's reader of related code (`CaseChange.related`), which reads the clone again at the case's read commit,
+ * by id; the other arms pass none, so each of their votes is what a judgment sent before the arm existed. It is recorded with its `arm`. A judgment
+ * that rejects, a `ProviderDownError` among them (no vote was cast, and a voter was found down), is `failed` and not recorded, so the next run runs
+ * it again, and so is one whose case has no change read, and an `on` judgment whose case has no reader, which is never judged as an `off` one. The
+ * abort, the token cap, the size of a record, a write that fails and an `events` that throws are as `runReviews` says.
  *
  * @throws the error of the first `append` (or `events`) that threw
  */
@@ -320,6 +323,10 @@ export async function runJudgments(options: RunJudgmentsOptions): Promise<RunRev
     const suiteCase = cases.get(judgment.caseId)
     const change = changes.get(judgment.caseId)
     if (configuration === undefined || suiteCase === undefined || change === undefined) throw new Error(UNKNOWN_JUDGMENT)
+    const related = judgment.arm === 'on'
+      ? change.related
+      : undefined
+    if (judgment.arm === 'on' && related === undefined) throw new Error(NO_READER)
     const { quorum, facts } = await measuredQuorum(configuration, env, spend)
     const result = await quorum.judge({
       diff: change.diff,
@@ -329,7 +336,12 @@ export async function runJudgments(options: RunJudgmentsOptions): Promise<RunRev
       findings: [
         givenOf(suiteCase.finding),
       ],
-    }, { signal })
+    }, {
+      signal,
+      ...related === undefined
+        ? {}
+        : { relatedCode: related },
+    })
     return {
       fingerprint: configuration.fingerprint,
       case: judgment.caseId,
