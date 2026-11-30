@@ -152,6 +152,60 @@ export interface LensVote {
   failure: VoteFailure | null
 }
 
+/**
+ * One line of a file at the commit related code is read at that holds a name: the file's path in the repository, the line's
+ * number from 1 and its text, which keeps the carriage return of a CRLF file.
+ */
+export interface RelatedHit {
+  readonly path: string
+  readonly line: number
+  readonly text: string
+}
+
+/**
+ * One excerpt of related code a finding's voters were given: a definition of a name on the cited row, or a caller of the
+ * function around it. A result holds the file and the lines, never the code, which is read again from the repository.
+ */
+export interface RelatedExcerpt {
+  /** The path of the file in the repository. */
+  file: string
+  /** The first and the last line of the excerpt, from 1. */
+  start: number
+  end: number
+  kind: 'definition' | 'caller'
+  /** The name the excerpt answers: the defined name, or the function the caller calls. */
+  name: string
+  /** The bytes of the excerpt's text, its header included. */
+  bytes: number
+  /** The comment lines the excerpt leaves out. Absent, never 0, when it leaves none out. */
+  commentLines?: number
+  /** The excerpt was cut at its byte cap. Absent, never `false`, otherwise. */
+  cut?: true
+}
+
+/**
+ * What the rules left out of a finding's related code, each in whole counts. `leftToDiff` counts the names the change
+ * defines, `tooCommon` the names and the function with too many definitions or call sites, `member` the member names defined
+ * more than once, `moreNames` the names of the cited row past the ones looked up, `noFunction` is set when no function is
+ * found around the cited row, `pastCap` the excerpts past a finding's cap, `notSource` those read as no source, `held` those a
+ * hold kept back, `overRoom` those a vote had no room for and `unreadable` the lookups and reads git failed.
+ */
+export interface RelatedDropped {
+  leftToDiff: number
+  tooCommon: number
+  member: number
+  moreNames: number
+  noFunction?: true
+  pastCap: number
+  notSource: number
+  held: number
+  overRoom: number
+  unreadable: number
+}
+
+/** Why a finding has no related code at all: no cited row of its own, a cited file related code does not read, the review's cap of file bytes spent, or the review stopped. */
+export type RelatedNone = 'no-row' | 'cited-file' | 'review-cap' | 'stopped'
+
 /** Instruction templates, one per stage. `{{name}}` placeholders are filled by renderTemplate. */
 export interface Prompts {
   readonly research: string
