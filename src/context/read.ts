@@ -32,7 +32,7 @@ const NO_SOURCE_COMMIT = 'needs a commit to read it from, which a diff file or s
 const NO_COMMIT_YET = 'needs a commit to read it from, and the repository has none yet: make a first commit, or name the file with { file }'
 
 /** The flag the CLI names the source by, which an issue of the repository's opening names: `--range`, `--local`, `--staged` and `--path`. */
-function flagOf(source: ReviewSource): string {
+export function flagOf(source: ReviewSource): string {
   return source.kind === 'paths'
     ? '--path'
     : `--${source.kind}`

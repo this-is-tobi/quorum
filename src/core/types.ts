@@ -163,6 +163,26 @@ export interface RelatedHit {
 }
 
 /**
+ * The port through which a review reads related code, the one reader of a repository the core is given: the commit it reads
+ * at, a lookup of names in its listed files and a read of listed files by their paths. The core opens no repository, and
+ * every path it asks for is one a lookup answered.
+ */
+export interface RelatedCodeReader {
+  /** The commit the reader reads at, a full id. */
+  readonly commit: string
+  /**
+   * The hits of each of `names` on the listed files, in git's order (path, then line), or `'over'` for a name that holds too many to read. A failure of git rejects
+   * with a `GitError`, which the review counts for the finding it was asked for (`unreadable`); a rejection that is no `QuorumError` fails the whole review.
+   */
+  readonly lookup: (names: readonly string[], signal?: AbortSignal) => Promise<ReadonlyMap<string, readonly RelatedHit[] | 'over'>>
+  /**
+   * The bytes of each of `paths`, which the listing holds, or `undefined`, before any read, when their sizes together pass `maxBytes`. A path the listing does not hold is a
+   * `RangeError`. A rejection is read as `lookup`'s is: a `GitError` costs the finding its excerpts, any other fails the whole review.
+   */
+  readonly read: (paths: readonly string[], maxBytes: number, signal?: AbortSignal) => Promise<ReadonlyMap<string, Uint8Array> | undefined>
+}
+
+/**
  * One excerpt of related code a finding's voters were given: a definition of a name on the cited row, or a caller of the
  * function around it. A result holds the file and the lines, never the code, which is read again from the repository.
  */

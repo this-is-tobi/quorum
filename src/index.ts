@@ -6,10 +6,12 @@ import { loadConfig } from './config/load.ts'
 import type { ResolvedConfig } from './config/resolve.ts'
 import { readContext as readContextOf } from './context/read.ts'
 import type { ContextOptions } from './context/read.ts'
+import { openRelatedCode as openRelatedCodeOf } from './context/related.ts'
+import type { RelatedCodeOptions } from './context/related.ts'
 import { ConfigError } from './core/errors.ts'
 import { inertLine } from './core/sanitize.ts'
 import type { ReplyStore } from './core/ports.ts'
-import type { QuorumResult, ReviewContext } from './core/types.ts'
+import type { QuorumResult, RelatedCodeReader, ReviewContext } from './core/types.ts'
 import { VERSION } from './core/version.ts'
 import { openFileStore } from './state/store.ts'
 import { readSource as readSourceOf } from './sources/read.ts'
@@ -24,6 +26,7 @@ export type { ResolvedConfig, ResolvedProvider } from './config/resolve.ts'
 export type { ConfigInput, QuorumConfig, QuorumConfigFile } from './config/schema.ts'
 export { reviewSettings } from './config/settings.ts'
 export type { SettingsFacts } from './config/settings.ts'
+export type { RelatedCodeOptions } from './context/related.ts'
 export type { ReportRequest } from './context/reports.ts'
 export type { ProfileBudgets, ReplyFacts, ThinkingLevel } from './core/budgets.ts'
 export { ConfigError, OutputError, ProviderDownError, ProviderError, QuorumError } from './core/errors.ts'
@@ -97,6 +100,8 @@ export type {
   QuorumOptions,
   QuorumResult,
   ReaderProblem,
+  RelatedCodeReader,
+  RelatedHit,
   ReportProblem,
   ResearchRecord,
   ReviewContext,
@@ -266,6 +271,39 @@ export async function readContext(config: ResolvedConfig, options: Omit<ContextO
     platform: process.platform,
     reports: options.reports,
     scanRoot: options.scanRoot,
+  })
+}
+
+/**
+ * Open the reader of related code, as the CLI does for a review that turns it on: the code outside the diff that rules pick from a
+ * finding's cited row (the definitions of its names, the callers of the function around it), read from the repository at the
+ * commit `options.source` names, never from the working tree or the change. `options.source` is `SourceRead.source`: a range's merge
+ * base, the HEAD of local and staged changes, a path review's commit. The reader is the `RelatedCodeReader` a review is given
+ * (`reader.commit` the commit it reads at, `lookup` the lines that hold names, `read` the bytes of listed files); the repository is
+ * opened once, the commit listed once, and only source files of at most 1 MiB that no default skip, secret's name or file of
+ * instructions for an agent refuses are listed.
+ *
+ * A diff names no commit, and local changes before a first commit have none: the reader is then `undefined`, before any git runs. A
+ * git run is the system's git, on the platform of this process: it needs git 2.41 or later, and Linux or macOS. Nothing is ever
+ * fetched: a partial clone that lacks a blob of the commit is refused, as a commit the repository does not hold is.
+ *
+ * @throws ConfigError at the source's flag (`options.flag` names another) when the repository cannot be opened, the commit cannot be
+ * read, or its listing holds more than 16 MiB of file names, before any call: the message says to review with `--no-related-code`
+ * @throws GitError when a git command fails to run
+ *
+ * @example
+ * const input = await readSource({ kind: 'range', range: 'main...feature' }, { cwd: process.cwd(), env: process.env })
+ * const reader = await openRelatedCode({ source: input.source, cwd: process.cwd(), env: process.env })
+ * const hits = await reader?.lookup(['safeJoin'])
+ */
+export async function openRelatedCode(options: Omit<RelatedCodeOptions, 'platform' | 'git'>): Promise<RelatedCodeReader | undefined> {
+  return openRelatedCodeOf({
+    source: options.source,
+    cwd: options.cwd,
+    env: options.env,
+    signal: options.signal,
+    flag: options.flag,
+    platform: process.platform,
   })
 }
 

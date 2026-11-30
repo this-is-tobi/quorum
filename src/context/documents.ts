@@ -44,7 +44,8 @@ type Slot
     | { readonly text: string }
     | { readonly document: ReviewDocument }
 
-function pathOf(bytes: Uint8Array): string | undefined {
+/** A listed path as text, or undefined when its bytes are no UTF-8. */
+export function pathOf(bytes: Uint8Array): string | undefined {
   try {
     return STRICT.decode(bytes)
   } catch {

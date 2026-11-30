@@ -476,6 +476,54 @@ const result = await quorum.review({ ...input, context })
 - **The scan root and the repository.** `options.scanRoot` is the absolute directory the scanners ran in, stripped from the absolute paths their reports name; the repository's top level when unset, and none for a `diff` source, whose reports place an absolute path only under a `scanRoot`: [The paths](../20-using/85-scanner-reports.md#the-paths). The repository is opened once, as the source's flag opens it, when a document is read or a report is named under a git source, since a report needs the top level, and a config with no entry and no report gives `{}` and runs no git.
 - **`ResolvedProfile.repository`** lists a profile's entries, `guidelines`, `doNotReport` then `rules`, each as a `RepositoryEntry`: its `kind` (`guidelines`, `do-not-report` or `rules`), `path`, `optional`, `at`, the config path of its `repository` field, and `index`, its place among its field's entries. The type `RepositoryEntry` is exported. `ResolvedProfile.builtInRules` is `false` when the entry dropped the built-in profile's rules, and absent otherwise. `ResolvedProfile.base` is the built-in profile a resolved profile starts from: its `extends`, else its own id when that is a built-in profile's, and absent for a profile of its own.
 
+## `openRelatedCode`
+
+```ts
+declare function openRelatedCode(options: {
+  readonly source: ReviewSource
+  readonly cwd: string
+  readonly env: Env
+  readonly signal?: AbortSignal
+  readonly flag?: string
+}): Promise<RelatedCodeReader | undefined>
+
+interface RelatedCodeReader {
+  readonly commit: string
+  readonly lookup: (names: readonly string[], signal?: AbortSignal) => Promise<ReadonlyMap<string, readonly RelatedHit[] | 'over'>>
+  readonly read: (paths: readonly string[], maxBytes: number, signal?: AbortSignal) => Promise<ReadonlyMap<string, Uint8Array> | undefined>
+}
+
+interface RelatedHit {
+  readonly path: string
+  readonly line: number
+  readonly text: string
+}
+```
+
+`openRelatedCode` opens the reader of the repository's code beside a review's diff: the commit it reads at, a lookup of names in the files it lists and a read of those files' bytes. It is the one place that reads a repository for related code, and it reads through the same git runner as `readSource`: never the working tree, no revision as typed and nothing fetched. `options.source` is the `source` of `readSource`'s answer. The package fills in the platform of the process and takes no other git than the system's, which needs git 2.41 or later, on Linux or macOS. The types `RelatedCodeOptions`, `RelatedCodeReader` and `RelatedHit` are exported; `RelatedCodeOptions` also holds the `platform` and the `git` the package fills in.
+
+```ts
+import { openRelatedCode, readSource } from '@tobi-or-not/quorum'
+
+const input = await readSource({ kind: 'range', range: 'main...feature' }, {
+  cwd: process.cwd(),
+  env: process.env
+})
+const reader = await openRelatedCode({
+  source: input.source,
+  cwd: process.cwd(),
+  env: process.env
+})
+const hits = await reader?.lookup(['safeJoin'])
+```
+
+- **The commit** is `reader.commit`, a full id: a range's merge base, the `head` of a local or staged source and a path review's `commit`. A `diff` source names none and a local source before a first commit has none, so the reader is `undefined` and no git runs.
+- **One listing.** The commit is listed once, and only the files related code may read are kept: regular files (never a link or a submodule's commit) of at most 1 MiB, with a path that is UTF-8, an extension of the nine languages quorum reads, and no default skip (vendored, lockfile, minified or test file), no secret's name and no name like a file of instructions for an agent (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.github/copilot-instructions.md` and the like). A file the listing does not keep is never looked up or read.
+- **`lookup`** runs one `git grep` of the commit for `names`, which are 1 to 16 distinct identifiers of 3 to 64 characters (else a `RangeError` before any git runs), as fixed strings and whole words, with the commit's own attributes and not the working tree's. Each name gets its hits on the listed files, in git's order, path then line, each with its row's text (a CRLF file's keeps its carriage return); a row over 1000 bytes and a row that is no UTF-8 are no hit. A name whose hits pass 256 KiB is `'over'` and holds none. A failure of git rejects with a `GitError`, a `QuorumError` that a review counts for the finding it was asked for (`unreadable`), which then goes without related code; a rejection that is no `QuorumError` fails the whole review.
+- **`read`** answers with the bytes of each path, read by id in one `git cat-file --batch`, or with `undefined`, before any read, when the listed sizes of the paths together pass `maxBytes`. A path the listing does not hold, a link or a file over 1 MiB among them, is a `RangeError` before any read: `a path to read must be a file the listing holds`. A review reads a rejection of `read` as it reads `lookup`'s: a `GitError` costs the finding its excerpts, and any other rejection, that `RangeError` among them, fails the whole review.
+- **The refusals** are a `ConfigError` at the source's flag, or at `options.flag` when it is given, before any call. A commit the repository does not hold or that git cannot list, a partial clone's missing blob among them (nothing is fetched for it), is `related code cannot read the commit <short> it is read at (<message>): review with --no-related-code`, and a listing of more than 16 MiB of file names is `related code would list more than 16 MiB of file names at <short>, more than quorum reads: review with --no-related-code`. At `--clones`, which reads panel cases from a local clone, the fix reads `fetch the commit's objects whole` instead. A git that is missing or older than 2.41, and a working directory in no repository, are the `ConfigError` of the source's opening, as `readSource` words them.
+- **`signal`** stops a lookup or a read with the signal's reason, as `options.signal` stops every call of the reader.
+
 ## `reviewSettings`
 
 ```ts
@@ -1199,6 +1247,7 @@ The warnings, each but the first two starting at the path it is about:
 | `openaiCompatible` | The OpenAI-compatible adapter: [Providers](../20-using/30-providers.md#openaicompatible) |
 | `presets` | The presets, frozen: [Presets](../20-using/30-providers.md#presets) |
 | `readSource` | Read the diff, its source and the files it left out, from a diff, a range, the local changes or the files at a commit: [`readSource`](#readsource) |
+| `openRelatedCode` | Open the reader of the code beside a diff, at the commit its source reads: a lookup of names and a read of the files it lists, nothing fetched: [`openRelatedCode`](#openrelatedcode) |
 | `outcome` | What a review comes to, its status and the exit code that says it: [`outcome`](#outcome) |
 | `renderReport` | Write a result, or its public view, as the report the CLI writes, in the format `text`, `json`, `brief`, `markdown`, `payload` or `sarif`: [`renderReport`](#renderreport) |
 | `publicView` | The result less each vote's reasoning and error, the discarded findings the finder reported, the providers, the usage and each gap's detail, for a sink a stranger can read: [`publicView`](#publicview) |
@@ -1208,7 +1257,7 @@ The warnings, each but the first two starting at the path it is about:
 | `cleanProse` | Remove the HTML comments, numeric character references and hidden characters from prose a model reads as policy, to a fixpoint of at most 16 passes: [`cleanProse`](#cleanprose) |
 | `runQuorum` | Deprecated: [below](#runquorum) |
 
-The types: `ActionComment`, `ActionPayload`, `Adaptation`, `CleanedProse`, `ConcurrencyRecord`, `Confidence`, `CoverageEntry`, `CoverageReason`, `CoverageStatus`, `CredentialKind`, `Estimate`, `FailOn`, `Finding`, `Flag`, `FlagCode`, `FoundBy`, `IncompleteEntry`, `IncompleteReason`, `LeftOutFile`, `LeftOutReason`, `LeftRange`, `Lens`, `LensVote`, `ObjectFormat`, `Outcome`, `OutcomeStatus`, `Profile`, `ProfileEstimate`, `ProfileMeta`, `ProfileProviders`, `Prompts`, `ProviderCalls`, `ProviderRef`, `PublicGap`, `PublicMeta`, `PublicProfileMeta`, `PublicVerdict`, `PublicView`, `PublicVote`, `Quorum`, `QuorumEvent`, `QuorumMeta`, `QuorumOptions`, `QuorumResult`, `Removed`, `ReportFormat`, `ReportInput`, `ReportOptions`, `ReportView`, `ResearchRecord`, `ReviewInput`, `ReviewSource`, `RoleCalls`, `SecretRule`, `ServedModel`, `SkipRule`, `SourceRead`, `SourceSpec`, `StageName`, `Thresholds`, `Usage`, `Verdict`, `VerdictStatus`, `Vote`, `VoteFailure` and `VoteFailureKind`; `Adapts`, `ChatMessage`, `CompletionRequest`, `CompletionResponse`, `EventSink`, `JsonSchema`, `ProfilePorts`, `Provider`, `QuorumPorts`, `ReplyStore`, `StoredCall` and `StreamSignal`; `ConfigIssue`, `NoAnswer`, `ProviderErrorKind` and `ReplyLack`; `ProfileBudgets`, `ReplyFacts` and `ThinkingLevel`; `PolicyRules` and `Rule`; `AnthropicOptions`, `Auth`, `ClaudeCodeAuth`, `ClaudeCodeOptions`, `GeminiOptions`, `HttpProviderOptions`, `OllamaOptions`, `OpenAICompatibleOptions`, `StructuredOutput` and `SystemPrompt`; `Preset`, `PresetName` and `Protocol`; `ConfigInput`, `QuorumConfig` and `QuorumConfigFile`; `Env`, `FailOnOverride`, `ProfileSelection`, `ResolvedConfig`, `ResolvedProfile` and `ResolvedProvider`. `HttpProviderOptions` holds the options an HTTP provider takes, `OpenAICompatibleOptions` adds `maxTokensField`, and `AnthropicOptions`, `GeminiOptions` and `OllamaOptions` are `HttpProviderOptions` as it is: [Providers](../20-using/30-providers.md#options). `ClaudeCodeOptions` holds the options of `claudeCode` and `ClaudeCodeAuth` its three auth modes. `Preset` types a row of `presets`, `PresetName` names one, and `Protocol` names the four wire protocols.
+The types: `ActionComment`, `ActionPayload`, `Adaptation`, `CleanedProse`, `ConcurrencyRecord`, `Confidence`, `CoverageEntry`, `CoverageReason`, `CoverageStatus`, `CredentialKind`, `Estimate`, `FailOn`, `Finding`, `Flag`, `FlagCode`, `FoundBy`, `IncompleteEntry`, `IncompleteReason`, `LeftOutFile`, `LeftOutReason`, `LeftRange`, `Lens`, `LensVote`, `ObjectFormat`, `Outcome`, `OutcomeStatus`, `Profile`, `ProfileEstimate`, `ProfileMeta`, `ProfileProviders`, `Prompts`, `ProviderCalls`, `ProviderRef`, `PublicGap`, `PublicMeta`, `PublicProfileMeta`, `PublicVerdict`, `PublicView`, `PublicVote`, `Quorum`, `QuorumEvent`, `QuorumMeta`, `QuorumOptions`, `QuorumResult`, `RelatedCodeOptions`, `RelatedCodeReader`, `RelatedHit`, `Removed`, `ReportFormat`, `ReportInput`, `ReportOptions`, `ReportView`, `ResearchRecord`, `ReviewInput`, `ReviewSource`, `RoleCalls`, `SecretRule`, `ServedModel`, `SkipRule`, `SourceRead`, `SourceSpec`, `StageName`, `Thresholds`, `Usage`, `Verdict`, `VerdictStatus`, `Vote`, `VoteFailure` and `VoteFailureKind`; `Adapts`, `ChatMessage`, `CompletionRequest`, `CompletionResponse`, `EventSink`, `JsonSchema`, `ProfilePorts`, `Provider`, `QuorumPorts`, `ReplyStore`, `StoredCall` and `StreamSignal`; `ConfigIssue`, `NoAnswer`, `ProviderErrorKind` and `ReplyLack`; `ProfileBudgets`, `ReplyFacts` and `ThinkingLevel`; `PolicyRules` and `Rule`; `AnthropicOptions`, `Auth`, `ClaudeCodeAuth`, `ClaudeCodeOptions`, `GeminiOptions`, `HttpProviderOptions`, `OllamaOptions`, `OpenAICompatibleOptions`, `StructuredOutput` and `SystemPrompt`; `Preset`, `PresetName` and `Protocol`; `ConfigInput`, `QuorumConfig` and `QuorumConfigFile`; `Env`, `FailOnOverride`, `ProfileSelection`, `ResolvedConfig`, `ResolvedProfile` and `ResolvedProvider`. `HttpProviderOptions` holds the options an HTTP provider takes, `OpenAICompatibleOptions` adds `maxTokensField`, and `AnthropicOptions`, `GeminiOptions` and `OllamaOptions` are `HttpProviderOptions` as it is: [Providers](../20-using/30-providers.md#options). `ClaudeCodeOptions` holds the options of `claudeCode` and `ClaudeCodeAuth` its three auth modes. `Preset` types a row of `presets`, `PresetName` names one, and `Protocol` names the four wire protocols.
 
 The stages and the profile checks are not exported: a program reaches the stages through `createQuorum`. The exit-code rule is `outcome`.
 
