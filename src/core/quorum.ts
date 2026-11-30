@@ -317,17 +317,29 @@ export function createQuorumWith(options: QuorumOptions, ports: QuorumPorts, clo
  * vote at the bound a finder's finding has, citing the largest section of the filtered diff. `limits.findingsCap` bounds the findings of each
  * profile, as the review option does.
  *
- * @throws ConfigError listing every issue of the input that `review` refuses: an input that is not an object, a `diff` that is not a string, a `source`, a `settings` that is no record `reviewSettings` builds, a `leftOut`, a `send` or a `context` it cannot take, repository documents that leave a research provider less than 1024 tokens of diff or take a profile's texts over their caps; and of the `limits`: a `maxReviewTokens` or a `reviewTimeoutMs` out of range, a `findingsCap` that is no positive integer
+ * With `input.relatedCode` true, or unset and the quorum's switch on, each vote of a lens that asks for related code is bounded with a block of
+ * the most its room holds, and each profile states the budget of each such lens (`ProfileEstimate.relatedCode`); `false` counts none, whatever
+ * the switch. No reader is given and none is read.
+ *
+ * @throws ConfigError listing every issue of the input that `review` refuses: an input that is not an object, a `diff` that is not a string, a `source`, a `settings` that is no record `reviewSettings` builds, a `leftOut`, a `send` or a `context` it cannot take, repository documents that leave a research provider less than 1024 tokens of diff or take a profile's texts over their caps; and of the `limits`: a `maxReviewTokens` or a `reviewTimeoutMs` out of range, a `findingsCap` that is no positive integer; and a `relatedCode` of the input that is no boolean
  */
 function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimits = {}): Estimate {
   // An input that names `findings` is a judgment's: the estimate of `judge`, which refuses what `judge` refuses.
   const findings = isRecord(input)
     ? input.findings
     : undefined
+  const counted = isRecord(input)
+    ? input.relatedCode
+    : undefined
   const issues = [
     ...reviewIssues(findings === undefined
       ? input
       : withoutReports(input), {}, compiled.runs, false, compiled.heldRules, compiled.relatedCode),
+    ...counted === undefined || typeof counted === 'boolean'
+      ? []
+      : [
+          { path: 'relatedCode', message: 'must be true or false' },
+        ],
     ...isRecord(limits)
       ? [
           ...reviewLimitIssues(limits),
@@ -352,6 +364,7 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
     maxReviewTokens: limits.maxReviewTokens ?? compiled.maxReviewTokens,
     reviewTimeoutMs: limits.reviewTimeoutMs ?? compiled.reviewTimeoutMs,
     findingsCap: limits.findingsCap ?? compiled.findingsCap,
+    relatedCode: counted ?? compiled.relatedCode,
   }
   const sentPath = (path: string): boolean => sent.has(path)
   if (findings === undefined) return estimateReview(runs, budget, input.diff, sentPath, input.context?.reports, input.context?.testCoverage)

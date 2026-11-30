@@ -15,6 +15,7 @@ import { MAX_DEPTH } from './recovery.ts'
 import { largestRule } from './rules.ts'
 import { asksNothing, reservationOf, roomOf, withSent } from './stages/context.ts'
 import type { LensRun, ProfileRun, Target } from './stages/context.ts'
+import { asksRelated, relatedBudget } from './stages/related.ts'
 import { dispatchOrder, planResearch } from './stages/research.ts'
 import type { ResearchPlan } from './stages/research.ts'
 import { MAX_VOTE_COVERAGE, readStates, testCoverageBlock } from './test-coverage.ts'
@@ -43,6 +44,8 @@ export interface EstimateSettings {
   readonly maxReviewTokens: number
   /** The deadline of one review, in milliseconds. */
   readonly reviewTimeoutMs: number
+  /** Whether the estimate counts related code: each vote of a lens that asks is bounded with its block (`relatedBudget`). */
+  readonly relatedCode: boolean
 }
 
 /** The section of the filtered diff a vote reads at most: the largest one. */
@@ -104,6 +107,10 @@ interface Section {
  * `judged`, the findings a judgment is given by profile id (`Quorum.judge`), makes it the estimate of that judgment: no profile asks its
  * research anything, so each is estimated as one whose research makes no call (`noCall`), with `parts` empty, and its panel's votes are the
  * given findings' alone, each lens's at the bound a finder's finding has, citing the largest section, as in a review.
+ *
+ * With `settings.relatedCode`, each vote of a lens that asks for related code (`LensRun.relatedCode`), a candidate's and a given finding's too, is bounded
+ * with the block its room holds (`voteBound`), and the profile states each such lens's budget (`ProfileEstimate.relatedCode`). No reader is given and none
+ * is read: the block is the worst case, of the budget `relatedBudget` gives the review's votes. With it unset, every figure is counted as it was.
  */
 export function estimateReview(given: readonly ProfileRun[], settings: EstimateSettings, diff: string, sent: (path: string) => boolean = () => false, reports: readonly ScannerReport[] = [], coverage: readonly CoverageReport[] = [], judged?: ReadonlyMap<string, number>): Estimate {
   const scope = reviewScope(diff, settings.excluded, sent)
@@ -123,16 +130,17 @@ export function estimateReview(given: readonly ProfileRun[], settings: EstimateS
     maxScannerIssues: settings.maxScannerIssues,
   })
   const states = readStates(coverage)
+  const { relatedCode } = settings
   const planned = runs.map((run) => {
     const budgets = settings.budgets[run.id]
-    const judging = judgingOf(run, largest, budgets, scanned.get(run.id)?.candidates.length ?? 0, states)
+    const judging = judgingOf(run, largest, budgets, scanned.get(run.id)?.candidates.length ?? 0, states, relatedCode)
     return {
       id: run.id,
       run,
       ...judged !== undefined
-        ? noCall(budgets, run, judging, givenOf(run, largest, budgets, judged.get(run.id) ?? 0, states))
+        ? noCall(budgets, run, judging, relatedCode, givenOf(run, largest, budgets, judged.get(run.id) ?? 0, states, relatedCode))
         : largest === undefined || asksNothing(run)
-          ? noCall(budgets, run, judging)
+          ? noCall(budgets, run, judging, relatedCode)
           : profileEstimate(run, planResearch(run, scope.diff, filtered, {
               partTokens: settings.partTokens,
               maxFindings: run.maxFindings,
@@ -186,10 +194,14 @@ interface VoteCall {
   readonly call: Call
 }
 
-/** What a profile's scanner candidates add to its panel: how many it judges, and what one vote of each lens reserves at a candidate's bound, in the lenses' order (empty when it judges none). */
+/**
+ * What a profile's scanner candidates add to its panel: how many it judges, and what one vote of each lens reserves at a candidate's bound, in the lenses' order (empty when it judges none),
+ * with `budgets`, parallel to them, the budget of the related block each bound holds (`VoteBound.related`).
+ */
 interface Judging {
   readonly candidates: number
   readonly bounds: readonly number[]
+  readonly budgets: ReadonlyArray<number | undefined>
 }
 
 /** What one profile's estimate comes with: the tokens a piece's request holds beyond each research part's (`extras`, parallel to `parts`). */
@@ -204,20 +216,22 @@ interface Planned {
   readonly researchWorst: number
 }
 
-/** The votes of a profile's panel: how many, what one vote of each lens reserves at most, what they reserve in all, and the calls they are. */
+/** The votes of a profile's panel: how many, what one vote of each lens reserves at most, what they reserve in all, the calls they are, and the budget of the related block of each lens that asks. */
 interface PanelVotes {
   readonly votes: number
   readonly vote: Record<string, number>
   readonly worst: number
   readonly calls: readonly VoteCall[]
+  /** The larger of a lens's budgets among its two bounds, for each lens whose votes hold a block; empty when the estimate counts none. */
+  readonly relatedCode: Record<string, number>
 }
 
 /**
  * The votes of `run`'s panel: each lens casts `finder.count` votes at its bound among `finder.bounds`, one per lens and none when research
  * makes no call (`finder.bounds` empty), then one vote for each candidate of `judging` at its own bound. A lens's `vote` is the larger of its
- * two bounds.
+ * two bounds, and its `relatedCode` the larger of its two budgets.
  */
-function panelVotes(run: ProfileRun, finder: { readonly count: number, readonly bounds: readonly number[] }, judging: Judging): PanelVotes {
+function panelVotes(run: ProfileRun, finder: Finder, judging: Judging): PanelVotes {
   const lensCalls = (bounds: readonly number[], count: number): VoteCall[] => bounds.map((bound, index) => ({
     lens: run.lenses[index],
     call: { bound, count },
@@ -247,37 +261,64 @@ function panelVotes(run: ProfileRun, finder: { readonly count: number, readonly 
       ...lensCalls(finder.bounds, finder.count),
       ...lensCalls(judging.bounds, judging.candidates),
     ],
+    relatedCode: Object.fromEntries(run.lenses.flatMap((lens, index) => {
+      const budgets = [finder.budgets[index], judging.budgets[index]].filter(budget => budget !== undefined)
+      return budgets.length === 0
+        ? []
+        : [
+            [
+              lens.id,
+              Math.max(...budgets),
+            ],
+          ]
+    })),
   }
 }
 
 /** The candidates `run`'s panel judges, `candidates` of them, with the bound of a vote of each lens for one: none for a blank diff, which has no section to cite. */
-function judgingOf(run: ProfileRun, largest: Section | undefined, budgets: ProfileBudgets, candidates: number, states: CoverageStates | undefined): Judging {
+function judgingOf(run: ProfileRun, largest: Section | undefined, budgets: ProfileBudgets, candidates: number, states: CoverageStates | undefined, related: boolean): Judging {
   return largest === undefined || candidates === 0
-    ? { candidates: 0, bounds: [] }
+    ? { candidates: 0, bounds: [], budgets: [] }
     : {
         candidates,
-        bounds: run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, states, true)),
+        ...boundsOf(run, largest, budgets, states, true, related),
       }
 }
 
-/** The findings a panel judges apart from the candidates of a scanner's report: how many, and what one vote of each lens reserves for one at most, in the lenses' order (empty when it judges none). */
+/** The bound of a vote of each lens of `run`, in the lenses' order, for a finding or, with `candidate`, a scanner's candidate, and the budget of the related block each holds, `undefined` for a lens that holds none. */
+function boundsOf(run: ProfileRun, largest: Section, budgets: ProfileBudgets, states: CoverageStates | undefined, candidate: boolean, related: boolean): Pick<Finder, 'bounds' | 'budgets'> {
+  const bounded = run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, states, candidate, related))
+  return {
+    bounds: bounded.map(({ reserved }) => reserved),
+    budgets: bounded.map(({ related: budget }) => budget),
+  }
+}
+
+/** The findings a panel judges apart from the candidates of a scanner's report: how many, and what one vote of each lens reserves for one at most, in the lenses' order (empty when it judges none), with `budgets` as `Judging`'s. */
 interface Finder {
   readonly count: number
   readonly bounds: readonly number[]
+  readonly budgets: ReadonlyArray<number | undefined>
 }
 
+/** No finding judged, and no bound. */
+const NO_FINDERS: Finder = { count: 0, bounds: [], budgets: [] }
+
 /** The findings a judgment gives `run`'s panel, `count` of them, with the bound of a vote of each lens for one as a review's estimate bounds a finder's finding: none for a blank diff, which has no section to cite. */
-function givenOf(run: ProfileRun, largest: Section | undefined, budgets: ProfileBudgets, count: number, states: CoverageStates | undefined): Finder {
+function givenOf(run: ProfileRun, largest: Section | undefined, budgets: ProfileBudgets, count: number, states: CoverageStates | undefined, related: boolean): Finder {
   return largest === undefined || count === 0
-    ? { count: 0, bounds: [] }
+    ? NO_FINDERS
     : {
         count,
-        bounds: run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, states)),
+        ...boundsOf(run, largest, budgets, states, false, related),
       }
 }
 
-/** The estimate of a profile whose research makes no call: nothing is reserved for research, and no finding is voted, but a candidate of a scanner's report is, and so is each finding a judgment gives (`given`). */
-function noCall(budgets: ProfileBudgets, run: ProfileRun, judging: Judging, given: Finder = { count: 0, bounds: [] }): Planned {
+/**
+ * The estimate of a profile whose research makes no call: nothing is reserved for research, and no finding is voted, but a candidate of a scanner's report is, and so is each finding a judgment gives (`given`).
+ * The votes of a judgment's findings carry the profile's documents, which `documents.vote` states. With `related`, a profile with a lens that asks states its blocks' budgets.
+ */
+function noCall(budgets: ProfileBudgets, run: ProfileRun, judging: Judging, related: boolean, given: Finder = NO_FINDERS): Planned {
   const panel = panelVotes(run, given, judging)
   return {
     estimate: {
@@ -290,13 +331,26 @@ function noCall(budgets: ProfileBudgets, run: ProfileRun, judging: Judging, give
       findings: budgets.research.findings,
       maxFindings: budgets.research.maxFindings,
       provider: budgets.research.provider,
-      documents: { research: 0, vote: 0 },
+      documents: {
+        research: 0,
+        vote: given.count === 0
+          ? 0
+          : documentsAdd(run, budgets).vote,
+      },
+      ...relatedOf(run, panel, related),
     },
     voteCalls: panel.calls,
     extras: [],
     partsExpected: [],
     researchWorst: 0,
   }
+}
+
+/** What a profile's estimate states of related code: the budget of the block of each lens that asks, when the estimate counts it and the profile has such a lens. */
+function relatedOf(run: ProfileRun, panel: PanelVotes, related: boolean): Pick<ProfileEstimate, 'relatedCode'> {
+  return related && asksRelated(run)
+    ? { relatedCode: panel.relatedCode }
+    : {}
 }
 
 /** The largest section of the filtered diff, as `splitDiff` keys them; the whole diff when it keeps none, as a vote falls back on. */
@@ -382,9 +436,11 @@ function profileEstimate(run: ProfileRun, plan: ResearchPlan, diff: string, larg
   const budgets = settings.budgets[run.id]
   const reply = budgets.research.replyTokens ?? DEFAULT_REPLY_TOKENS
   const research = researchCalls(run, plan, diff, { findings: budgets.research.findings, replyTokens: budgets.research.replyTokens })
-  if (research.length === 0) return noCall(budgets, run, judging)
-  const bounds = run.lenses.map(lens => voteBound(run, lens, largest, budgets.lenses[lens.id].replyTokens, states))
-  const panel = panelVotes(run, { count: findingsCap, bounds }, judging)
+  if (research.length === 0) return noCall(budgets, run, judging, settings.relatedCode)
+  const panel = panelVotes(run, {
+    count: findingsCap,
+    ...boundsOf(run, largest, budgets, states, false, settings.relatedCode),
+  }, judging)
   const parts = research.map(call => call.reservation)
   const partsExpected = inSendOrder(research, plan).map(call => expectedOf(call.reservation, reply))
   const researchWorst = sum(research.map(call => call.reservation + recoveryBound(call.reservation, call.diff, call.header, call.extra)))
@@ -400,6 +456,7 @@ function profileEstimate(run: ProfileRun, plan: ResearchPlan, diff: string, larg
       maxFindings: budgets.research.maxFindings,
       provider: budgets.research.provider,
       documents: documentsAdd(run, budgets),
+      ...relatedOf(run, panel, settings.relatedCode),
     },
     voteCalls: panel.calls,
     extras: research.map(call => call.extra),
@@ -490,8 +547,12 @@ function researchCalls(run: ProfileRun, plan: ResearchPlan, diff: string, ask: A
  *
  * A lens that asks for test coverage of a run that reads it, in a review that read a coverage report (`states`), holds the longest line the
  * block gives a vote, `MAX_VOTE_COVERAGE` bytes, in a block of its own, whoever found the finding.
+ *
+ * With `related`, a lens that asks for related code (`LensRun.relatedCode`) holds, in a block of its own, the most the review gives it: `'x'` repeated its
+ * budget `B` (`relatedBudget`), asked of the requests of the vote's context as the review asks them, the diff block chosen as it is with no related code. A
+ * budget of 0 holds no block, the request a vote that carries none is. The vote is bounded by its `reserved` tokens, and `related` states `B`.
  */
-function voteBound(run: ProfileRun, lens: LensRun, largest: Section, replyTokens: number | undefined, states: CoverageStates | undefined, candidate = false): number {
+function voteBound(run: ProfileRun, lens: LensRun, largest: Section, replyTokens: number | undefined, states: CoverageStates | undefined, candidate: boolean, related: boolean): VoteBound {
   const finding = candidate
     ? longestCandidate(largest.path)
     : longestFinding(largest.path)
@@ -511,13 +572,37 @@ function voteBound(run: ProfileRun, lens: LensRun, largest: Section, replyTokens
         }
       : {},
   }
-  const request = (context: string, partial = false): CompletionRequest => voteRequest(lens.instructions, finding, context, run.guidelines, partial, { replyTokens }, rule, facts)
+  const request = (context: string, partial = false, relatedCode?: string): CompletionRequest => voteRequest(lens.instructions, finding, context, run.guidelines, partial, { replyTokens }, rule, relatedCode === undefined
+    ? facts
+    : { ...facts, relatedCode })
   const room = roomOf(lens, request(''))
+  let context = largest.text
+  let partial = false
   if (room !== undefined && largest.tokens > room) {
     const partialRoom = roomOf(lens, request('', true))
-    if (partialRoom !== undefined && partialRoom >= 0) return reservationOf(lens, request('x'.repeat(Math.min(partialRoom, largest.tokens)), true))
+    if (partialRoom !== undefined && partialRoom >= 0) {
+      context = 'x'.repeat(Math.min(partialRoom, largest.tokens))
+      partial = true
+    }
   }
-  return reservationOf(lens, request(largest.text))
+  if (!related || !lens.relatedCode) {
+    return {
+      reserved: reservationOf(lens, request(context, partial)),
+    }
+  }
+  const budget = relatedBudget(lens, () => request(''), () => request(context, partial, ''))
+  return {
+    reserved: reservationOf(lens, request(context, partial, budget === 0
+      ? undefined
+      : 'x'.repeat(budget))),
+    related: budget,
+  }
+}
+
+/** What a vote of one lens is bounded at: the tokens its request reserves, and, for a lens that asks for related code in an estimate that counts it, the budget its block was given. */
+interface VoteBound {
+  readonly reserved: number
+  readonly related?: number
 }
 
 /** A call the review may make, as the review's limit sees it: what it reserves and how many of it a review may make. */

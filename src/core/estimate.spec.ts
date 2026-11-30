@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { bestPracticesProfile } from '../profiles/best-practices.ts'
 import { securityProfile } from '../profiles/security.ts'
+import { flagged } from '../testing/related.ts'
 import { splitDiff } from './diff.ts'
 import { ConfigError } from './errors.ts'
 import type { CompletionRequest, Provider, QuorumPorts } from './ports.ts'
@@ -1489,6 +1491,32 @@ describe('estimate', () => {
       expect(read.expected).toBe(plain.expected)
     })
 
+    it('bounds a candidate\'s vote of a lens that asks with its block too', () => {
+      const quorum = quorumOf(flagged(three, 'a'), { concurrency: 3 })
+      const context = {
+        reports: [
+          report('three', issue(1)),
+        ],
+      }
+      const plain = quorum.estimate({ diff: DIFF, relatedCode: true })
+      const read = quorum.estimate({ diff: DIFF, relatedCode: true, context })
+      const withBlock = (lens: string): number => requestTokens(voteRequest(`Judge as ${lens}.`, longestCandidate('c.js'), largest, undefined, false, {}, undefined, {
+        scannerRule: 'x'.repeat(MAX_SCANNER_RULE),
+        ...lens === 'a'
+          ? {
+              relatedCode: 'x'.repeat(8192),
+            }
+          : {},
+      }))
+
+      // The candidate's vote of the lens that asks holds the block, and the votes of the other lenses are the candidate's as before.
+      expect(withBlock('a')).toBeGreaterThan(bound('a'))
+      expect(read.profiles.three.worst - plain.profiles.three.worst).toBe(sum(['a', 'b', 'c'].map(withBlock)))
+      expect(read.profiles.three.vote.a).toBe(withBlock('a'))
+      expect(read.profiles.three.vote.b).toBe(bound('b'))
+      expect(read.profiles.three.relatedCode).toEqual({ a: 8192 })
+    })
+
     it('counts nothing for a report no issue of which falls on the change, and for one the review would not place', () => {
       const quorum = quorumOf(three)
       const elsewhere = report('three', issue(1, { path: 'other.js' }), issue(900, { path: 'b.js' }), issue(1, { unmapped: true }))
@@ -1583,6 +1611,263 @@ describe('estimate', () => {
           ],
         },
       })).toThrow('context.reports.0.profile: names no profile of the quorum')
+    })
+  })
+
+  describe('a review that counts related code', () => {
+    /** The block of the most related code a vote carries: `MAX_RELATED_CODE_BYTES`. */
+    const WHOLE = 8192
+    const ask = { replyTokens: 9216 }
+    const style: Profile = {
+      id: 'style',
+      prompts: { research: 'Find style issues.', vote: 'Judge as {{lens.id}}.' },
+      lenses: ['asks', 'plain'].map(id => ({ id, question: 'Is it real?' })),
+      policy: { high: 'unanimous', medium: 'off', low: 'off' },
+    }
+    const reservedOf = (request: CompletionRequest): number => requestTokens(request) + RESERVE
+    /** What a block of `bytes` bytes adds to the request of a vote, whatever the vote is: its fence, its description and the notice that names it, with its text. */
+    const added = (bytes: number): number => requestTokens(voteRequest('Judge', longestFinding(''), '', undefined, false, ask, undefined, {
+      relatedCode: 'x'.repeat(bytes),
+    })) - requestTokens(voteRequest('Judge', longestFinding(''), '', undefined, false, ask))
+    /** A quorum of `profile` whose research and every voter state a window of `window` tokens, its switch as given. */
+    const quorumOf = (profile: Profile, window = 200_000, relatedCode?: boolean): Quorum => createQuorum({
+      profiles: [profile],
+      ...relatedCode === undefined
+        ? {}
+        : { relatedCode },
+    }, portsFor(profile, windowed(window, () => KEEP)))
+    const given = {
+      profile: 'security',
+      file: 'a.js',
+      line: 1,
+      category: 'CWE-78',
+      summary: 'command injection',
+    }
+
+    it('bounds each vote of a lens that asks with its block, and every other vote as before', () => {
+      const profile = flagged(securityProfile, 'reachability', 'defenses')
+      const quorum = quorumOf(profile)
+      const off = quorum.estimate({ diff: DIFF, relatedCode: false }).profiles.security
+      const on = quorum.estimate({ diff: DIFF, relatedCode: true }).profiles.security
+
+      // The voters state a room that holds the block: each vote of a lens that asks gains the block's reservation, the others none.
+      expect(on.vote.reachability - off.vote.reachability).toBe(added(WHOLE))
+      expect(on.vote.defenses - off.vote.defenses).toBe(added(WHOLE))
+      expect(on.vote.defenses).toBeGreaterThan(off.vote.defenses)
+      expect(on.vote.impact).toBe(off.vote.impact)
+      expect(on.relatedCode).toEqual({ reachability: WHOLE, defenses: WHOLE })
+      expect(off.relatedCode).toBeUndefined()
+      // The research is sent none, and the votes are as many as they were.
+      expect(on.parts).toEqual(off.parts)
+      expect(on.votes).toBe(off.votes)
+      expect(on.worst - off.worst).toBe(50 * 2 * added(WHOLE))
+      // With the switch off and the input saying nothing, the estimate is the one that counts none.
+      expect(quorum.estimate({ diff: DIFF })).toEqual(quorum.estimate({ diff: DIFF, relatedCode: false }))
+      expect(quorum.estimate({ diff: DIFF }).profiles.security.relatedCode).toBeUndefined()
+    })
+
+    it('gives a voter of a small room a quarter of it', () => {
+      const window = 40_000
+      const voter = windowed(window, () => KEEP)
+      const quorum = createQuorum({
+        profiles: [
+          flagged(style, 'asks'),
+        ],
+      }, {
+        profiles: {
+          style: {
+            research: silent(),
+            voters: { asks: voter, plain: voter },
+          },
+        },
+      })
+      const diff = addedFile('small.js', 3)
+      const section = splitDiff(diff).get('small.js') ?? ''
+      const cited = longestFinding('small.js')
+      // The quarter of the room of the request with an empty diff block and no related block, as the shared budget reads it.
+      const quarter = Math.floor((window - reservedOf(voteRequest('Judge as asks.', cited, ''))) / 4)
+      const { vote, relatedCode } = quorum.estimate({ diff, relatedCode: true }).profiles.style
+      const off = quorum.estimate({ diff }).profiles.style
+
+      expect(quarter).toBeGreaterThan(0)
+      expect(quarter).toBeLessThan(WHOLE)
+      expect(relatedCode).toEqual({ asks: quarter })
+      expect(vote.asks).toBe(reservedOf(voteRequest('Judge as asks.', cited, section, undefined, false, ask, undefined, {
+        relatedCode: 'x'.repeat(quarter),
+      })))
+      expect(vote.plain).toBe(off.vote.plain)
+    })
+
+    it('gives a voter no more than the room its diff leaves, and none when the diff fills the room', () => {
+      const window = 40_000
+      const voter = windowed(window, () => KEEP)
+      const quorum = createQuorum({
+        profiles: [
+          flagged(style, 'asks'),
+        ],
+      }, {
+        profiles: {
+          style: {
+            research: silent(),
+            voters: { asks: voter, plain: voter },
+          },
+        },
+      })
+      // A section that fits whole, and leaves the block less than a quarter of the room of the empty request.
+      const fits = addedFile('fits.js', 385)
+      const fitsSection = splitDiff(fits).get('fits.js') ?? ''
+      const empty = window - reservedOf(voteRequest('Judge as asks.', longestFinding('fits.js'), ''))
+      const sent = window - reservedOf(voteRequest('Judge as asks.', longestFinding('fits.js'), fitsSection, undefined, false, ask, undefined, { relatedCode: '' }))
+      expect(tokenBound(fitsSection)).toBeLessThanOrEqual(empty)
+      expect(sent).toBeGreaterThanOrEqual(0)
+      expect(sent).toBeLessThan(Math.floor(empty / 4))
+      const left = quorum.estimate({ diff: fits, relatedCode: true }).profiles.style
+      expect(left.relatedCode).toEqual({ asks: sent })
+      expect(left.vote.asks).toBe(reservedOf(voteRequest('Judge as asks.', longestFinding('fits.js'), fitsSection, undefined, false, ask, undefined, {
+        relatedCode: 'x'.repeat(sent),
+      })))
+
+      // A section the room does not hold is cut to fill it, so no room is left, and the vote is the one with no related code.
+      const big = addedFile('big.js', 800)
+      const filled = quorum.estimate({ diff: big, relatedCode: true }).profiles.style
+      expect(tokenBound(splitDiff(big).get('big.js') ?? '')).toBeGreaterThan(empty)
+      expect(filled.relatedCode).toEqual({ asks: 0 })
+      expect(filled.vote).toEqual(quorum.estimate({ diff: big }).profiles.style.vote)
+    })
+
+    it('counts related code when the quorum\'s switch is on and the input says nothing', () => {
+      const profile = flagged(securityProfile, 'reachability', 'defenses')
+      const counted = quorumOf(profile, 200_000, true).estimate({ diff: DIFF })
+      const off = quorumOf(profile).estimate({ diff: DIFF })
+
+      expect(counted).toEqual(quorumOf(profile).estimate({ diff: DIFF, relatedCode: true }))
+      expect(counted.profiles.security.relatedCode).toEqual({ reachability: WHOLE, defenses: WHOLE })
+      expect(counted.worst).toBeGreaterThan(off.worst)
+      // The input's own word counts over the switch's: false counts no block, and true counts them whatever the switch.
+      expect(quorumOf(profile, 200_000, true).estimate({ diff: DIFF, relatedCode: false })).toEqual(off)
+      expect(quorumOf(profile, 200_000, false).estimate({ diff: DIFF, relatedCode: true })).toEqual(counted)
+    })
+
+    it('refuses a relatedCode that is no boolean, as the quorum option is', () => {
+      expect(() => quorumOf(style).estimate({ diff: DIFF, relatedCode: 'yes' } as unknown as { diff: string })).toThrow('relatedCode: must be true or false')
+    })
+
+    it('has no relatedCode for a profile with no lens that asks, and counts its votes as they were', () => {
+      const profile = flagged(bestPracticesProfile)
+      const quorum = quorumOf(profile)
+      const on = quorum.estimate({ diff: DIFF, relatedCode: true })
+
+      expect(on).toEqual(quorum.estimate({ diff: DIFF }))
+      expect(on.profiles['best-practices'].relatedCode).toBeUndefined()
+      // Another profile of the quorum that asks has its own, and counts none for this one.
+      const both = createQuorum({
+        profiles: [
+          profile,
+          flagged(securityProfile, 'defenses'),
+        ],
+      }, {
+        profiles: Object.fromEntries([profile, securityProfile].map(each => [
+          each.id,
+          {
+            research: windowed(200_000, () => KEEP),
+            voters: Object.fromEntries(each.lenses.map(lens => [
+              lens.id,
+              windowed(200_000, () => KEEP),
+            ])),
+          },
+        ])),
+      }).estimate({ diff: DIFF, relatedCode: true })
+      expect(both.profiles['best-practices'].relatedCode).toBeUndefined()
+      expect(both.profiles.security.relatedCode).toEqual({ defenses: WHOLE })
+    })
+
+    it('counts no block when the input says false, even with the quorum\'s switch on', () => {
+      const profile = flagged(securityProfile, 'reachability', 'defenses')
+      const quorum = quorumOf(profile, 200_000, true)
+      const none = quorum.estimate({ diff: DIFF, relatedCode: false })
+
+      expect(none).toEqual(quorumOf(profile).estimate({ diff: DIFF }))
+      expect(none.profiles.security.relatedCode).toBeUndefined()
+    })
+
+    it('estimates a judgment with related code', () => {
+      const profile = flagged(securityProfile, 'reachability', 'defenses')
+      const quorum = quorumOf(profile)
+      const off = quorum.estimate({
+        diff: DIFF,
+        findings: [given],
+      }).profiles.security
+      const on = quorum.estimate({
+        diff: DIFF,
+        findings: [given],
+        relatedCode: true,
+      }).profiles.security
+
+      expect(on.parts).toEqual([])
+      expect(on.votes).toBe(3)
+      expect(on.relatedCode).toEqual({ reachability: WHOLE, defenses: WHOLE })
+      expect(on.vote.reachability - off.vote.reachability).toBe(added(WHOLE))
+      expect(on.vote.defenses - off.vote.defenses).toBe(added(WHOLE))
+      expect(on.vote.impact).toBe(off.vote.impact)
+      expect(on.worst).toBe(on.vote.reachability + on.vote.impact + on.vote.defenses)
+      expect(off.relatedCode).toBeUndefined()
+      // Two findings are twice the blocks.
+      const two = quorum.estimate({
+        diff: DIFF,
+        findings: [
+          given,
+          { ...given, category: 'CWE-79' },
+        ],
+        relatedCode: true,
+      }).profiles.security
+      expect(two.worst).toBe(2 * on.worst)
+    })
+
+    it('counts a judged profile\'s documents in its vote', () => {
+      const naming: Profile = {
+        id: 'naming',
+        prompts: { research: 'Review this diff for names that mislead.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+        lenses: [
+          { id: 'clarity', question: 'Does the name mislead?' },
+          { id: 'brevity', question: 'Is the name longer than it needs to be?' },
+        ],
+        guidelines: 'g'.repeat(4096),
+      }
+      const quorum = quorumOf(naming)
+      const review = quorum.estimate({ diff: DIFF }).profiles.naming
+      const judged = quorum.estimate({
+        diff: DIFF,
+        findings: [
+          {
+            profile: 'naming',
+            file: 'a.js',
+            line: 1,
+            category: 'naming',
+            summary: 'a misleading name',
+          },
+        ],
+      }).profiles.naming
+
+      // The votes carry the guidelines as a review's do, and a judgment's research makes no call.
+      expect(review.documents.vote).toBeGreaterThan(4096)
+      expect(judged.documents).toEqual({ research: 0, vote: review.documents.vote })
+      expect(judged.parts).toEqual([])
+    })
+
+    it('reads the bounded votes in the worst case and in flight', () => {
+      const profile = flagged(securityProfile, 'reachability', 'defenses')
+      const quorum = createQuorum({
+        profiles: [profile],
+        concurrency: 64,
+      }, portsFor(profile, windowed(200_000, () => KEEP)))
+      const limits = { findingsCap: 3 }
+      const off = quorum.estimate({ diff: DIFF, relatedCode: false }, limits)
+      const on = quorum.estimate({ diff: DIFF, relatedCode: true }, limits)
+
+      // Three findings of two lenses that ask, each vote gaining its block, whether the calls are counted in all or at once.
+      expect(on.worst - off.worst).toBe(3 * 2 * added(WHOLE))
+      expect(on.inFlight - off.inFlight).toBe(3 * 2 * added(WHOLE))
+      expect(on.expected).toBe(off.expected)
     })
   })
 
