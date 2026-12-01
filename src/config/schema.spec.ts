@@ -2416,9 +2416,4 @@ describe('configJsonSchema', () => {
     expect(read('properties', 'relatedCode')).toEqual(top)
     expect(read(...lensFields)).toEqual(lens)
   })
-
-  it('is what schema/quorum.schema.json holds, byte for byte', () => {
-    const committed = readFileSync(new URL('../../schema/quorum.schema.json', import.meta.url), 'utf8')
-    expect(committed, 'schema/quorum.schema.json differs from the zod schema: run bun run schema').toBe(`${JSON.stringify(configJsonSchema(), null, 2)}\n`)
-  })
 })

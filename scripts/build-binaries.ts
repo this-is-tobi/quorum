@@ -1,15 +1,18 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CONTRACTS } from './contracts.ts'
 
-// The binaries a release attaches: `bun run compile:release` compiles one per target and writes them with
-// a SHA256SUMS file into bin/release, beside the bin/quorum of `bun run compile`; bin/ is git-ignored and
-// outside the npm package's `files`. Bun cross-compiles, so one machine builds all four (it downloads the
-// other targets' runtimes on the first run), and the CD builds them on Linux from the tagged commit. Each
-// binary keeps the flags `bun run compile` uses, so none reads a .env or a bunfig.toml from the directory
-// it runs in. Nothing here is published: the CD attaches and attests the files.
+// The files a release attaches: `bun run compile:release` compiles one binary per target, copies every file
+// of schema/ beside them (scripts/contracts.ts lists them) and writes a SHA256SUMS file of all of them into
+// bin/release, beside the bin/quorum of `bun run compile`; bin/ is git-ignored and outside the npm
+// package's `files`. Bun cross-compiles, so one machine builds all four (it downloads the other targets'
+// runtimes on the first run), and the CD builds them on Linux from the tagged commit. Each binary keeps the
+// flags `bun run compile` uses, so none reads a .env or a bunfig.toml from the directory it runs in. A
+// contract is copied as committed: scripts/contracts.spec.ts holds each equal to the code. Nothing here is
+// published: the CD attaches and attests the files.
 
 export const RELEASE_TARGETS = [
   'linux-x64',
@@ -50,6 +53,11 @@ export function releaseBuilds(): ReleaseBuild[] {
   })
 }
 
+/** Each file of schema/ a release attaches, from its committed file to the release directory, flat, in the order of `CONTRACTS`. */
+export function releaseContracts(): ReadonlyArray<{ readonly from: string, readonly to: string }> {
+  return CONTRACTS.map(({ file }) => ({ from: file, to: `${RELEASE_DIR}/${basename(file)}` }))
+}
+
 /** The line `sha256sum -c` reads for a file: the lowercase hex digest, two spaces, the name. */
 export function sha256sumLine(name: string, content: Uint8Array): string {
   return `${createHash('sha256').update(content).digest('hex')}  ${name}`
@@ -64,7 +72,8 @@ function buildRelease(): void {
   if (!process.versions.bun)
     fail('this script compiles with the Bun that runs it: run `bun run compile:release`')
   const builds = releaseBuilds()
-  // The directory ends up holding exactly the binaries and SHA256SUMS, never a leftover of an earlier run.
+  const contracts = releaseContracts()
+  // The directory ends up holding exactly the binaries, the contract files and SHA256SUMS, never a leftover of an earlier run.
   rmSync(join(ROOT, RELEASE_DIR), { recursive: true, force: true })
   mkdirSync(join(ROOT, RELEASE_DIR), { recursive: true })
   for (const { target, args } of builds) {
@@ -78,10 +87,23 @@ function buildRelease(): void {
         : `exit code ${result.status}`}`)
     }
   }
-  // Written only once every build succeeded, so an incomplete set has no checksums to vouch for it.
-  const sums = builds.map(({ outfile }) => `${sha256sumLine(basename(outfile), readFileSync(join(ROOT, outfile)))}\n`)
+  for (const { from, to } of contracts) {
+    try {
+      copyFileSync(join(ROOT, from), join(ROOT, to))
+    } catch (error) {
+      fail(`cannot copy ${from}: ${error instanceof Error
+        ? error.message
+        : String(error)}`)
+    }
+  }
+  // Written only once every file is there, so an incomplete set has no checksums to vouch for it.
+  const sums = [
+    ...builds.map(({ outfile }) => outfile),
+    ...contracts.map(({ to }) => to),
+  ]
+    .map(path => `${sha256sumLine(basename(path), readFileSync(join(ROOT, path)))}\n`)
   writeFileSync(join(ROOT, RELEASE_DIR, 'SHA256SUMS'), sums.join(''))
-  console.error(`Wrote ${builds.length} binaries and SHA256SUMS to ${RELEASE_DIR}`)
+  console.error(`Wrote ${builds.length} binaries, ${contracts.length} contract files and SHA256SUMS to ${RELEASE_DIR}`)
 }
 
 if (import.meta.main) buildRelease()

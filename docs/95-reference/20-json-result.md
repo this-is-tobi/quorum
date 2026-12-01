@@ -4,6 +4,10 @@ What a review returns: the JSON the CLI prints on stdout when stdout is no termi
 
 A program reads a saved result, or a public view, back with [`readResult`](./30-library-api.md#readresult), which takes only a result of its own release and refuses any other with one message that names the cause and nothing of the text.
 
+## The JSON Schemas
+
+Two files of `schema/` describe what this page lists, as draft-07 JSON Schema: `schema/result.schema.json` for a result and `schema/public-view.schema.json` for its public view. They are strict, with `additionalProperties: false` wherever they name an object's fields, and structural: a rule a document must also meet, such as a verdict naming a profile of the result, stays with `readResult`, which reads a result whole. [The contract files](./60-contracts.md) lists each of those rules, and says how a release attaches the files and how to check one.
+
 ## The top level
 
 | Field | Type | Holds |

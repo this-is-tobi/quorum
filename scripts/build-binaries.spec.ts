@@ -1,7 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { RELEASE_TARGETS, releaseBuilds, sha256sumLine } from './build-binaries.ts'
+import { parse } from 'yaml'
+import { RELEASE_TARGETS, releaseBuilds, releaseContracts, sha256sumLine } from './build-binaries.ts'
+import { CONTRACTS } from './contracts.ts'
 
 // A build spawns Bun, downloads the other targets' runtimes and writes bin/release: no test runs one, and
 // importing the script must start none.
@@ -47,6 +50,24 @@ describe('releaseBuilds', () => {
     expect(flags.length).toBeGreaterThanOrEqual(3)
     for (const { args } of releaseBuilds())
       expect(args).toEqual(expect.arrayContaining(flags))
+  })
+})
+
+describe('releaseContracts', () => {
+  it('copies every contract file, flat, beside the binaries, in the table\'s order', () => {
+    expect(releaseContracts()).toEqual(CONTRACTS.map(({ file }) => ({ from: file, to: `bin/release/${basename(file)}` })))
+  })
+
+  it('attests in cd.yml the binaries, then every contract file, in the table\'s order', () => {
+    const workflow = parse(readFileSync(new URL('../.github/workflows/cd.yml', import.meta.url), 'utf8')) as {
+      jobs: Record<string, { steps: Array<{ uses?: string, with?: Record<string, unknown> }> }>
+    }
+    const attest = workflow.jobs['attest-binaries'].steps.find(({ uses }) => uses?.startsWith('actions/attest-build-provenance@'))
+    const subjects = String(attest?.with?.['subject-path']).split(/[\n,]/).map(path => path.trim()).filter(path => path !== '')
+    expect(subjects).toEqual([
+      ...releaseBuilds().map(({ outfile }) => outfile),
+      ...releaseContracts().map(({ to }) => to),
+    ])
   })
 })
 
