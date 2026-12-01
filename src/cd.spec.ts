@@ -72,6 +72,7 @@ const CONTRACTS = [
   'public-view.schema.json',
   'progress.schema.json',
   'panel-suite.schema.json',
+  'inert-text.vectors.json',
 ]
 const CATALOG = 'this-is-tobi/github-workflows/.github/workflows'
 

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { panelSuiteSchema } from '../src/bench/panel.ts'
 import { configJsonSchema } from '../src/config/schema.ts'
 import { progressLineSchema } from '../src/core/event-schema.ts'
+import { inertTextVectors } from '../src/core/inert-vectors.ts'
 import { publicViewSchema, resultSchema } from '../src/core/result-schema.ts'
 import { inertJson } from '../src/core/sanitize.ts'
 
@@ -66,9 +67,23 @@ export const CONTRACTS: readonly Contract[] = [
     file: 'schema/panel-suite.schema.json',
     build: () => contractJsonSchema(panelSuiteSchema, 'quorum panel suite', structureOf('A panel suite\'s suite.yaml for quorum bench of this release', 'quorum bench --dry-run reads a suite whole')),
   },
+  {
+    // No JSON Schema: the file is data, the hostile inputs of src/core/inert-vectors.ts and what the display functions make of each.
+    file: 'schema/inert-text.vectors.json',
+    build: inertTextVectors,
+  },
 ]
 
-/** The text of a contract's file: its JSON with every hidden character escaped, and a final line feed. */
+/** Everything but a line feed and a printable ASCII character, one UTF-16 code unit at a time: what a file of schema/ must not hold raw. */
+const NOT_ASCII = /[^\n\x20-\x7E]/g
+
+/**
+ * The text of a contract's file: its JSON with every hidden character escaped, as `inertJson` writes it, and
+ * every character above U+007E escaped too, a character outside the BMP as the escapes of its two UTF-16 halves,
+ * so each file is ASCII and no editor, transcoder or normalizer can change a string of it. A final line feed follows.
+ */
 export function contractText(contract: Contract): string {
-  return `${inertJson(contract.build())}\n`
+  const backslash = String.fromCharCode(0x5C)
+  const escaped = inertJson(contract.build()).replace(NOT_ASCII, unit => `${backslash}u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return `${escaped}\n`
 }

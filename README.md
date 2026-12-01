@@ -91,7 +91,7 @@ The report goes to stdout: the text report on a terminal, the JSON result on a p
 
 *Security*
 - [Threat model](./docs/30-security/10-threat-model.md) *- The attacker, the assets, the residual risk stated plainly, the controls in place, and what the panel's independence is worth*
-- [Output handling](./docs/30-security/30-output-handling.md) *- What the CLI writes and how it is made inert, the advisory flags, and printing a review yourself*
+- [Output handling](./docs/30-security/30-output-handling.md) *- What the CLI writes and how it is made inert, the advisory flags, printing a review yourself, and the vectors a port of the display is tested against*
 - [Measurement](./docs/30-security/40-measurement.md) *- The injection corpus, what each outcome of an attack means, the baseline to come, and the residual risk*
 
 *Recipes*
@@ -105,7 +105,7 @@ The report goes to stdout: the text report on a terminal, the JSON result on a p
 - [Library API](./docs/95-reference/30-library-api.md) *- `createQuorum`, its ports, the events, abort, the errors and every export*
 - [Architecture](./docs/95-reference/40-architecture.md) *- The modules, the dependency rule, the stages of a review, and how the suite runs*
 - [The Action's payload](./docs/95-reference/50-action-payload.md) *- The document quorum-action posts: the commit, the conclusion, the summary and the line comments*
-- [The contract files](./docs/95-reference/60-contracts.md) *- The JSON Schemas of a config, a result and its public view, a progress line and a panel suite, what they leave to code, and how a release attaches them*
+- [The contract files](./docs/95-reference/60-contracts.md) *- The JSON Schemas of a config, a result and its public view, a progress line and a panel suite, the inert-text vectors, what the schemas leave to code, and how a release attaches the files*
 
 ## License
 

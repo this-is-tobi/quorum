@@ -6,7 +6,8 @@ import { jsonWriter } from '../src/cli/view/json.ts'
 import type { LineLevel } from '../src/cli/view/writer.ts'
 import { panelSuiteSchema } from '../src/bench/panel.ts'
 import { parseYaml } from '../src/config/load.ts'
-import { inertJson } from '../src/core/sanitize.ts'
+import { INERT_TEXT_INPUTS } from '../src/core/inert-vectors.ts'
+import { hiddenLabels, inertJson } from '../src/core/sanitize.ts'
 import { publicView } from '../src/report/view.ts'
 import { EVENT_SAMPLES, interrupted, longReview, providerDown, slowResearch, streamedReview, twoProfiles } from '../src/testing/events.ts'
 import { corpusResult } from '../src/testing/github-corpus.ts'
@@ -18,6 +19,7 @@ const RESULT_FILE = 'schema/result.schema.json'
 const VIEW_FILE = 'schema/public-view.schema.json'
 const PROGRESS_FILE = 'schema/progress.schema.json'
 const SUITE_FILE = 'schema/panel-suite.schema.json'
+const VECTORS_FILE = 'schema/inert-text.vectors.json'
 
 type Json = Record<string, any>
 
@@ -104,6 +106,35 @@ describe('the contract files', () => {
     })
     expect(text).toBe(`{\n  "a": "##${backslash}u005b${backslash}u202e"\n}\n`)
   })
+
+  it('writes every character above U+007E as an escape, one for each UTF-16 code unit, in the case inertJson uses', () => {
+    const backslash = String.fromCharCode(0x5C)
+    const text = contractText({
+      file: 'x',
+      build: () => ({ a: `~${String.fromCharCode(0xE9)}${String.fromCharCode(0x3000)}${String.fromCodePoint(0x1F600)}${String.fromCharCode(0xD800)}${String.fromCharCode(0x7F)}` }),
+    })
+    expect(text).toBe(`{\n  "a": "~${backslash}u00e9${backslash}u3000${backslash}ud83d${backslash}ude00${backslash}ud800${backslash}u007f"\n}\n`)
+  })
+
+  it('holds every file of the table in ASCII: every character at most U+007E, the line feeds too', () => {
+    for (const { file } of CONTRACTS) {
+      const above = [
+        ...read(file),
+      ].filter(char => char.codePointAt(0)! > 0x7E).map(char => char.codePointAt(0)!.toString(16))
+      expect(above, file).toEqual([])
+    }
+  })
+})
+
+describe('the published inert-text vectors', () => {
+  it('writes the vectors with every hidden character escaped, so the file holds none raw', () => {
+    expect(hiddenLabels(read(VECTORS_FILE).replaceAll('\n', ''))).toEqual([])
+  })
+
+  it('gives back every input exactly through JSON.parse of the file', () => {
+    const file = published(VECTORS_FILE)
+    expect(file.vectors.map(({ input }: Json) => input)).toEqual(INERT_TEXT_INPUTS.map(({ input }) => input))
+  })
 })
 
 describe('the published schemas of a result and of its public view', () => {
@@ -125,44 +156,37 @@ describe('the published schemas of a result and of its public view', () => {
   })
 
   it('accept a result whose summary, evidence and reasoning hold each vector input, as the review writes it and as a program reads it', () => {
-    const hidden = [
-      String.fromCharCode(0x1B),
-      String.fromCharCode(0x9B),
-      String.fromCharCode(0x202E),
-      String.fromCodePoint(0xE0041),
-      String.fromCharCode(0xD800),
-      String.fromCharCode(0x2028),
-      '##[',
-    ]
-    const text = `a ${hidden.join(' b ')} c`
-    const [verdict] = reportResult().kept
-    const [vote] = verdict.votes
-    const written = reportResult({
-      kept: [
-        {
-          ...verdict,
-          summary: text,
-          evidence: text,
-          votes: [
-            {
-              ...vote,
-              vote: { keep: true, reasoning: text },
-            },
-          ],
-        },
-      ],
-    })
-    expect(saved(written).kept[0].votes[0].vote.reasoning).toBe(text)
     const result = compile(RESULT_FILE)
     const view = compile(VIEW_FILE)
-    for (const document of [
-      saved(written),
-      JSON.parse(inertJson(written)) as Json,
-    ]) {
-      expect(document.kept[0].evidence).toBe(text)
-      expect(result(document)).toBe(true)
+    const [verdict] = reportResult().kept
+    const [vote] = verdict.votes
+    for (const { name, input } of INERT_TEXT_INPUTS) {
+      const text = `a ${input} c`
+      const written = reportResult({
+        kept: [
+          {
+            ...verdict,
+            summary: text,
+            evidence: text,
+            votes: [
+              {
+                ...vote,
+                vote: { keep: true, reasoning: text },
+              },
+            ],
+          },
+        ],
+      })
+      expect(saved(written).kept[0].votes[0].vote.reasoning, name).toBe(text)
+      for (const document of [
+        saved(written),
+        JSON.parse(inertJson(written)) as Json,
+      ]) {
+        expect(document.kept[0].evidence, name).toBe(text)
+        expect(result(document), name).toBe(true)
+      }
+      expect(view(saved(publicView(written))), name).toBe(true)
     }
-    expect(view(saved(publicView(written)))).toBe(true)
   })
 
   it('refuse a full result read as a view, and a view read as a full result', () => {
