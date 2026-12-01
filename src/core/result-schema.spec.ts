@@ -1016,6 +1016,66 @@ describe('the schemas of a result', () => {
     }
   })
 
+  it('refuses a function that is no identifier of 3 to 64 characters, in a result and a view', () => {
+    // A verdict that names its function holds it after its last finding field, where the core writes it.
+    const [verdict] = reportResult().kept
+    const named = (name: unknown): Verdict => Object.fromEntries(Object.entries(verdict).flatMap(([key, value]) => key === 'keptVotes'
+      ? [
+          ['function', name],
+          [key, value],
+        ]
+      : [
+          [key, value],
+        ])) as Verdict
+    const result = (name: unknown): QuorumResult => reportResult({
+      kept: [
+        named(name),
+      ],
+    })
+    for (const name of [
+      'serveUpload',
+      '_serve',
+      '$el',
+      'abc',
+      'serve2',
+      'x'.repeat(64),
+    ]) {
+      const full = saved(result(name))
+      const keys = Object.keys(full.kept[0])
+      expect(keys[keys.indexOf('function') + 1]).toBe('keptVotes')
+      expect(resultSchema.parse(full), name).toEqual(full)
+      expect(JSON.stringify(resultSchema.parse(full)), name).toBe(JSON.stringify(full))
+      const view = saved(publicView(result(name)))
+      expect(view.kept[0].function).toBe(name)
+      expect(JSON.stringify(publicViewSchema.parse(view)), name).toBe(JSON.stringify(view))
+    }
+    // A verdict that names none holds no key, and the schema asks for none.
+    expect(resultSchema.safeParse(saved(reportResult())).success).toBe(true)
+    const view = saved(publicView(reportResult()))
+    for (const name of [
+      'ab',
+      '',
+      'x'.repeat(65),
+      '1abc',
+      'a-b',
+      'a b',
+      'serve.upload',
+      'serve\n',
+      'café',
+      7,
+      null,
+      ['serveUpload'],
+    ]) {
+      expect(resultSchema.safeParse(saved(result(name))).success, JSON.stringify(name)).toBe(false)
+      expect(publicViewSchema.safeParse({
+        ...view,
+        kept: [
+          { ...view.kept[0], function: name },
+        ],
+      }).success, JSON.stringify(name)).toBe(false)
+    }
+  })
+
   it('reads a profile\'s research counts, and refuses a result without them', () => {
     const result = reportResult()
     const full = saved(result)

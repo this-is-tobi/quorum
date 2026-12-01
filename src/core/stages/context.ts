@@ -201,6 +201,8 @@ export interface RunContext {
   readonly flying: { count: number }
   /** What the review reads of the repository beyond the diff, when it was given a reader of related code: the panel of a profile with a lens that asks works each finding's out before its votes. None otherwise. */
   readonly related?: RelatedState
+  /** The review's kind, from its source (`reviewKindOf`): `paths` for a path review, whose rows around a cited row are the whole file's, and `change` for every other, whose rows are the cited hunk's and its `@@` line's. The panel names each verdict's function from them. */
+  readonly review: 'paths' | 'change'
 }
 
 /**

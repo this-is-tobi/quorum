@@ -10,7 +10,7 @@
  * otherwise choose its bytes: every profile id, as a key of `meta.profiles` and as a verdict's or a gap's
  * `profile`, matches the core's pattern and names a profile of the result, and there is at least one; a
  * finding's `id` is 12 hexadecimal digits and its `fingerprint` is the core's, its `rule`, when it cites one, matches the
- * pattern of a rule id, and its summary, category and evidence keep the core's caps; and a kept finding has a `confidence` while a discarded or an unreviewed one has
+ * pattern of a rule id, its `function`, when it names one, matches the pattern of a function name, and its summary, category and evidence keep the core's caps; and a kept finding has a `confidence` while a discarded or an unreviewed one has
  * none, which the panel guarantees (`verdictStatus`: a finding reaches a level exactly when it is kept). The
  * core writes all of it, so a result a review wrote passes.
  *
@@ -30,7 +30,7 @@ import { COMMIT_ID, MAX_DOCUMENT_PATH, SHA256 } from './documents.ts'
 import { NO_ANSWERS, PROVIDER_ERROR_KINDS } from './errors.ts'
 import { SKIP_RULES, sourceIssues } from './inputs.ts'
 import { FAIL_ON_LEVELS, PROFILE_ID_PATTERN } from './profile.ts'
-import { RELATED_VALUES } from './related.ts'
+import { FUNCTION_NAME, RELATED_VALUES } from './related.ts'
 import { RULE_ID } from './rules.ts'
 import { SECRET_RULES } from './secrets.ts'
 import { FINGERPRINT_PATTERN } from './stages/research.ts'
@@ -218,6 +218,7 @@ function verdictOf<Votes extends z.ZodType>(votes: Votes) {
     quoteMatched: z.boolean(),
     foundBy,
     testCoverage: lineTestCoverage.optional(),
+    function: z.string().regex(FUNCTION_NAME).optional(),
     keptVotes: count,
     totalVotes: count,
     confidence: confidence.optional(),

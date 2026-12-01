@@ -7,6 +7,7 @@ import type { LineLevel } from '../src/cli/view/writer.ts'
 import { panelSuiteSchema } from '../src/bench/panel.ts'
 import { parseYaml } from '../src/config/load.ts'
 import { INERT_TEXT_INPUTS } from '../src/core/inert-vectors.ts'
+import { FUNCTION_NAME } from '../src/core/related.ts'
 import { hiddenLabels, inertJson } from '../src/core/sanitize.ts'
 import { publicView } from '../src/report/view.ts'
 import { EVENT_SAMPLES, interrupted, longReview, providerDown, slowResearch, streamedReview, twoProfiles } from '../src/testing/events.ts'
@@ -186,6 +187,38 @@ describe('the published schemas of a result and of its public view', () => {
         expect(result(document), name).toBe(true)
       }
       expect(view(saved(publicView(written))), name).toBe(true)
+    }
+  })
+
+  it('holds function to FUNCTION_NAME in both published files', () => {
+    for (const file of [RESULT_FILE, VIEW_FILE]) {
+      const validate = compile(file)
+      const document = (name?: unknown): Json => {
+        const written = saved(file === RESULT_FILE
+          ? reportResult()
+          : publicView(reportResult()))
+        if (name !== undefined) written.kept[0].function = name
+        return written
+      }
+      expect(validate(document()), file).toBe(true)
+      for (const name of [
+        'serveUpload',
+        '_serve',
+        '$el',
+        'abc',
+        'x'.repeat(64),
+      ]) expect(validate(document(name)), `${file} ${name}`).toBe(true)
+      for (const name of [
+        'ab',
+        '',
+        'x'.repeat(65),
+        '1abc',
+        'a-b',
+        'a b',
+        7,
+        null,
+      ]) expect(validate(document(name)), `${file} ${JSON.stringify(name)}`).toBe(false)
+      expect(published(file).properties.kept.items.properties.function.pattern, file).toBe(FUNCTION_NAME.source)
     }
   })
 

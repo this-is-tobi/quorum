@@ -4,7 +4,7 @@ import { GREP_NAME } from '../git/run.ts'
 import { fakeCredential } from '../testing/credentials.ts'
 import { splitDiff } from './diff.ts'
 import { LANGUAGES, MAX_ROW_LENGTH } from './languages.ts'
-import { blockText, changeDefines, citedRowOf, climb, excerptsOf, fitted, isInstructionsName, lookupNames, quotesShown, readableForRelated, RELATED_RULES_VERSION, RELATED_VALUES, relatedCommit, rowNames, rulesVersionOf, selectRelated, touchedPaths } from './related.ts'
+import { blockText, changeDefines, citedRowOf, climb, excerptsOf, fitted, FUNCTION_NAME, functionName, functionOf, isInstructionsName, lookupNames, quotesShown, readableForRelated, RELATED_RULES_VERSION, RELATED_VALUES, relatedCommit, reviewKindOf, rowNames, rowsAround, rulesVersionOf, selectRelated, touchedPaths } from './related.ts'
 import { tokenBound, utf8Length } from './tokens.ts'
 import type { Language, LanguageId } from './languages.ts'
 import type { Candidate, CitedRow, Name, RelatedScope, ShownExcerpt } from './related.ts'
@@ -797,6 +797,153 @@ describe('lookupNames', () => {
       '}',
     ]
     expect(lookupNames(cited(rows, 2)).fn).toBe('outerName')
+  })
+})
+
+describe('functionName', () => {
+  it('gives the function around the row that lookupNames asks for, and none where it asks for none', () => {
+    const rows = ['export function walk(node: Node): void {', '  walk(node.next)', '}']
+    expect(functionName(cited(rows, 1))).toBe('walk')
+    expect(functionName(cited(rows, 1))).toBe(lookupNames(cited(rows, 1)).fn)
+    expect(functionName(cited(['const config = load(path)'], 0))).toBeUndefined()
+  })
+
+  it.each([
+    'ab',
+    'x'.repeat(65),
+    'if',
+    'function',
+  ])('functionName refuses %j', (name) => {
+    expect(functionName(cited([`function ${name}() {`, '  step()'], 1))).toBeUndefined()
+  })
+
+  it('holds FUNCTION_NAME to the names\' rule of RELATED_VALUES', () => {
+    const { nameMin, nameMax } = RELATED_VALUES
+    for (const length of [nameMin, nameMax]) expect(FUNCTION_NAME.test('a'.repeat(length)), `${length} characters`).toBe(true)
+    for (const length of [nameMin - 1, nameMax + 1]) expect(FUNCTION_NAME.test('a'.repeat(length)), `${length} characters`).toBe(false)
+    // The first character is a letter, `_` or `$` and no digit, and the rest hold a digit too, as a name the rules look up does.
+    for (const name of [
+      'serveUpload',
+      '_serve',
+      '$serve',
+      'serve2',
+    ]) expect(FUNCTION_NAME.test(name), name).toBe(true)
+    for (const name of [
+      '1serve',
+      'serve-upload',
+      'serve upload',
+      'serve.upload',
+      '',
+      'serve\n',
+    ]) expect(FUNCTION_NAME.test(name), JSON.stringify(name)).toBe(false)
+  })
+})
+
+describe('rowsAround', () => {
+  const diff = [
+    'diff --git a/src/store.ts b/src/store.ts',
+    '--- a/src/store.ts',
+    '+++ b/src/store.ts',
+    '@@ -10,3 +10,4 @@ export function outerFn(a, b) {',
+    '   prepare(a)',
+    '+  fresh(b)',
+    '   done(a)',
+    'diff --git a/src/store.test.ts b/src/store.test.ts',
+    '--- a/src/store.test.ts',
+    '+++ b/src/store.test.ts',
+    '@@ -1,2 +1,3 @@',
+    ' function checkStore() {',
+    '+  expect(fresh(1)).toBe(1)',
+    ' }',
+    'diff --git a/docs/notes.md b/docs/notes.md',
+    '--- a/docs/notes.md',
+    '+++ b/docs/notes.md',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+    '',
+  ].join('\n')
+  const sections = splitDiff(diff)
+
+  it('reads the rows around a cited row before the listing\'s gate, which citedRowOf adds', () => {
+    const test = { file: 'src/store.test.ts', line: 2, ...MODEL }
+    expect(rowsAround(sections, test, 'change')).toEqual({
+      file: 'src/store.test.ts',
+      line: 2,
+      text: '  expect(fresh(1)).toBe(1)',
+      language: TS,
+      rows: ['function checkStore() {', '  expect(fresh(1)).toBe(1)', '}'],
+      index: 1,
+    })
+    expect(citedRowOf(sections, test, 'change')).toBe('cited-file')
+    expect(functionName(rowsAround(sections, test, 'change') as CitedRow)).toBe('checkStore')
+    // A file of a language the table does not know has no rows to read, and the listing refuses it all the same.
+    const notes = { file: 'docs/notes.md', line: 1, ...MODEL }
+    expect(rowsAround(sections, notes, 'change')).toBe('no-language')
+    expect(citedRowOf(sections, notes, 'change')).toBe('cited-file')
+    // A row the diff does not show is no row in either.
+    for (const missing of [
+      { file: 'src/store.test.ts', line: 40, ...MODEL },
+      { file: 'src/missing.ts', line: 1, ...MODEL },
+    ]) {
+      expect(rowsAround(sections, missing, 'change')).toBe('no-row')
+      expect(citedRowOf(sections, missing, 'change')).toBe('no-row')
+    }
+  })
+
+  it('gives a row a listed file has as citedRowOf does, in both kinds of review', () => {
+    for (const review of ['change', 'paths'] as const) {
+      const finding = { file: 'src/store.ts', line: 11, ...MODEL }
+      const row = rowsAround(sections, finding, review)
+      expect(row).toMatchObject({ file: 'src/store.ts', text: '  fresh(b)' })
+      expect(citedRowOf(sections, finding, review)).toEqual(row)
+    }
+    expect(functionOf(sections, { file: 'src/store.ts', line: 11, ...MODEL }, 'change')).toBe('outerFn')
+    expect(functionOf(sections, { file: 'src/store.ts', line: 11, ...MODEL }, 'paths')).toBeUndefined()
+    expect(functionOf(sections, { file: 'src/store.test.ts', line: 2, ...MODEL }, 'change')).toBe('checkStore')
+    expect(functionOf(sections, { file: 'docs/notes.md', line: 1, ...MODEL }, 'change')).toBeUndefined()
+  })
+})
+
+describe('reviewKindOf', () => {
+  it('is paths for a path review and change for every other source and for none', () => {
+    const commit = 'c'.repeat(40)
+    const sources: ReadonlyArray<[ReviewSource | undefined, 'paths' | 'change']> = [
+      [
+        {
+          kind: 'paths',
+          commit,
+          paths: ['src'],
+          skips: true,
+          objectFormat: 'sha1',
+        },
+        'paths',
+      ],
+      [
+        {
+          kind: 'range',
+          base: commit,
+          mergeBase: commit,
+          head: commit,
+          objectFormat: 'sha1',
+        },
+        'change',
+      ],
+      [
+        { kind: 'local', head: commit, objectFormat: 'sha1' },
+        'change',
+      ],
+      [
+        { kind: 'staged', head: null, objectFormat: 'sha1' },
+        'change',
+      ],
+      [
+        { kind: 'diff' },
+        'change',
+      ],
+      [undefined, 'change'],
+    ]
+    for (const [source, kind] of sources) expect(reviewKindOf(source), source?.kind ?? 'none').toBe(kind)
   })
 })
 
