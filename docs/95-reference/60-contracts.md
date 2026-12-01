@@ -1,6 +1,6 @@
 # The contract files
 
-The files under `schema/` that a program written in another language reads: the structure of a config, of a result and its public view, of a line of `--progress json` and of a panel suite, as JSON Schema. They are generated from the zod schemas the code checks with, committed, and attached to every release beside the binaries. This page says what each file describes, what a schema leaves to code, and how to check a file you downloaded.
+The files under `schema/` that a program written in another language reads: the structure of a config, of a result and its public view, of a line of `--progress json` and of a panel suite, as JSON Schema, and the inert-text vectors, the hostile inputs a port of quorum's display is tested against. They are generated from the code, the schemas from the zod schemas the code checks with, committed, and attached to every release beside the binaries. This page says what each file describes, what a schema leaves to code, the format of the vectors, and how to check a file you downloaded.
 
 ## The files
 
@@ -11,10 +11,11 @@ The files under `schema/` that a program written in another language reads: the 
 | `schema/public-view.schema.json` | The public view of a result, which every public sink renders and which `readResult` reads too, told apart by `meta.view` | `publicViewSchema`, `src/core/result-schema.ts` |
 | `schema/progress.schema.json` | One line of [`--progress json`](../20-using/10-cli.md#json-lines): an event of the review, of any type of [the events](./30-library-api.md#events), or a `cli:line` | `progressLineSchema`, `src/core/event-schema.ts` |
 | `schema/panel-suite.schema.json` | A panel suite's `suite.yaml`, as `quorum bench` reads it: [Panel suites](../20-using/70-bench.md#panel-suites) | `panelSuiteSchema`, `src/bench/panel.ts` |
+| `schema/inert-text.vectors.json` | Hostile inputs and what `showHidden`, `inertLine` and `inertPlain` make of each, which a port of quorum's display is tested against: [The vectors](../30-security/30-output-handling.md#the-vectors) | `INERT_TEXT_INPUTS`, `src/core/inert-vectors.ts` |
 
-`bun run schema` writes every file of the table from the code, and a test of the suite fails a committed file that differs from what the code writes, byte for byte, and a file in `schema/` the table does not list. So a file is never stale: it is what the commit's code writes. Each is written as `inertJson` writes a result, so none holds a raw hidden character.
+`bun run schema` writes every file of the table from the code, and a test of the suite fails a committed file that differs from what the code writes, byte for byte, and a file in `schema/` the table does not list. So a file is never stale: it is what the commit's code writes. Each is written as `inertJson` writes a result, with every character above U+007E escaped, so each file is ASCII and none holds a raw hidden character.
 
-Each file is draft-07, the draft every validator of the ecosystem reads, and the input side of its zod schema: the shape of the file as it is written, never a value the code reads out of it. Every file but the config's opens with `$schema`, `title` and `description`, in that order. The description says the schema is structural and names this page.
+Each schema is draft-07, the draft every validator of the ecosystem reads, and the input side of its zod schema: the shape of the file as it is written, never a value the code reads out of it. Every schema but the config's opens with `$schema`, `title` and `description`, in that order. The description says the schema is structural and names this page. The vectors' file is data and no schema: it opens with its `format`, as [The inert-text vectors](#the-inert-text-vectors) says.
 
 ## Where a release attaches them
 
@@ -90,9 +91,35 @@ The checks `src/bench/panel.ts` and `src/bench/suite.ts` make beyond the structu
 
 `quorum bench --dry-run` adds the checks that read a clone and each configuration, so a suite the schema accepts is not yet one a run accepts: each case's clone and the change it names, the finding's file as a section of the change and its line as a row of a hunk, each refuting file at the read commit with the lines the location names, the changes read being at most 64 MiB in all, and each configuration running the profile of every finding and passing the estimate of judging it. [Panel suites](../20-using/70-bench.md#panel-suites) lists them with the messages they give.
 
+## The inert-text vectors
+
+`schema/inert-text.vectors.json` is one object, its keys in this order:
+
+| Key | Holds |
+| --- | --- |
+| `format` | `quorum-inert-text/1`, the format of the file. A reader checks it first and reads no other |
+| `hiddenClass` | The body of quorum's hidden class (`HIDDEN_CLASS` of `src/core/sanitize.ts`), for a character class under the `u` flag: `\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}` |
+| `plainMax` | `1000`, the cap in code points that `inertPlain` applies when a vector states no `max` |
+| `vectors` | The vectors, in the order the file lists them |
+
+Each vector is an object, its keys in this order:
+
+| Key | Holds |
+| --- | --- |
+| `name` | The input's name in kebab case, unique in the file |
+| `input` | The text, a JSON string in which every hidden character and every character above U+007E is an escape, so the file holds none raw |
+| `wellFormed` | `true` when `input` is well-formed UTF-16, `false` for a lone surrogate: a port whose strings are UTF-8 skips a vector that is `false` |
+| `max` | The cap `inertPlain` is called with, present only in a vector that states one |
+| `showHidden` | What `showHidden` makes of `input` |
+| `inertLine` | What `inertLine` makes of `input` |
+| `inertPlain` | What `inertPlain` makes of `input`, called with `max` when the vector has one, else with its default |
+
+A vector is what the three functions make of its input in the release that generated the file, never a value written by hand. [The vectors](../30-security/30-output-handling.md#the-vectors) says what they pin, how a port reads them and which Unicode versions they hold.
+
 ## Related
 
 - [The JSON result](./20-json-result.md) — every field of a result and of its public view, in the order they are written.
+- [Output handling](../30-security/30-output-handling.md#the-vectors) — the inert-text vectors: what they pin and how a port is held to them.
 - [Library API](./30-library-api.md#readresult) — `readResult`, the reader that makes the checks this page lists.
 - [Architecture](./40-architecture.md#the-release) — how the CD builds, attaches and attests the files.
 - [Installation](../10-getting-started/10-installation.md#a-release-binary) — downloading and checking a release's files.

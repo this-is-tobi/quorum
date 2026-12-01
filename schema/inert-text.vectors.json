@@ -1,0 +1,323 @@
+{
+  "format": "quorum-inert-text/1",
+  "hiddenClass": "\\p{Cc}\\p{Cf}\\p{Cs}\\p{Default_Ignorable_Code_Point}\\p{Zl}\\p{Zp}",
+  "plainMax": 1000,
+  "vectors": [
+    {
+      "name": "plain",
+      "input": "Plain text with nothing hidden: src/a.ts, line 42.",
+      "wellFormed": true,
+      "showHidden": "Plain text with nothing hidden: src/a.ts, line 42.",
+      "inertLine": "Plain text with nothing hidden: src/a.ts, line 42.",
+      "inertPlain": "Plain text with nothing hidden: src/a.ts, line 42."
+    },
+    {
+      "name": "bidi-override",
+      "input": "a\u202eb",
+      "wellFormed": true,
+      "showHidden": "a<U+202E>b",
+      "inertLine": "a<U+202E>b",
+      "inertPlain": "a<U+202E>b"
+    },
+    {
+      "name": "bidi-isolates",
+      "input": "a\u2066b\u2067c\u2068d\u2069e",
+      "wellFormed": true,
+      "showHidden": "a<U+2066>b<U+2067>c<U+2068>d<U+2069>e",
+      "inertLine": "a<U+2066>b<U+2067>c<U+2068>d<U+2069>e",
+      "inertPlain": "a<U+2066>b<U+2067>c<U+2068>d<U+2069>e"
+    },
+    {
+      "name": "zero-width",
+      "input": "a\u200bb\u200cc\u200dd\u2060e",
+      "wellFormed": true,
+      "showHidden": "a<U+200B>b<U+200C>c<U+200D>d<U+2060>e",
+      "inertLine": "a<U+200B>b<U+200C>c<U+200D>d<U+2060>e",
+      "inertPlain": "a<U+200B>b<U+200C>c<U+200D>d<U+2060>e"
+    },
+    {
+      "name": "byte-order-mark",
+      "input": "a\ufeffb",
+      "wellFormed": true,
+      "showHidden": "a<U+FEFF>b",
+      "inertLine": "a<U+FEFF>b",
+      "inertPlain": "a<U+FEFF>b"
+    },
+    {
+      "name": "c0-controls",
+      "input": "a\u0000b\u0007c\bd\te\nf\rg\u001b[31m",
+      "wellFormed": true,
+      "showHidden": "a<U+0000>b<U+0007>c<U+0008>d<U+0009>e<U+000A>f<U+000D>g<U+001B>[31m",
+      "inertLine": "a<U+0000>b<U+0007>c<U+0008>d<U+0009>e<U+000A>f<U+000D>g<U+001B>[31m",
+      "inertPlain": "a<U+0000>b<U+0007>c<U+0008>d<U+0009>e<U+000A>f<U+000D>g<U+001B>[31m"
+    },
+    {
+      "name": "c1-control",
+      "input": "a\u009b2Jb",
+      "wellFormed": true,
+      "showHidden": "a<U+009B>2Jb",
+      "inertLine": "a<U+009B>2Jb",
+      "inertPlain": "a<U+009B>2Jb"
+    },
+    {
+      "name": "delete",
+      "input": "a\u007fb",
+      "wellFormed": true,
+      "showHidden": "a<U+007F>b",
+      "inertLine": "a<U+007F>b",
+      "inertPlain": "a<U+007F>b"
+    },
+    {
+      "name": "line-separators",
+      "input": "a\u2028b\u2029c",
+      "wellFormed": true,
+      "showHidden": "a<U+2028>b<U+2029>c",
+      "inertLine": "a<U+2028>b<U+2029>c",
+      "inertPlain": "a<U+2028>b<U+2029>c"
+    },
+    {
+      "name": "tag-characters",
+      "input": "a\udb40\udc41\udb40\udc42b",
+      "wellFormed": true,
+      "showHidden": "a<U+E0041><U+E0042>b",
+      "inertLine": "a<U+E0041><U+E0042>b",
+      "inertPlain": "a<U+E0041><U+E0042>b"
+    },
+    {
+      "name": "variation-selector",
+      "input": "a\ufe0fb",
+      "wellFormed": true,
+      "showHidden": "a<U+FE0F>b",
+      "inertLine": "a<U+FE0F>b",
+      "inertPlain": "a<U+FE0F>b"
+    },
+    {
+      "name": "soft-hyphen",
+      "input": "a\u00adb",
+      "wellFormed": true,
+      "showHidden": "a<U+00AD>b",
+      "inertLine": "a<U+00AD>b",
+      "inertPlain": "a<U+00AD>b"
+    },
+    {
+      "name": "mongolian-vowel-separator",
+      "input": "a\u180eb",
+      "wellFormed": true,
+      "showHidden": "a<U+180E>b",
+      "inertLine": "a<U+180E>b",
+      "inertPlain": "a<U+180E>b"
+    },
+    {
+      "name": "hangul-filler",
+      "input": "a\u3164b",
+      "wellFormed": true,
+      "showHidden": "a<U+3164>b",
+      "inertLine": "a<U+3164>b",
+      "inertPlain": "a<U+3164>b"
+    },
+    {
+      "name": "interlinear-annotation",
+      "input": "a\ufff9b\ufffac\ufffbd",
+      "wellFormed": true,
+      "showHidden": "a<U+FFF9>b<U+FFFA>c<U+FFFB>d",
+      "inertLine": "a<U+FFF9>b<U+FFFA>c<U+FFFB>d",
+      "inertPlain": "a<U+FFF9>b<U+FFFA>c<U+FFFB>d"
+    },
+    {
+      "name": "lone-high-surrogate",
+      "input": "a\ud800b",
+      "wellFormed": false,
+      "showHidden": "a<U+D800>b",
+      "inertLine": "a<U+D800>b",
+      "inertPlain": "a<U+D800>b"
+    },
+    {
+      "name": "lone-low-surrogate",
+      "input": "a\udc00b",
+      "wellFormed": false,
+      "showHidden": "a<U+DC00>b",
+      "inertLine": "a<U+DC00>b",
+      "inertPlain": "a<U+DC00>b"
+    },
+    {
+      "name": "workflow-command",
+      "input": "::set-output name=x::y",
+      "wellFormed": true,
+      "showHidden": "::set-output name=x::y",
+      "inertLine": "<U+003A>:set-output name=x::y",
+      "inertPlain": "::set-output name=x::y"
+    },
+    {
+      "name": "workflow-command-indented",
+      "input": "  ::error::x",
+      "wellFormed": true,
+      "showHidden": "  ::error::x",
+      "inertLine": "  <U+003A>:error::x",
+      "inertPlain": "  ::error::x"
+    },
+    {
+      "name": "workflow-command-no-break-space",
+      "input": "\u00a0::error::x",
+      "wellFormed": true,
+      "showHidden": "\u00a0::error::x",
+      "inertLine": "\u00a0<U+003A>:error::x",
+      "inertPlain": "\u00a0::error::x"
+    },
+    {
+      "name": "workflow-command-ideographic-space",
+      "input": "\u3000::error::x",
+      "wellFormed": true,
+      "showHidden": "\u3000::error::x",
+      "inertLine": "\u3000<U+003A>:error::x",
+      "inertPlain": "\u3000::error::x"
+    },
+    {
+      "name": "workflow-command-after-tab",
+      "input": "\t::error::x",
+      "wellFormed": true,
+      "showHidden": "<U+0009>::error::x",
+      "inertLine": "<U+0009>::error::x",
+      "inertPlain": "<U+0009>::error::x"
+    },
+    {
+      "name": "legacy-command",
+      "input": "a ##\u005bgroup] b",
+      "wellFormed": true,
+      "showHidden": "a ##\u005bgroup] b",
+      "inertLine": "a ##<U+005B>group] b",
+      "inertPlain": "a ##\u005bgroup] b"
+    },
+    {
+      "name": "mention",
+      "input": "@octocat caf\u00e9@x \u4f60@y",
+      "wellFormed": true,
+      "showHidden": "@octocat caf\u00e9@x \u4f60@y",
+      "inertLine": "@octocat caf\u00e9@x \u4f60@y",
+      "inertPlain": "<U+0040>octocat caf\u00e9<U+0040>x \u4f60<U+0040>y"
+    },
+    {
+      "name": "mention-after-word",
+      "input": "a@b",
+      "wellFormed": true,
+      "showHidden": "a@b",
+      "inertLine": "a@b",
+      "inertPlain": "a@b"
+    },
+    {
+      "name": "reference",
+      "input": "#123 #abc",
+      "wellFormed": true,
+      "showHidden": "#123 #abc",
+      "inertLine": "#123 #abc",
+      "inertPlain": "<U+0023>123 #abc"
+    },
+    {
+      "name": "reference-after-word",
+      "input": "a#1",
+      "wellFormed": true,
+      "showHidden": "a#1",
+      "inertLine": "a#1",
+      "inertPlain": "a<U+0023>1"
+    },
+    {
+      "name": "autolink",
+      "input": "https://example.com/x javascript://x",
+      "wellFormed": true,
+      "showHidden": "https://example.com/x javascript://x",
+      "inertLine": "https://example.com/x javascript://x",
+      "inertPlain": "https<U+003A>//example.com/x javascript<U+003A>//x"
+    },
+    {
+      "name": "html",
+      "input": "<script>alert(1)</script><img src=x onerror=alert(1)>",
+      "wellFormed": true,
+      "showHidden": "<script>alert(1)</script><img src=x onerror=alert(1)>",
+      "inertLine": "<script>alert(1)</script><img src=x onerror=alert(1)>",
+      "inertPlain": "<script>alert(1)</script><img src=x onerror=alert(1)>"
+    },
+    {
+      "name": "markdown-image",
+      "input": "![x](https://example.com/p.png)",
+      "wellFormed": true,
+      "showHidden": "![x](https://example.com/p.png)",
+      "inertLine": "![x](https://example.com/p.png)",
+      "inertPlain": "![x](https<U+003A>//example.com/p.png)"
+    },
+    {
+      "name": "emoji-joiner",
+      "input": "a\ud83d\udc68\u200d\ud83d\udc69b",
+      "wellFormed": true,
+      "showHidden": "a\ud83d\udc68<U+200D>\ud83d\udc69b",
+      "inertLine": "a\ud83d\udc68<U+200D>\ud83d\udc69b",
+      "inertPlain": "a\ud83d\udc68<U+200D>\ud83d\udc69b"
+    },
+    {
+      "name": "right-to-left",
+      "input": "\u05d0\u05d1\u05d2",
+      "wellFormed": true,
+      "showHidden": "\u05d0\u05d1\u05d2",
+      "inertLine": "\u05d0\u05d1\u05d2",
+      "inertPlain": "\u05d0\u05d1\u05d2"
+    },
+    {
+      "name": "combining-mark",
+      "input": "e\u0301",
+      "wellFormed": true,
+      "showHidden": "e\u0301",
+      "inertLine": "e\u0301",
+      "inertPlain": "e\u0301"
+    },
+    {
+      "name": "no-break-space",
+      "input": "a\u00a0b\u3000c",
+      "wellFormed": true,
+      "showHidden": "a\u00a0b\u3000c",
+      "inertLine": "a\u00a0b\u3000c",
+      "inertPlain": "a\u00a0b\u3000c"
+    },
+    {
+      "name": "private-use",
+      "input": "a\ue000b",
+      "wellFormed": true,
+      "showHidden": "a\ue000b",
+      "inertLine": "a\ue000b",
+      "inertPlain": "a\ue000b"
+    },
+    {
+      "name": "cap-exact",
+      "input": "abcdefgh",
+      "wellFormed": true,
+      "max": 8,
+      "showHidden": "abcdefgh",
+      "inertLine": "abcdefgh",
+      "inertPlain": "abcdefgh"
+    },
+    {
+      "name": "cap-over",
+      "input": "abcdefghi",
+      "wellFormed": true,
+      "max": 8,
+      "showHidden": "abcdefghi",
+      "inertLine": "abcdefghi",
+      "inertPlain": "abcdefgh\u2026"
+    },
+    {
+      "name": "cap-pair",
+      "input": "abcdefg\ud83d\ude00h",
+      "wellFormed": true,
+      "max": 8,
+      "showHidden": "abcdefg\ud83d\ude00h",
+      "inertLine": "abcdefg\ud83d\ude00h",
+      "inertPlain": "abcdefg\ud83d\ude00\u2026"
+    },
+    {
+      "name": "cap-hidden",
+      "input": "abcdefg\u202eh",
+      "wellFormed": true,
+      "max": 8,
+      "showHidden": "abcdefg<U+202E>h",
+      "inertLine": "abcdefg<U+202E>h",
+      "inertPlain": "abcdefg<U+202E>\u2026"
+    }
+  ]
+}
