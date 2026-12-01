@@ -105,7 +105,7 @@ The report goes to stdout: the text report on a terminal, the JSON result on a p
 - [Library API](./docs/95-reference/30-library-api.md) *- `createQuorum`, its ports, the events, abort, the errors and every export*
 - [Architecture](./docs/95-reference/40-architecture.md) *- The modules, the dependency rule, the stages of a review, and how the suite runs*
 - [The Action's payload](./docs/95-reference/50-action-payload.md) *- The document quorum-action posts: the commit, the conclusion, the summary and the line comments*
-- [The contract files](./docs/95-reference/60-contracts.md) *- The JSON Schemas of a result, its public view and a config, what they leave to code, and how a release attaches them*
+- [The contract files](./docs/95-reference/60-contracts.md) *- The JSON Schemas of a config, a result and its public view, a progress line and a panel suite, what they leave to code, and how a release attaches them*
 
 ## License
 

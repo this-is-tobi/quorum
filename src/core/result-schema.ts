@@ -19,6 +19,9 @@
  * changes nothing, and refusing it as the config loader does would walk every line again on each resume of a
  * bench run. A repeated key is not looked for: the tree that finds one costs ten times the parse on a line of
  * 16 MiB.
+ *
+ * The parts a review's events share with a result, and the lists they share, are exported, and `event-schema.ts` builds the
+ * events from them, so no shape or list is written twice.
  */
 
 import { z } from 'zod'
@@ -45,16 +48,24 @@ export const EXTRA_BODY_DEPTH = 4
 /** The most values, each object and array counted as one, an `extraBody` entry holds to be written: past it the entry is `REDACTED` whole. */
 export const EXTRA_BODY_VALUES = 64
 
-const count = z.int().min(0)
+/** A whole number from 0, as every count and every duration a result or an event holds; the numbers of a `usage` (`usageSchema`) are from 0 and not whole. */
+export const count = z.int().min(0)
 const amount = z.number().min(0)
-const confidence = z.enum(['high', 'medium', 'low'])
-const profileId = z.string().regex(PROFILE_ID_PATTERN)
+/** How sure a panel is of a kept finding, and the list `Confidence` is. */
+export const confidence = z.enum(['high', 'medium', 'low'])
+/** A profile's id, as a result and an event name it. */
+export const profileId = z.string().regex(PROFILE_ID_PATTERN)
+/** A finding's id: 12 hexadecimal digits, a verdict's `id` and the `findingId` of an event. */
+export const findingId = z.string().regex(/^[0-9a-f]{12}$/)
+/** An HTTP status as a failure states it: an integer from 100 to 599, which `providerFailure` reads and no other. */
+export const httpStatus = z.int().min(100).max(599)
 
 const vote = z.strictObject({
   keep: z.boolean(),
   reasoning: z.string(),
 })
-const voteFailure = z.strictObject({
+/** What a vote failed with (`VoteFailure`): a result's lens vote and the `vote` event hold it. */
+export const voteFailure = z.strictObject({
   kind: z.enum([
     'http',
     'network',
@@ -74,7 +85,7 @@ const voteFailure = z.strictObject({
     'unusable-reply',
     'unknown',
   ]),
-  status: z.int().min(100).max(599).optional(),
+  status: httpStatus.optional(),
   noAnswer: z.enum(NO_ANSWERS).optional(),
 })
 const lensVote = z.strictObject({
@@ -114,6 +125,21 @@ const lineTestCoverage = z.enum([
   'zero',
   'not-measured',
 ])
+/** Why a finding has no related code at all (`RelatedNone`): a result's finding and the `related-code` event hold it. */
+export const relatedNone = z.enum([
+  'no-row',
+  'cited-file',
+  'review-cap',
+  'stopped',
+])
+/** Why a review read no related code though it was asked to (`RelatedStart`'s `off`): the result's meta and the `run:start` event hold it. */
+export const relatedOffReason = z.enum(['diff', 'no-commit-yet'])
+/** What the rules held back from a finding's related code, by kind: a result's record and the `related-code` event hold it. */
+export const relatedHeld = z.strictObject({
+  credential: count,
+  hidden: count,
+  addressed: count,
+})
 /** One excerpt of related code as a result records it: the file, the lines, the kind, the name and the counts, never the code. */
 const relatedExcerpt = z.strictObject({
   file: z.string(),
@@ -140,12 +166,7 @@ const relatedCode = z.strictObject({
     overRoom: count,
     unreadable: count,
   }),
-  none: z.enum([
-    'no-row',
-    'cited-file',
-    'review-cap',
-    'stopped',
-  ]).optional(),
+  none: relatedNone.optional(),
 })
 /** What a review records of its related code: what was read and dropped, summed over its findings, or why it read none (`RelatedCodeMeta`). */
 const relatedCodeMeta = z.discriminatedUnion('status', [
@@ -173,21 +194,17 @@ const relatedCodeMeta = z.discriminatedUnion('status', [
       reviewCap: count,
       stopped: count,
     }),
-    held: z.strictObject({
-      credential: count,
-      hidden: count,
-      addressed: count,
-    }),
+    held: relatedHeld,
   }),
   z.strictObject({
     status: z.literal('off'),
-    reason: z.enum(['diff', 'no-commit-yet']),
+    reason: relatedOffReason,
   }),
 ])
 /** A verdict whose votes are `votes`: one shape for the full result and the public view. */
 function verdictOf<Votes extends z.ZodType>(votes: Votes) {
   return z.strictObject({
-    id: z.string().regex(/^[0-9a-f]{12}$/),
+    id: findingId,
     fingerprint: z.string().regex(FINGERPRINT_PATTERN),
     profile: profileId,
     file: z.string(),
@@ -208,7 +225,8 @@ function verdictOf<Votes extends z.ZodType>(votes: Votes) {
     relatedCode: relatedCode.optional(),
   })
 }
-const providerRef = z.strictObject({
+/** A provider as events and a result's meta name it (`ProviderRef`). */
+export const providerRef = z.strictObject({
   id: z.string(),
   model: z.string(),
 })
@@ -311,8 +329,10 @@ const ruleCounts = z.strictObject({
   listed: count,
   sent: count,
 })
+/** The stages every profile runs through (`StageName`), in this order. */
+export const stageName = z.enum(['research', 'dedup', 'panel'])
 /** How long each stage of a profile took, in whole milliseconds, for the stages that ended. */
-const stages = z.partialRecord(z.enum(['research', 'dedup', 'panel']), count)
+const stages = z.partialRecord(stageName, count)
 /** What a profile's research came to: the counts `ResearchRecord` holds, in the order the core writes them. */
 const researchRecord = z.strictObject({
   parts: count,
@@ -323,12 +343,14 @@ const researchRecord = z.strictObject({
 })
 /** Whether a profile that reads test coverage was sent it: a coverage report was read, or none (`ProfileMeta.testCoverage`). */
 const profileTestCoverage = z.enum(['read', 'none'])
+/** Who reviews for one profile (`ProfileProviders`): its research provider and the provider of each lens, as a result's meta and the `run:start` event hold them. */
+export const profileProviders = z.strictObject({
+  research: providerRef,
+  lenses: z.record(z.string(), providerRef),
+})
 /** What a profile's meta records of a review. The keys of each shape are in the order the core writes them, so a result read back is written as it was. */
 const profileMeta = z.strictObject({
-  providers: z.strictObject({
-    research: providerRef,
-    lenses: z.record(z.string(), providerRef),
-  }),
+  providers: profileProviders,
   policy: thresholds,
   failOn,
   gating: z.boolean(),
@@ -380,7 +402,8 @@ export const gapReason = z.enum([
   'report-partial',
   'issues-capped',
 ])
-const incompleteEntry = z.strictObject({
+/** A gap in a review (`IncompleteEntry`): a result's meta and the `incomplete` event hold it. */
+export const incompleteEntry = z.strictObject({
   profile: profileId,
   reason: gapReason,
   file: z.string().optional(),
@@ -447,7 +470,8 @@ export const flagCode = z.enum([
   'suppression-added',
   'scanner-config-edited',
 ])
-const flag = z.strictObject({
+/** An advisory flag (`Flag`): a result's meta and the `flag` event hold it. */
+export const flag = z.strictObject({
   code: flagCode,
   profile: profileId.optional(),
   file: z.string().optional(),
@@ -544,7 +568,7 @@ const contextReport = z.strictObject({
 })
 
 /** What a review read as policy and as scanner reports: every document it sent, in the order it sent them, and every report it read, in the order it was given. */
-const contextRecord = z.strictObject({
+export const contextRecord = z.strictObject({
   documents: z.array(contextDocument),
   reports: z.array(contextReport),
 })
@@ -553,7 +577,7 @@ const contextRecord = z.strictObject({
  * What a review moved by itself: a provider's id, the setting, what it moved from and to, and the cause, each setting
  * and cause one of the closed lists of `Adaptation`, the ones a later release moves included.
  */
-const adaptation = z.strictObject({
+export const adaptation = z.strictObject({
   provider: z.string(),
   setting: z.enum([
     'thinking',

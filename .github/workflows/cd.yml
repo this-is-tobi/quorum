@@ -183,6 +183,8 @@ jobs:
           bin/release/quorum.schema.json
           bin/release/result.schema.json
           bin/release/public-view.schema.json
+          bin/release/progress.schema.json
+          bin/release/panel-suite.schema.json
 
   npm:
     uses: this-is-tobi/github-workflows/.github/workflows/release-npm.yml@v0

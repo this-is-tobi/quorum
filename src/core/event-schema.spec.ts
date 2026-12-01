@@ -1,0 +1,470 @@
+import { describe, expect, expectTypeOf, it } from 'vitest'
+import type { z } from 'zod'
+import { BUILT_IN_PROFILES } from '../profiles/index.ts'
+import { EVENT_SAMPLES, interrupted, longReview, providerDown, slowResearch, streamedReview, twoProfiles } from '../testing/events.ts'
+import type { Timed } from '../testing/events.ts'
+import { memoryReader } from '../testing/related.ts'
+import { MAX_MODEL } from './verify.ts'
+import { cliLineSchema, eventSchema, progressLineSchema } from './event-schema.ts'
+import type { CompletionRequest, Provider, QuorumPorts } from './ports.ts'
+import { createQuorum } from './quorum.ts'
+import type { Profile, QuorumEvent, ReviewSource } from './types.ts'
+
+/** `T` with no `readonly` at any depth, its optional fields still optional and its tuples tuples: the shape a JSON parse gives. */
+type Mutable<T> = T extends readonly unknown[]
+  ? { -readonly [Key in keyof T]: Mutable<T[Key]> }
+  : T extends object
+    ? { -readonly [Key in keyof T]: Mutable<T[Key]> }
+    : T
+
+/** What a JSON line holds once read back: the data a sink's consumer reads. */
+const wire = (event: unknown): unknown => JSON.parse(JSON.stringify(event))
+
+/** The event of `type` in the samples, as a value a test may change. */
+function sample<Type extends QuorumEvent['type']>(type: Type): Record<string, unknown> {
+  return wire(EVENT_SAMPLES[type]) as Record<string, unknown>
+}
+
+/** The messages of the issues `value` is refused with, with the path of each. */
+function issuesOf(value: unknown): string[] {
+  const parsed = eventSchema.safeParse(value)
+  return parsed.success
+    ? []
+    : parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.code}`)
+}
+
+/** The identifiers an event names that hold a pattern, each with a value that breaks it: a profile's id and a finding's. */
+const IDENTIFIERS = [
+  ['profile', 'Security'],
+  ['findingId', '0123'],
+] as const
+
+/** The record or the object at the dotted `path` of `event`. */
+function at(event: Record<string, unknown>, path: string): Record<string, unknown> {
+  return path === ''
+    ? event
+    : path.split('.').reduce<Record<string, unknown>>((object, key) => object[key] as Record<string, unknown>, event)
+}
+
+/** A change of an event that breaks the value at the dotted `path` of it. */
+function breakValue(path: string, broken: unknown) {
+  return (event: Record<string, unknown>): void => {
+    const keys = path.split('.')
+    const last = keys.pop() as string
+    at(event, keys.join('.'))[last] = broken
+  }
+}
+
+/** A change of an event that moves the entry `from` of the record at `path` under the key `Security`, which is no profile's id. */
+function breakKey(path: string, from: string) {
+  return (event: Record<string, unknown>): void => {
+    const record = at(event, path)
+    record.Security = record[from]
+    Reflect.deleteProperty(record, from)
+  }
+}
+
+/** What each event's identifiers are refused with: the event's type, the field, the issue it makes, and the change that breaks it. */
+type Break = readonly [type: QuorumEvent['type'], field: string, issue: string, forge: (event: Record<string, unknown>) => void]
+
+/** A change of a call's sample that makes it a lens's vote on the finding `finding`: the samples are research calls, which name no finding. */
+function voteOn(finding: string) {
+  return (event: Record<string, unknown>): void => {
+    event.role = 'vote'
+    event.lens = 'reachability'
+    event.finding = finding
+    Reflect.deleteProperty(event, 'part')
+  }
+}
+
+const BROKEN: readonly Break[] = [
+  ...Object.values(EVENT_SAMPLES).flatMap(event => IDENTIFIERS.filter(([key]) => key in event).map(([key, broken]): Break => [
+    event.type,
+    key,
+    `${key}: invalid_format`,
+    breakValue(key, broken),
+  ])),
+  // A vote's call names its finding by the id a verdict holds: the IDENTIFIERS above never reach it, as the samples are research calls.
+  ...(['call:start', 'call'] as const).map((type): Break => [
+    type,
+    'vote finding',
+    'finding: invalid_format',
+    voteOn('0123'),
+  ]),
+  [
+    'run:start',
+    'relatedCode.commit',
+    'relatedCode.commit: invalid_format',
+    breakValue('relatedCode.commit', 'abc'),
+  ],
+  [
+    'run:start',
+    'profiles',
+    'profiles.0: invalid_format',
+    breakValue('profiles', ['Security']),
+  ],
+  [
+    'run:start',
+    'providers key',
+    'providers.Security: invalid_key',
+    breakKey('providers', 'security'),
+  ],
+  [
+    'run:start',
+    'relatedCode.lenses key',
+    'relatedCode.lenses.Security: invalid_key',
+    breakKey('relatedCode.lenses', 'security'),
+  ],
+  [
+    'context',
+    'rules key',
+    'rules.Security: invalid_key',
+    breakKey('rules', 'security'),
+  ],
+]
+
+describe('eventSchema', () => {
+  it('reads exactly the events the core sends, so an event the core adds, drops or retypes fails the typecheck', () => {
+    expectTypeOf<z.output<typeof eventSchema>>().toEqualTypeOf<Mutable<QuorumEvent>>()
+  })
+
+  it.each<[string, Timed[]]>([
+    [
+      'longReview',
+      longReview(),
+    ],
+    [
+      'streamedReview',
+      streamedReview(),
+    ],
+    [
+      'interrupted',
+      interrupted(),
+    ],
+    [
+      'twoProfiles',
+      twoProfiles(),
+    ],
+    [
+      'slowResearch(3)',
+      slowResearch(3),
+    ],
+    [
+      'providerDown',
+      providerDown(),
+    ],
+  ])('reads every event of the recorded review %s', (_name, review) => {
+    expect(review.length).toBeGreaterThan(0)
+    for (const { event } of review) {
+      const sent = wire(event)
+      expect(eventSchema.parse(sent)).toEqual(sent)
+    }
+  })
+
+  it.each(Object.values(EVENT_SAMPLES).map(event => [event.type, event] as const))('reads a %s event, and refuses it with an unknown key', (_type, event) => {
+    const sent = wire(event)
+    expect(eventSchema.parse(sent)).toEqual(sent)
+    expect(issuesOf({ ...(sent as object), extra: 1 })).toEqual([': unrecognized_keys'])
+  })
+
+  it.each(BROKEN)('refuses a %s event whose %s breaks its pattern', (type, _name, issue, forge) => {
+    const event = sample(type)
+    forge(event)
+    expect(issuesOf(event)).toEqual([issue])
+  })
+
+  it.each(['call:start', 'call'] as const)('reads a vote %s event that names its finding by a verdict\'s id', (type) => {
+    const event = sample(type)
+    voteOn('0123456789ab')(event)
+    expect(issuesOf(event)).toEqual([])
+  })
+
+  it('holds one sample of each of the 25 types, each of the type it is named by', () => {
+    expect(Object.keys(EVENT_SAMPLES)).toHaveLength(25)
+    expect(Object.entries(EVENT_SAMPLES).every(([type, event]) => event.type === type)).toBe(true)
+  })
+
+  it('refuses an unknown type, an unknown key, and a count that is no whole number', () => {
+    expect(issuesOf({ type: 'run:paused' })).toEqual(['type: invalid_union'])
+    expect(issuesOf({})).toEqual(['type: invalid_union'])
+    expect(issuesOf({
+      ...sample('run:end'),
+      kept: 1.5,
+    })).toEqual(['kept: invalid_type'])
+    expect(issuesOf({
+      ...sample('run:end'),
+      kept: -1,
+    })).toEqual(['kept: too_small'])
+    expect(issuesOf({
+      ...sample('run:end'),
+      durationMs: 0.5,
+    })).toEqual(['durationMs: invalid_type'])
+    expect(issuesOf({
+      ...sample('run:end'),
+      discarded: '0',
+    })).toEqual(['discarded: invalid_type'])
+    expect(issuesOf({
+      ...sample('stage:end'),
+      count: Number.NaN,
+    })).toEqual(['count: invalid_type'])
+    expect(issuesOf({
+      ...sample('call:progress'),
+      outputTokens: Infinity,
+    })).toEqual(['outputTokens: invalid_type'])
+    // A key the core does not send is refused at every depth, in a provider's ref as in a position.
+    const start = sample('run:start') as { providers: { security: { research: object } } }
+    start.providers.security.research = { id: 'local', model: 'local-model', host: 'x' }
+    expect(issuesOf(start)).toEqual(['providers.security.research: unrecognized_keys'])
+    const called = sample('call:start') as { part: { piece: object } }
+    called.part.piece = { index: 1, count: 2, extra: 1 }
+    expect(issuesOf(called)).toEqual(['part.piece: unrecognized_keys'])
+  })
+
+  it('refuses a value outside the closed lists of an event', () => {
+    for (const forged of [
+      {
+        ...sample('stage:start'),
+        stage: 'finish',
+      },
+      {
+        ...sample('call:start'),
+        role: 'judge',
+      },
+      {
+        ...sample('call:progress'),
+        signal: 'idle',
+      },
+      {
+        ...sample('verdict'),
+        status: 'withdrawn',
+      },
+      {
+        ...sample('verdict'),
+        confidence: 'certain',
+      },
+      {
+        ...sample('part'),
+        outcome: 'lost',
+      },
+      // A piece that was read is not one of the unread, which count by the outcome that lost them.
+      {
+        ...sample('part'),
+        pieces: {
+          count: 2,
+          read: 1,
+          unread: { reviewed: 1 },
+        },
+      },
+      {
+        ...sample('provider-down'),
+        kind: 'unknown',
+      },
+      {
+        ...sample('reply-lacked'),
+        noAnswer: 'nothing',
+      },
+      {
+        ...sample('run:stopping'),
+        cause: 'crash',
+      },
+      {
+        ...sample('concurrency'),
+        cause: 'doubled',
+      },
+      {
+        ...sample('finding:invalid'),
+        cause: 'late',
+      },
+      {
+        ...sample('related-code'),
+        none: 'unread',
+      },
+    ]) expect(eventSchema.safeParse(forged).success, JSON.stringify(forged)).toBe(false)
+  })
+
+  it('reads a failed call\'s failure as a provider failure or an unreadable reply, and no mixture of the two', () => {
+    const called = sample('call')
+    for (const failure of [
+      { kind: 'unusable-reply' },
+      { kind: 'http', status: 429, exhausted: true },
+      { kind: 'timeout', stalledMs: 120_000, ceilingMs: 600_000 },
+      { kind: 'network', cutAfterMs: 60_000 },
+      { kind: 'http', status: 400, refused: 'stream' },
+    ]) expect(eventSchema.safeParse({ ...called, ok: false, failure }).success, JSON.stringify(failure)).toBe(true)
+    for (const failure of [
+      { kind: 'unusable-reply', status: 500 },
+      { kind: 'token-cap' },
+      { kind: 'http', status: 503, extra: 1 },
+      { kind: 'http', status: 99 },
+      { kind: 'http', status: 600 },
+      { kind: 'http', refused: 'tools' },
+    ]) expect(eventSchema.safeParse({ ...called, ok: false, failure }).success, JSON.stringify(failure)).toBe(false)
+    // A part's failure is a provider failure alone: a reply it could not read is the stage's word, not the part's.
+    const part = sample('part')
+    expect(eventSchema.safeParse({
+      ...part,
+      failure: { kind: 'unusable-reply' },
+    }).success).toBe(false)
+  })
+
+  it('holds the served model of a call to the cap the core cuts it at', () => {
+    const called = sample('call')
+    expect(eventSchema.safeParse({
+      ...called,
+      model: 'm'.repeat(MAX_MODEL),
+    }).success).toBe(true)
+    expect(issuesOf({
+      ...called,
+      model: 'm'.repeat(MAX_MODEL + 1),
+    })).toEqual(['model: too_big'])
+  })
+})
+
+describe('cliLineSchema and progressLineSchema', () => {
+  const LINE = { type: 'cli:line', level: 'notice', text: 'a line' }
+
+  it('reads a line of the CLI, strict, and the levels the CLI writes alone', () => {
+    expect(cliLineSchema.parse(LINE)).toEqual(LINE)
+    expect(cliLineSchema.safeParse({ ...LINE, level: 'debug' }).success).toBe(false)
+    expect(cliLineSchema.safeParse({ ...LINE, extra: 1 }).success).toBe(false)
+    expect(cliLineSchema.safeParse({ type: 'cli:line', level: 'notice' }).success).toBe(false)
+    expect(cliLineSchema.safeParse({ ...LINE, text: 1 }).success).toBe(false)
+  })
+
+  it('reads an event or a line of the CLI, and nothing else', () => {
+    expect(progressLineSchema.parse(LINE)).toEqual(LINE)
+    for (const event of Object.values(EVENT_SAMPLES)) expect(progressLineSchema.safeParse(wire(event)).success, event.type).toBe(true)
+    expect(progressLineSchema.safeParse({ type: 'cli:status' }).success).toBe(false)
+    expect(progressLineSchema.safeParse({ ...LINE, level: 'debug' }).success).toBe(false)
+    expect(progressLineSchema.safeParse('{}').success).toBe(false)
+    expect(progressLineSchema.safeParse(null).success).toBe(false)
+  })
+})
+
+const RANGE: ReviewSource = {
+  kind: 'range',
+  base: 'a'.repeat(40),
+  mergeBase: 'c'.repeat(40),
+  head: 'b'.repeat(40),
+  objectFormat: 'sha1',
+}
+
+const ADDED = '  const data = await readFile(safeJoin(uploads, name))'
+
+/** A diff of two files: the one the finding cites, and one beside it. */
+const DIFF = [
+  'diff --git a/src/api/files.ts b/src/api/files.ts',
+  '--- a/src/api/files.ts',
+  '+++ b/src/api/files.ts',
+  '@@ -40,3 +40,4 @@',
+  ' async function serve(request) {',
+  '   const uploads = config.uploads',
+  `+${ADDED}`,
+  '   return respond(data)',
+  'diff --git a/src/api/limits.ts b/src/api/limits.ts',
+  '--- a/src/api/limits.ts',
+  '+++ b/src/api/limits.ts',
+  '@@ -1,1 +1,2 @@',
+  ' export const LIMIT = 10',
+  '+export const WINDOW = 60',
+].join('\n')
+
+const lines = (...rows: readonly string[]): string => `${rows.join('\n')}\n`
+
+/** What the repository holds at the merge base, besides the changed files: the definition of `safeJoin`, and the caller of `serve`. */
+const FILES: Readonly<Record<string, string>> = {
+  'src/lib/paths.ts': lines(
+    'export function safeJoin(base: string, name: string): string {',
+    '  const full = resolve(base, name)',
+    '  return full',
+    '}',
+  ),
+  'src/api/routes.ts': lines(
+    'export function register(app: App): void {',
+    '  app.get(\'/files\', (request) => {',
+    '    return serve(request)',
+    '  })',
+    '}',
+  ),
+  'src/api/files.ts': lines(
+    ...Array.from<string, string>({ length: 39 }, (_, at) => `const base${at} = ${at}`),
+    'async function serve(request) {',
+    '  const uploads = config.uploads',
+    '  return respond(data)',
+  ),
+}
+
+/** A provider that answers every request with `answer`'s text. */
+function fake(id: string, answer: (request: CompletionRequest) => string): Provider {
+  return {
+    id,
+    model: `${id}-model`,
+    complete: async request => ({
+      text: answer(request),
+      model: `${id}-model`,
+    }),
+  }
+}
+
+/** The finder's finding for a profile: one that lists review rules cites the first. */
+function found(profile: Profile): string {
+  return JSON.stringify({
+    findings: [
+      {
+        file: 'src/api/files.ts',
+        line: 42,
+        category: 'CWE-22',
+        quote: ADDED.trim(),
+        summary: 'the name reaches the file system unchecked',
+        ...profile.rules === undefined || profile.rules.length === 0
+          ? {}
+          : { rule: profile.rules[0].id },
+      },
+    ],
+  })
+}
+
+describe('a fake review', () => {
+  it('reads every event a fake review of the four built-in profiles sends, related code on', async () => {
+    const profiles = BUILT_IN_PROFILES.map(({ profile }) => profile)
+    expect(profiles).toHaveLength(4)
+    const events: QuorumEvent[] = []
+    const ports: QuorumPorts = {
+      profiles: Object.fromEntries(profiles.map(profile => [
+        profile.id,
+        {
+          research: fake(`${profile.id}-research`, () => found(profile)),
+          voters: Object.fromEntries(profile.lenses.map(lens => [
+            lens.id,
+            fake(`${profile.id}-${lens.id}`, () => JSON.stringify({ keep: true, reasoning: 'it holds' })),
+          ])),
+        },
+      ])),
+      events: event => events.push(event),
+    }
+    const quorum = createQuorum({ profiles }, ports)
+    await quorum.review({ diff: DIFF, source: RANGE }, {
+      relatedCode: memoryReader(FILES, 'c'.repeat(40)),
+    })
+
+    const types = new Set(events.map(event => event.type))
+    for (const type of [
+      'run:start',
+      'stage:start',
+      'call:start',
+      'call',
+      'related-code',
+      'vote',
+      'verdict',
+      'stage:end',
+      'run:end',
+    ] as const) expect(types.has(type), type).toBe(true)
+    const started = events.find(event => event.type === 'run:start')
+    expect(started?.type === 'run:start' && started.relatedCode?.status).toBe('on')
+    for (const event of events) {
+      const sent = wire(event)
+      expect(eventSchema.parse(sent), event.type).toEqual(sent)
+      expect(JSON.stringify(eventSchema.parse(sent)), event.type).toBe(JSON.stringify(sent))
+    }
+  })
+})

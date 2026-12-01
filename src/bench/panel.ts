@@ -205,7 +205,7 @@ const caseSchema = z.strictObject({
   if (!entry.label && entry.labelSource === 'advisory') flag(['labelSource'], 'is advisory, which names a true finding: a false case\'s is hand')
 })
 
-const panelSuiteSchema = z.strictObject({
+export const panelSuiteSchema = z.strictObject({
   name: idSchema,
   kind: z.literal('panel'),
   trials: z.int().min(1).max(MAX_TRIALS).optional(),

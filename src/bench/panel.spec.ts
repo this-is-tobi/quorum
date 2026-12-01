@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseYaml } from '../config/load.ts'
 import { ConfigError } from '../core/errors.ts'
 import type { ProfileBudgets } from '../core/budgets.ts'
 import type { Estimate, Quorum, ReviewSource } from '../core/types.ts'
 import { GitError } from '../git/run.ts'
 import { PANEL_SUITE, PATCHES, SUITE, writePanelSuite, writeSuite } from '../testing/bench.ts'
-import { ARM_WORDS, ARMS, CaseMissingError, checkPanelCases, cloneDirectory, clonePlace, fetchesOf, givenOf, loadBenchSuite } from './panel.ts'
+import { ARM_WORDS, ARMS, CaseMissingError, checkPanelCases, cloneDirectory, clonePlace, fetchesOf, givenOf, loadBenchSuite, panelSuiteSchema } from './panel.ts'
 import type { CaseChange, CaseReader, MissingCase, PanelCase, PanelConfiguration, PanelSuite } from './panel.ts'
 import { loadSuite } from './suite.ts'
 
@@ -406,6 +407,23 @@ describe('loadBenchSuite', () => {
   ])('refuses a panel suite whose %s', async (_name, change, path, message) => {
     writePanelSuite(directory, change(PANEL_SUITE))
     expect(await refused()).toEqual([`${FILE}: ${path}: ${message}`])
+  })
+
+  it('exports the schema the loader reads a suite.yaml with', async () => {
+    const read = parseYaml(readFileSync(new URL('../../bench/findings/suite.yaml', import.meta.url), 'utf8'))
+    expect('value' in read).toBe(true)
+    const data = 'value' in read
+      ? read.value
+      : undefined
+    const parsed = panelSuiteSchema.safeParse(data)
+    expect(parsed.success).toBe(true)
+    expect(panelSuiteSchema.safeParse(PANEL_SUITE).success).toBe(true)
+    // The loader's refusal of an unknown key of a case is the schema's.
+    const forged = setCase(0, { extra: 1 })(PANEL_SUITE)
+    const issues = panelSuiteSchema.safeParse(forged).error?.issues ?? []
+    expect(issues.map(({ code, path }) => `${path.join('.')}: ${code}`)).toEqual(['cases.0: unrecognized_keys'])
+    writePanelSuite(directory, forged)
+    expect(await refused()).toEqual([`${FILE}: cases.0.extra: is not a known field`])
   })
 
   it('refuses a panel suite with a refutation of 17 locations, and one that holds none', async () => {

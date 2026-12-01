@@ -62,6 +62,9 @@ function researchUsage(index: number): Usage {
 
 const total = ({ inputTokens, outputTokens }: Usage): number => inputTokens + outputTokens
 
+/** The id of the `finding`th finding of a panel: 12 hexadecimal digits, as a finding's id is. */
+const findingIdOf = (finding: number): string => finding.toString(16).padStart(12, '0')
+
 /** The listing order of events that arrive together: a call's end, then its retry, then a start. */
 const ENDS = 0
 const RETRIES = 1
@@ -260,7 +263,7 @@ function runPanel(profile: string, from: number, firstCall: number, entries: Ent
       const ms = 85_000 + (call % 4) * 5000
       const end = start + ms
       free[lane] = end
-      const id = `finding-${finding}`
+      const id = findingIdOf(finding)
       const number = call++
       entries.push({
         at: start,
@@ -318,7 +321,7 @@ function runPanel(profile: string, from: number, firstCall: number, entries: Ent
       event: {
         type: 'verdict',
         profile,
-        findingId: `finding-${finding}`,
+        findingId: findingIdOf(finding),
         keptVotes: finding <= 4
           ? 3
           : 0,
@@ -819,6 +822,265 @@ export function providerDown(): Timed[] {
     durationMs: end,
   })
   return ordered(entries)
+}
+
+/**
+ * One small, valid event of each type, within every cap the core holds events to, with neutral providers and no real model, host or
+ * key: what the schema of the events is read and published against. The compiler asks for a sample of any type the core adds.
+ */
+export const EVENT_SAMPLES: { readonly [Type in QuorumEvent['type']]: Extract<QuorumEvent, { type: Type }> } = {
+  'run:start': {
+    type: 'run:start',
+    profiles: ['security'],
+    providers: {
+      security: {
+        research: { id: 'research', model: 'research-model' },
+        lenses: {
+          reachability: { id: 'local', model: 'local-model' },
+        },
+      },
+    },
+    relatedCode: {
+      status: 'on',
+      commit: 'c'.repeat(40),
+      basis: 'merge-base',
+      lenses: {
+        security: ['reachability'],
+      },
+    },
+  },
+  'left-out': {
+    type: 'left-out',
+    files: [
+      { file: 'dist/app.js', reason: 'excluded' },
+    ],
+  },
+  context: {
+    type: 'context',
+    context: {
+      documents: [
+        {
+          profile: 'security',
+          kind: 'guidelines',
+          origin: 'profile',
+          status: 'read',
+          bytes: 120,
+          removed: { characters: 0, comments: 0, entities: 0 },
+        },
+      ],
+      reports: [],
+    },
+    rules: {
+      security: { listed: 2, sent: 2 },
+    },
+  },
+  flag: {
+    type: 'flag',
+    flag: {
+      code: 'hidden-characters',
+      file: 'src/api.ts',
+      line: 3,
+      detail: 'one hidden character, U+202E',
+    },
+  },
+  'stage:start': {
+    type: 'stage:start',
+    profile: 'security',
+    stage: 'research',
+    parts: 2,
+  },
+  'stage:end': {
+    type: 'stage:end',
+    profile: 'security',
+    stage: 'research',
+    durationMs: 1200,
+    count: 3,
+  },
+  'call:start': {
+    type: 'call:start',
+    call: 1,
+    profile: 'security',
+    role: 'research',
+    provider: { id: 'research', model: 'research-model' },
+    part: {
+      index: 1,
+      count: 2,
+      piece: { index: 1, count: 2 },
+    },
+    reserved: 12_000,
+    timeoutMs: 600_000,
+    stream: true,
+  },
+  'call:progress': {
+    type: 'call:progress',
+    call: 1,
+    outputTokens: 420,
+    signal: 'tokens',
+  },
+  'call:retry': {
+    type: 'call:retry',
+    call: 1,
+    attempt: 1,
+    retries: 2,
+    failure: { kind: 'http', status: 503 },
+    attemptMs: 900,
+    waitMs: 2000,
+  },
+  call: {
+    type: 'call',
+    call: 1,
+    profile: 'security',
+    role: 'research',
+    provider: { id: 'research', model: 'research-model' },
+    part: { index: 1, count: 2 },
+    durationMs: 1800,
+    ok: true,
+    attempts: 2,
+    usage: { inputTokens: 8000, outputTokens: 400, costUsd: 0.01 },
+    spent: 8400,
+    listed: 2,
+    reasoning: false,
+    firstTokenMs: 700,
+    longestSilenceMs: 1100,
+    ceilingMs: 600_000,
+    model: 'research-model',
+  },
+  'provider-down': {
+    type: 'provider-down',
+    provider: 'local',
+    kind: 'http',
+    status: 429,
+    calls: 1,
+    exhausted: true,
+  },
+  'reply-lacked': {
+    type: 'reply-lacked',
+    provider: 'local',
+    kind: 'truncated',
+    noAnswer: 'thinking',
+    limit: 4096,
+    outputTokens: 1200,
+    inputTokens: 9000,
+    window: 8192,
+  },
+  recovered: {
+    type: 'recovered',
+    profile: 'security',
+    part: 1,
+    parts: 2,
+    noAnswer: 'reply',
+    limit: 16_000,
+    thinkingLowered: false,
+    pieces: 2,
+    read: 2,
+    unreadHunks: 0,
+    unreadFiles: 0,
+  },
+  cut: {
+    type: 'cut',
+    provider: 'local',
+    afterMs: 60_000,
+    holds: 3000,
+    lowered: true,
+  },
+  concurrency: {
+    type: 'concurrency',
+    provider: { id: 'local', model: 'local-model' },
+    limit: 2,
+    cause: 'cut',
+    from: 4,
+    waitMs: 1000,
+    failure: { kind: 'http', status: 429 },
+  },
+  adapted: {
+    type: 'adapted',
+    adaptation: {
+      provider: 'local',
+      setting: 'thinking',
+      from: 'high',
+      to: 'low',
+      cause: 'cut-off-thinking',
+    },
+  },
+  'stored-refused': {
+    type: 'stored-refused',
+    provider: 'local',
+    role: 'vote',
+  },
+  'finding:invalid': {
+    type: 'finding:invalid',
+    profile: 'security',
+    reason: 'cited a rule that is no rule of the profile',
+    cause: 'rule',
+  },
+  incomplete: {
+    type: 'incomplete',
+    entry: {
+      profile: 'security',
+      reason: 'research-failed',
+      file: 'src/api.ts',
+      detail: '1 of 2 research parts failed',
+    },
+  },
+  part: {
+    type: 'part',
+    profile: 'security',
+    part: { index: 1, count: 2 },
+    outcome: 'research-failed',
+    durationMs: 2500,
+    spent: 9000,
+    listed: 1,
+    failure: { kind: 'timeout', stalledMs: 120_000 },
+    pieces: {
+      count: 2,
+      read: 1,
+      unread: { 'research-failed': 1 },
+    },
+  },
+  'run:stopping': {
+    type: 'run:stopping',
+    cause: 'interrupt',
+    inFlight: 3,
+    graceMs: 5000,
+  },
+  'related-code': {
+    type: 'related-code',
+    profile: 'security',
+    findingId: '0123456789ab',
+    file: 'src/api/files.ts',
+    line: 42,
+    excerpts: 2,
+    bytes: 900,
+    commentLines: 3,
+    held: { credential: 0, hidden: 0, addressed: 0 },
+    durationMs: 12,
+  },
+  vote: {
+    type: 'vote',
+    profile: 'security',
+    findingId: '0123456789ab',
+    lens: 'reachability',
+    keep: null,
+    error: 'the call failed',
+    failure: { kind: 'http', status: 503 },
+  },
+  verdict: {
+    type: 'verdict',
+    profile: 'security',
+    findingId: '0123456789ab',
+    keptVotes: 2,
+    totalVotes: 3,
+    confidence: 'medium',
+    status: 'kept',
+  },
+  'run:end': {
+    type: 'run:end',
+    kept: 1,
+    discarded: 0,
+    unreviewed: 0,
+    incomplete: 0,
+    durationMs: 4200,
+  },
 }
 
 /** The state after the events of `events` that arrived at or before `until`, each folded at its own time, from `facts`. */
