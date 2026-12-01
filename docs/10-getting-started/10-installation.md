@@ -40,7 +40,7 @@ Each version that this repository's CD publishes, from 0.2.0 on, carries npm's p
 
 ## A release binary
 
-Each [release](https://github.com/this-is-tobi/quorum/releases) carries a binary for each platform it supports, `quorum-linux-x64`, `quorum-linux-arm64`, `quorum-darwin-x64` and `quorum-darwin-arm64` (`darwin` is macOS, and `uname -m` prints `x86_64` for `x64` and `arm64` or `aarch64` for `arm64`), and a `SHA256SUMS` file that lists their checksums. Download the binary for your system with the checksums, replacing `<version>` with the release's version and `<target>` with your platform, `linux-x64` for example:
+Each [release](https://github.com/this-is-tobi/quorum/releases) carries a binary for each platform it supports, `quorum-linux-x64`, `quorum-linux-arm64`, `quorum-darwin-x64` and `quorum-darwin-arm64` (`darwin` is macOS, and `uname -m` prints `x86_64` for `x64` and `arm64` or `aarch64` for `arm64`), the JSON Schemas and other data files of `schema/` that [the contract files](../95-reference/60-contracts.md) lists, and a `SHA256SUMS` file that lists the checksums of the binaries and of those files. Download the binary for your system with the checksums, replacing `<version>` with the release's version and `<target>` with your platform, `linux-x64` for example:
 
 ```bash
 gh release download v<version> --repo this-is-tobi/quorum --pattern 'quorum-<target>' --pattern SHA256SUMS
@@ -65,7 +65,7 @@ On macOS, with its `shasum`:
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-Both print `quorum-<target>: OK`. `--ignore-missing` leaves out the three binaries you did not download, which the check would report as missing. The checksums come from the same release as the binary, so they catch a damaged or incomplete download but not a file that was swapped along with them. The build provenance attestation of each binary does: it is a signed record that GitHub Actions in this repository built that file, and `gh attestation verify` checks the file against it:
+Both print `quorum-<target>: OK`. `--ignore-missing` leaves out the binaries and the contract files you did not download, which the check would report as missing. The checksums come from the same release as the binary, so they catch a damaged or incomplete download but not a file that was swapped along with them. The build provenance attestation of each binary does, and of each contract file too: it is a signed record that GitHub Actions in this repository built that file, and `gh attestation verify` checks the file against it:
 
 ```bash
 gh attestation verify quorum-<target> --repo this-is-tobi/quorum
@@ -145,7 +145,7 @@ install -m 0755 ./bin/quorum /usr/local/bin/quorum
 
 `bun run compile` writes `./bin/quorum`: one executable with the Bun runtime inside, for the system you build it on, which runs without Bun and without the clone. The second line copies it onto your `$PATH` (with `sudo` where `/usr/local/bin` is not yours; any directory on your `$PATH` will do).
 
-`bun run compile:release` builds the four binaries of a release instead, whatever system you run it on, and writes them with their `SHA256SUMS` to `bin/release/`. Bun downloads the runtimes of the other platforms the first time.
+`bun run compile:release` builds the four binaries of a release instead, whatever system you run it on, copies the contract files beside them, and writes their `SHA256SUMS` to `bin/release/`. Bun downloads the runtimes of the other platforms the first time.
 
 The binary reads no `.env` and no `bunfig.toml` from the directory it runs in, which a Bun-compiled binary does by default. Bun itself reads both from its working directory, so `bun run start` reads the clone's own, a `bunfig.toml` can name code to run before quorum starts, and a `.env` can set any `QUORUM_*` variable, `QUORUM_CONFIG` included, which names the config file quorum reads. In a directory you do not control, such as a pull request's checkout, run the binary, or the npm package's `quorum`, which runs on Node: [Nothing read from the working directory](../30-security/10-threat-model.md#nothing-read-from-the-working-directory).
 

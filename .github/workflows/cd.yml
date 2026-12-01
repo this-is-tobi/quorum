@@ -32,9 +32,10 @@ jobs:
         [ -n "$version" ] || { echo "::error::No Bun version is pinned in mise.toml"; exit 1; }
         echo "BUN_VERSION=$version" >> "$GITHUB_OUTPUT"
 
-  # The four binaries and their checksums are built on every push, before the release, so that the release
-  # job can attach them to the release it creates, from the commit it tags. They are the only thing in
-  # bin/release/, flat: release-app uploads every file of the artifact as a release asset.
+  # The four binaries, the contract files of schema/ copied beside them, and the checksums of all of them are
+  # made on every push, before the release, so that the release job can attach them to the release it
+  # creates, from the commit it tags. They are the only things in bin/release/, flat: release-app uploads
+  # every file of the artifact as a release asset.
   build-binaries:
     runs-on: ubuntu-latest
     needs:
@@ -153,8 +154,8 @@ jobs:
 
         echo "The release is tagged on this run's commit, $GITHUB_SHA"
 
-  # Build provenance for each binary the release carries, verifiable with `gh attestation verify`.
-  # SHA256SUMS is a list of digests, not a program, and is not attested.
+  # Build provenance for each binary and each contract file the release carries, verifiable with `gh
+  # attestation verify`. SHA256SUMS is a list of digests, not a program, and is not attested.
   attest-binaries:
     runs-on: ubuntu-latest
     if: ${{ needs.release.outputs.release-created == 'true' }}
@@ -165,13 +166,13 @@ jobs:
       id-token: write # asks for the signing certificate of the attestation
       attestations: write # stores the attestation
     steps:
-    - name: Download the binaries
+    - name: Download the binaries and the contract files
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: quorum-binaries
         path: bin/release
 
-    - name: Attest the build provenance of the binaries
+    - name: Attest the build provenance of the binaries and the contract files
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
         subject-path: |
@@ -179,6 +180,9 @@ jobs:
           bin/release/quorum-linux-arm64
           bin/release/quorum-darwin-x64
           bin/release/quorum-darwin-arm64
+          bin/release/quorum.schema.json
+          bin/release/result.schema.json
+          bin/release/public-view.schema.json
 
   npm:
     uses: this-is-tobi/github-workflows/.github/workflows/release-npm.yml@v0

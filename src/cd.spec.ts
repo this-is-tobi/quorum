@@ -65,6 +65,12 @@ const BINARIES = [
   'quorum-darwin-x64',
   'quorum-darwin-arm64',
 ]
+// The files of schema/ a release attaches, in the order of the table of scripts/contracts.ts: nothing under src/ imports scripts/.
+const CONTRACTS = [
+  'quorum.schema.json',
+  'result.schema.json',
+  'public-view.schema.json',
+]
 const CATALOG = 'this-is-tobi/github-workflows/.github/workflows'
 
 describe('the triggers', () => {
@@ -180,9 +186,12 @@ describe('the binaries', () => {
     expect(job('release').with?.RELEASE_ARTIFACT_NAMES).toBe(ARTIFACT)
   })
 
-  it('get a build provenance attestation each, from the artifact the release attached, and the checksums do not', () => {
+  it('get a build provenance attestation each, the contract files with them, from the artifact the release attached, and the checksums do not', () => {
     expect(step('attest-binaries', 'actions/download-artifact').with).toMatchObject({ name: ARTIFACT, path: DIR })
-    expect(list(step('attest-binaries', 'actions/attest-build-provenance').with?.['subject-path'])).toEqual(BINARIES.map(name => `${DIR}/${name}`))
+    expect(list(step('attest-binaries', 'actions/attest-build-provenance').with?.['subject-path'])).toEqual([
+      ...BINARIES,
+      ...CONTRACTS,
+    ].map(name => `${DIR}/${name}`))
   })
 })
 
