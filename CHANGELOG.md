@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.18.0](https://github.com/this-is-tobi/quorum/compare/v0.17.0...v0.18.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* every verdict holds function, the name of the function around its cited row when the rules find one, in the full result and the public view, which a reader that refuses an unknown key in a verdict meets. No request, store key, fingerprint or report changes.
+* a panel report.json holds relatedRules, each configuration's relatedCode, each case's on scores and each paired line's subset, which a strict reader of it meets.
+* a panel run judges a third arm, on, which results.jsonl and report.json hold, with its rows; a strict reader of a panel run's files meets the new value.
+* with relatedCode on, the settings record holds relatedCode at the top and on each lens that asks, which a strict reader of meta.settings meets; with it off the record is as before.
+* with related code on (a reader given), a verdict holds relatedCode, a lens vote relatedCode and quotesRelatedCode, a public vote relatedCode and the meta relatedCode, run:start relatedCode, and a related-code event is sent, which a strict reader of a result or of --progress json meets; QuorumEvent gains the related-code member. With it off, every request, result and event is as before.
+
+### Features
+
+* add --related-code to the review command, and refuse related code under quorum mcp ([f4ec439](https://github.com/this-is-tobi/quorum/commit/f4ec4399fdbd776379ea967dede7dfb4e2c68093))
+* add a grep of whole-word names at a commit to the hardened git runner ([2adc44e](https://github.com/this-is-tobi/quorum/commit/2adc44eaeef9912287ad940cbbe0b8965d0e36ff))
+* add a language table for nine languages and the gates of the files related code may read ([60f1eb3](https://github.com/this-is-tobi/quorum/commit/60f1eb34bef88f2006c285bafc84d9918eb2ed38))
+* count related code in each vote of a lens that asks in Quorum.estimate ([d3240fc](https://github.com/this-is-tobi/quorum/commit/d3240fc0f438adb124cf934ad15f319bb6f19e99))
+* cut each picked definition and caller into a capped excerpt, comment rows left out ([3fca2c6](https://github.com/this-is-tobi/quorum/commit/3fca2c69dac9bda322f81e10440f85c43fa0e3b5))
+* give the votes of the lenses that ask the related code of their finding's cited row ([85e4f45](https://github.com/this-is-tobi/quorum/commit/85e4f45c7c658c91777215e804f4092ec58fe0e5))
+* judge each panel case in a third arm, on, with related code read from its clone ([1b95aa6](https://github.com/this-is-tobi/quorum/commit/1b95aa693e15d169c1b612e98105d1744d490527))
+* name the function around each finding's cited row in the result ([5f9cabc](https://github.com/this-is-tobi/quorum/commit/5f9cabcff3fcf27f69cb9c57a428fa90e0a09239))
+* pick the definitions and callers a finding's cited row names, by rules and no model ([61c13e0](https://github.com/this-is-tobi/quorum/commit/61c13e066f11a286222b1fc57223053417ea017a))
+* publish JSON Schemas of the progress lines and of a panel suite, and type the events in zod ([19e675d](https://github.com/this-is-tobi/quorum/commit/19e675dce833e92c88b84687b649fa2388b8258c))
+* publish JSON Schemas of the result and the public view, and attach the contracts to releases ([6cff7a3](https://github.com/this-is-tobi/quorum/commit/6cff7a34937a0ca2d5f86d55c81d19c87e9197fc))
+* publish the inert-text vectors that pin how quorum shows hidden characters ([37ed4b6](https://github.com/this-is-tobi/quorum/commit/37ed4b68dce875def8833a2e1e6af4cab905173b))
+* read related code at a commit quorum resolves, through the git runner and the tree reader ([b9be7ce](https://github.com/this-is-tobi/quorum/commit/b9be7ce3f4f1891fb7630a09d9d37ecb5f47beed))
+* report on against off, retrieval recall and the discards that quote related code ([6347771](https://github.com/this-is-tobi/quorum/commit/6347771dc77a8efdb787e57b38ebec2620d8c213))
+* say in every report and on the terminal what related code each finding was given ([659c1b3](https://github.com/this-is-tobi/quorum/commit/659c1b33a4bc19abc528fd8ae4fde260a8969b89))
+* turn related code on with relatedCode, and flag the four built-in lenses that ask for it ([9c970d8](https://github.com/this-is-tobi/quorum/commit/9c970d8d716d1b88d7525797d710d756e0117b49))
+
+
+### Code Refactoring
+
+* share the scaffolding of the bench's patch and panel runs ([cc9cac7](https://github.com/this-is-tobi/quorum/commit/cc9cac73b367d67cdceb25f95cfe937cb0418409))
+
 ## [0.17.0](https://github.com/this-is-tobi/quorum/compare/v0.16.0...v0.17.0) (2026-11-30)
 
 
