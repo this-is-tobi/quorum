@@ -132,6 +132,10 @@
               "not-measured"
             ]
           },
+          "function": {
+            "type": "string",
+            "pattern": "^[A-Za-z_$][\\w$]{2,63}$"
+          },
           "keptVotes": {
             "type": "integer",
             "minimum": 0,
@@ -545,6 +549,10 @@
               "not-measured"
             ]
           },
+          "function": {
+            "type": "string",
+            "pattern": "^[A-Za-z_$][\\w$]{2,63}$"
+          },
           "keptVotes": {
             "type": "integer",
             "minimum": 0,
@@ -957,6 +965,10 @@
               "zero",
               "not-measured"
             ]
+          },
+          "function": {
+            "type": "string",
+            "pattern": "^[A-Za-z_$][\\w$]{2,63}$"
           },
           "keptVotes": {
             "type": "integer",

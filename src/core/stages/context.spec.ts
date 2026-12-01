@@ -67,6 +67,7 @@ function context(clock: FakeClock, controller = new AbortController(), concurren
     clock,
     calls: { last: 0 },
     flying: { count: 0 },
+    review: 'change',
   }
   return { ctx, events, progress, reports }
 }

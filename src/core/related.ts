@@ -55,6 +55,19 @@ export const RELATED_VALUES = Object.freeze({
 export const MAX_RELATED_CODE_BYTES: number = RELATED_VALUES.voteBytes
 
 /**
+ * What a verdict's `function` is: a letter, `_` or `$`, then 2 to 63 letters, digits, `_` or `$`, so 3 to 64 characters, the bounds of the names
+ * the rules look up (`nameMin`, `nameMax`; a test holds the two together). Written out, so a reader in another language holds the field to it.
+ */
+export const FUNCTION_NAME = /^[A-Za-z_$][\w$]{2,63}$/ // eslint-disable-line regexp/use-ignore-case -- a published pattern holds no flag: a JSON Schema's `pattern` is its source alone
+
+/**
+ * The fewest bytes of a hunk's function text, the part after the `@@ -a,b +c,d @@`, that a diff tool is known to cut it to: Mercurial's git-style
+ * diffs cut it at 40 and git at 80. A name that reaches the end of a text this long may be the start of a longer one, whichever tool wrote the diff,
+ * which quorum cannot know, so the shortest cut of a known tool is the bound. Outside `RELATED_VALUES`: no rule of the lookup reads it.
+ */
+export const FUNCTION_TEXT_CUT_BYTES = 40
+
+/**
  * What names a file that instructs the agent that reads it: its text is aimed at a model, so it is no code
  * to show a voter. Matched on the lower-cased path. An entry that starts with `*` ends a file's own name,
  * one that ends with `/` names a directory at any depth, any other that holds a `/` ends the path, and the
@@ -234,13 +247,24 @@ function functionText(section: string, at: number): string | undefined {
 }
 
 /**
+ * What a review's source makes of its kind: `paths` for a path review, which reads every row of the cited file, and `change` for every other source and
+ * for a review given none, which reads the cited hunk and the function text of its `@@` line. The one place the kind is decided.
+ */
+export function reviewKindOf(source: ReviewSource | undefined): 'paths' | 'change' {
+  return source?.kind === 'paths'
+    ? 'paths'
+    : 'change'
+}
+
+/**
  * The row a finding cites, on the new side of the hunk of its file's section that shows its line, with the rows the climb reads: a
  * path review's, every new-side row of the file's section (each added), and a change review's, the cited hunk's new-side rows and
  * the function text of its `@@` line. Rows come without their marker and, from a CRLF diff, without their carriage return.
  * `no-row` for a scanner's file-level candidate, a file or line the diff does not show, and a line only a deletion shows;
- * `cited-file` for a file the listing refuses (`readableForRelated`), whose own definitions cannot be read at the read commit.
+ * `no-language` for a file whose language the table does not know. It reads the diff alone and applies no gate of the listing, so a test file or a
+ * vendored file has its rows: the gate guards the reads of other files, which the climb makes none of.
  */
-export function citedRowOf(sections: ReadonlyMap<string, string>, finding: Pick<Finding, 'file' | 'line' | 'foundBy'>, review: 'paths' | 'change'): CitedRow | RelatedNone {
+export function rowsAround(sections: ReadonlyMap<string, string>, finding: Pick<Finding, 'file' | 'line' | 'foundBy'>, review: 'paths' | 'change'): CitedRow | 'no-row' | 'no-language' {
   if (finding.foundBy.kind === 'scanner' && finding.foundBy.fileLevel === true) return 'no-row'
   const section = sectionFor(sections, finding.file)
   if (section === undefined) return 'no-row'
@@ -248,7 +272,7 @@ export function citedRowOf(sections: ReadonlyMap<string, string>, finding: Pick<
   const hunk = hunks.find(each => holds(each, finding.line) && each.rowOfLine[finding.line - each.start] !== undefined)
   if (hunk === undefined) return 'no-row'
   const language = languageOf(section.path)
-  if (language === undefined || !readableForRelated(section.path)) return 'cited-file'
+  if (language === undefined) return 'no-language'
   const shown = finding.line - hunk.start
   const base = {
     file: section.path,
@@ -276,6 +300,19 @@ export function citedRowOf(sections: ReadonlyMap<string, string>, finding: Pick<
       ? {}
       : { header },
   }
+}
+
+/**
+ * The row a finding cites and what the rules read around it (`rowsAround`), for a file the listing admits: `no-row` where the diff shows none,
+ * and `cited-file` for a file the listing refuses (`readableForRelated`) or whose language the table does not know, whose own definitions
+ * cannot be read at the read commit.
+ */
+export function citedRowOf(sections: ReadonlyMap<string, string>, finding: Pick<Finding, 'file' | 'line' | 'foundBy'>, review: 'paths' | 'change'): CitedRow | RelatedNone {
+  const row = rowsAround(sections, finding, review)
+  if (row === 'no-row') return 'no-row'
+  return row === 'no-language' || !readableForRelated(row.file)
+    ? 'cited-file'
+    : row
 }
 
 /**
@@ -341,6 +378,34 @@ function passesOver(row: string, language: Language): boolean {
     || (language.closer === 'end' && END_ROW.test(text))
 }
 
+/** A function name the climb read, with the text of the row or of the `@@` line it stood in. */
+interface Climbed {
+  readonly name: string
+  readonly text: string
+  /** Whether `text` is the function text of the hunk's `@@` line, which the diff tool that wrote it may have cut. */
+  readonly fromHeader: boolean
+}
+
+/** The climb, with the text it read the name from: `climb` gives the name alone. */
+function climbed(rows: readonly string[], index: number, language: Language, header?: string): Climbed | undefined {
+  const own = headerName(rows[index], language)
+  if (own !== undefined) return { name: own, text: rows[index], fromHeader: false }
+  let depth = indentOf(rows[index])
+  for (let at = index - 1; at >= 0; at--) {
+    const row = rows[at]
+    if (row.trim() === '' || indentOf(row) >= depth || passesOver(row, language)) continue
+    const name = headerName(row, language)
+    if (name !== undefined) return { name, text: row, fromHeader: false }
+    depth = indentOf(row)
+    if (depth === 0) return undefined
+  }
+  if (depth === 0 || header === undefined) return undefined
+  const name = headerName(header, language)
+  return name === undefined
+    ? undefined
+    : { name, text: header, fromHeader: true }
+}
+
 /**
  * The name of the function around a row: the row's own if it reads as a function header, else the first header found above it on a
  * shallower indentation. Rows that are blank, no shallower or only close a block are passed over, and the climb stops, with none, at
@@ -349,33 +414,94 @@ function passesOver(row: string, language: Language): boolean {
  * a keyword) reads as no header, so a two-letter function nested in another names the outer one.
  */
 export function climb(rows: readonly string[], index: number, language: Language, header?: string): string | undefined {
-  const own = headerName(rows[index], language)
-  if (own !== undefined) return own
-  let depth = indentOf(rows[index])
-  for (let at = index - 1; at >= 0; at--) {
-    const row = rows[at]
-    if (row.trim() === '' || indentOf(row) >= depth || passesOver(row, language)) continue
-    const name = headerName(row, language)
-    if (name !== undefined) return name
-    depth = indentOf(row)
-    if (depth === 0) return undefined
+  return climbed(rows, index, language, header)?.name
+}
+
+/** The function around a cited row, with the text its name was read from, when the name passes the names' rule. */
+function climbedFor(row: CitedRow): Climbed | undefined {
+  const found = climbed(row.rows, row.index, row.language, row.header)
+  return found !== undefined && lookable(found.name, row.language)
+    ? found
+    : undefined
+}
+
+/**
+ * The name of the function around a cited row, when it passes the names' rule (`nameMin` to `nameMax` characters and no keyword, which
+ * `headerName` leaves to its caller as to the length, and no variable of a language that marks them with `$`), so every name a lookup asks is one
+ * a lookup accepts.
+ */
+export function functionName(row: CitedRow): string | undefined {
+  return climbedFor(row)?.name
+}
+
+/** The patterns of a language's headers with the `d` flag, which gives where a capture ends, made once. */
+const WITH_INDICES = new WeakMap<RegExp, RegExp>()
+
+/** Where the name `headerName` read from `text` ends in it: the end of the capture of the first header pattern that read it, none if no pattern reads it. */
+function nameEnd(text: string, name: string, language: Language): number | undefined {
+  for (const each of language.headers) {
+    let indexed = WITH_INDICES.get(each)
+    if (indexed === undefined) {
+      indexed = new RegExp(each.source, `${each.flags}d`)
+      WITH_INDICES.set(each, indexed)
+    }
+    const match = indexed.exec(text)
+    if (match?.[1] === name) return match.indices?.[1]?.[1]
   }
-  return depth > 0 && header !== undefined
-    ? headerName(header, language)
+  return undefined
+}
+
+/** What continues an identifier: a character of `ID_Continue` or `$`. */
+const CONTINUES_IDENTIFIER = /^[\p{ID_Continue}$]$/u
+/** The character a decoder puts for a byte sequence it cannot read, which a cut inside a multibyte character leaves. */
+const REPLACEMENT_CHARACTER = 0xFFFD
+/**
+ * The characters that go on a name in a language whose header pattern stops before them: Ruby's `?`, `!` and `=` end a predicate, a bang method and a
+ * setter (`authorized?`, `save!`, `name=`), while an endless method has a space before its `=`; and its `.` follows the receiver of a method defined on
+ * an object or a class (`def config.load`, `def Foo.build`), which the pattern reads as the name, `self.` alone being skipped. Written here and not in
+ * `LANGUAGES`, so no rules version moves and the lookups read the names they always read.
+ */
+const NAME_SUFFIXES: Readonly<Partial<Record<Language['id'], string>>> = { ruby: '?!=.' }
+
+/**
+ * Whether the name a header gave is the whole name of the function: the character right after it, in its row or in the `@@` text, is none that
+ * continues an identifier (a header pattern reads the ASCII start of `caf` and a non-ASCII letter), nor a replacement character, nor a suffix the
+ * language's method names end with, and a name that ends the `@@` text is no prefix of a name a diff tool cut, which a text of
+ * `FUNCTION_TEXT_CUT_BYTES` or more may be.
+ */
+function isWholeName(found: Climbed, language: Language): boolean {
+  const end = nameEnd(found.text, found.name, language)
+  if (end === undefined) return false
+  const next = found.text.codePointAt(end)
+  if (next !== undefined) {
+    const character = String.fromCodePoint(next)
+    if (next === REPLACEMENT_CHARACTER || CONTINUES_IDENTIFIER.test(character) || NAME_SUFFIXES[language.id]?.includes(character) === true) return false
+  }
+  return !(found.fromHeader && end === found.text.length && utf8Length(found.text) >= FUNCTION_TEXT_CUT_BYTES)
+}
+
+/**
+ * The name of the function around the row a finding cites, read from the rows of the diff alone (`rowsAround`), whatever the listing admits and
+ * whether related code reads anything: none when the row stands in top-level code, in a file whose language the table does not know, or has no row
+ * of its own, and none when the name read may not be the whole name (`isWholeName`) or is no `FUNCTION_NAME`, which a name the table reads always is
+ * but a result is refused for otherwise. Related code's lookups read `functionName`, which keeps what it always kept.
+ */
+export function functionOf(sections: ReadonlyMap<string, string>, finding: Pick<Finding, 'file' | 'line' | 'foundBy'>, review: 'paths' | 'change'): string | undefined {
+  const row = rowsAround(sections, finding, review)
+  if (typeof row === 'string') return undefined
+  const found = climbedFor(row)
+  return found !== undefined && FUNCTION_NAME.test(found.name) && isWholeName(found, row.language)
+    ? found.name
     : undefined
 }
 
 /**
  * What a lookup asks for a cited row: its names, the count of the names past the ones looked up, and the name of the function around the
- * row when it passes the names' rule (`nameMin` to `nameMax` characters and no keyword, which `headerName` leaves to its caller as to the
- * length), so every name asked is one a lookup accepts. A function the row also names is asked once, and serves both roles.
+ * row (`functionName`), so every name asked is one a lookup accepts. A function the row also names is asked once, and serves both roles.
  */
 export function lookupNames(row: CitedRow): { readonly names: readonly Name[], readonly more: number, readonly fn?: string } {
   const { names, more } = rowNames(row.text, row.language)
-  const found = climb(row.rows, row.index, row.language, row.header)
-  const fn = found !== undefined && lookable(found, row.language)
-    ? found
-    : undefined
+  const fn = functionName(row)
   return {
     names,
     more,

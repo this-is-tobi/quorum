@@ -649,6 +649,17 @@ export interface Thresholds {
  * policy and three lenses, 3/3 -> 'high', 2/3 -> 'medium', anything else -> no confidence.
  */
 export interface Verdict extends Finding {
+  /**
+   * The name of the function around the finding's cited row, as the related code rules climb to it from the rows of the diff (a path review's whole
+   * file, a change review's cited hunk and then the function text of its `@@` line), whether or not the review reads related code: 3 to 64 characters of a
+   * letter, a digit, `_` or `$`, not starting with a digit. Absent when the row stands in top-level code, in a file whose language the rules do not know, or
+   * has no row of its own (a scanner's file-level candidate, a line only a deletion shows), and when the name read may not be whole: an identifier that goes on
+   * past it, in Ruby the `?`, `!` or `=` that ends a predicate, a bang method or a setter, or the `.` after the receiver of a method defined on an object or a
+   * class, or a name that ends a hunk's `@@` text of 40 bytes or more, a text the tool that wrote the diff may have cut (git cuts it to 80 bytes, Mercurial's
+   * git-style diffs to 40). Nothing in a request, a fingerprint or a report reads it: it is for a reader of the result who follows a finding whose row was
+   * edited by the function it stands in.
+   */
+  function?: string
   keptVotes: number
   /** The number of votes asked for, failed votes included. */
   totalVotes: number

@@ -8,7 +8,7 @@ import { confidenceFor, undecidedLevel, verdictStatus } from '../policy.ts'
 import type { CompletionRequest } from '../ports.ts'
 import { voteRequest } from '../prompts.ts'
 import type { VoteFacts } from '../prompts.ts'
-import { blockText, fitted, quotesShown } from '../related.ts'
+import { blockText, fitted, functionOf, quotesShown } from '../related.ts'
 import { coverageLine, MAX_VOTE_COVERAGE } from '../test-coverage.ts'
 import type { CoverageStates } from '../test-coverage.ts'
 import { tokenBound } from '../tokens.ts'
@@ -145,8 +145,12 @@ async function judge(ctx: RunContext, run: ProfileRun, finding: Finding, context
     ? []
     : [refusal])
   const keptVotes = votes.filter(lensVote => lensVote.vote?.keep).length
+  const fn = functionOf(context.sections, finding, ctx.review)
   const verdict: Verdict = {
     ...finding,
+    ...fn === undefined
+      ? {}
+      : { function: fn },
     keptVotes,
     totalVotes: votes.length,
     confidence: confidenceFor(keptVotes, run.thresholds),

@@ -27,6 +27,7 @@ import { isRecord } from './output.ts'
 import { MAX_REPORTS } from './reports.ts'
 import { coverageOf, DEFAULT_PART_TOKENS, judgedCoverage, partTokensProblem, tooLargeGap, withCapped } from './parts.ts'
 import type { Packing, PartResult, UnreadPlace } from './parts.ts'
+import { reviewKindOf } from './related.ts'
 import { MAX_SERVED, settingsSchema } from './result-schema.ts'
 import { adaptsProblem, MAX_STATED_TIMEOUT_MS, retriesProblem, slotsProblem, streamsProblem, thinkingProblem, timeoutProblem, tokensProblem } from './ports.ts'
 import type { EventSink, ProfilePorts, Provider, QuorumPorts, ReplyStore } from './ports.ts'
@@ -917,6 +918,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     ...related === undefined
       ? {}
       : { related },
+    review: reviewKindOf(source),
   }
   emit({
     type: 'run:start',

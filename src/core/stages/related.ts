@@ -6,7 +6,7 @@ import { excludeMatcher } from '../exclude.ts'
 import { mergeLeftOut } from '../inputs.ts'
 import { isLimit } from '../limits.ts'
 import type { CompletionRequest, EventSink } from '../ports.ts'
-import { changeDefines, citedRowOf, excerptsOf, lookupNames, MAX_RELATED_CODE_BYTES, RELATED_RULES_VERSION, RELATED_VALUES, relatedCommit, selectRelated, touchedPaths } from '../related.ts'
+import { changeDefines, citedRowOf, excerptsOf, lookupNames, MAX_RELATED_CODE_BYTES, RELATED_RULES_VERSION, RELATED_VALUES, relatedCommit, reviewKindOf, selectRelated, touchedPaths } from '../related.ts'
 import type { CitedRow, Made, RelatedScope, ShownExcerpt } from '../related.ts'
 import type { Finding, LeftOutFile, RelatedCode, RelatedCodeMeta, RelatedCodeReader, RelatedDropped, RelatedExcerpt, RelatedNone, RelatedStart, RelatedTotals, ReviewSource, Verdict } from '../types.ts'
 import { elapsed, roomOf } from './context.ts'
@@ -72,9 +72,7 @@ export interface RelatedStateInput {
  * names it defines are worked out when the first finding asks, once for a change review and for each cited file of a path review.
  */
 export function relatedState(input: RelatedStateInput): RelatedState {
-  const review = input.source.kind === 'paths'
-    ? 'paths'
-    : 'change'
+  const review = reviewKindOf(input.source)
   let touched: ReadonlySet<string> | undefined
   let defined: ((name: string) => boolean) | undefined
   const ofFile = new Map<string, (name: string) => boolean>()
