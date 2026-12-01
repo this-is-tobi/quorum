@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
+import type { z } from 'zod'
+import { cliLineSchema, progressLineSchema } from '../../core/event-schema.ts'
 import type { QuorumEvent } from '../../core/types.ts'
+import { EVENT_SAMPLES, streamedReview } from '../../testing/events.ts'
 import { contextReport, reportResult } from '../../testing/report.ts'
 import { DEFAULT_FACTS } from './model.ts'
 import { jsonWriter, quietWriter } from './json.ts'
@@ -170,6 +173,49 @@ describe('jsonWriter', () => {
     await none.close()
     none.restore()
     expect(quiet).toEqual(['a warning line<U+001B>', 'a error line<U+001B>'])
+  })
+})
+
+describe('jsonWriter and progressLineSchema', () => {
+  it('writes only lines progressLineSchema reads, under --progress json', () => {
+    const lines: string[] = []
+    const writer = jsonWriter(line => lines.push(line))
+    const events: QuorumEvent[] = [
+      ...streamedReview().map(({ event }) => event),
+      ...Object.values(EVENT_SAMPLES),
+      started({ status: 'off', reason: 'diff' }),
+      {
+        ...EVENT_SAMPLES['related-code'],
+        file: `src/${ESC}[2J${OVERRIDE}.ts`,
+        failed: true,
+      },
+    ]
+    for (const event of events) writer.sink(event)
+    for (const level of LEVELS) writer.line(level, `a ${level} line`)
+    writer.line('error', `Error: bad${ESC}[2Jname${OVERRIDE}`)
+    expect(lines).toHaveLength(events.length + LEVELS.length + 1)
+    for (const line of lines) {
+      const parsed = progressLineSchema.safeParse(JSON.parse(line))
+      expect(parsed.success, line).toBe(true)
+    }
+    // A line parses back to what the writer was given, whatever the schema keeps of it.
+    expect(JSON.parse(lines[0])).toEqual(progressLineSchema.parse(JSON.parse(lines[0])))
+    expect(progressLineSchema.parse(JSON.parse(lines.at(-1) as string))).toEqual({ type: 'cli:line', level: 'error', text: 'Error: bad<U+001B>[2Jname<U+202E>' })
+  })
+
+  it('refuses a line of an unknown type, which a later release may send', () => {
+    const lines: string[] = []
+    const writer = jsonWriter(line => lines.push(line))
+    // The writer hands on whatever event the library sends, a type of a later release included.
+    writer.sink({ type: 'run:paused', reason: 'quota' } as unknown as QuorumEvent)
+    expect(lines).toHaveLength(1)
+    expect(progressLineSchema.safeParse(JSON.parse(lines[0])).success).toBe(false)
+    expect(progressLineSchema.safeParse({ type: 'cli:line', level: 'debug', text: 'x' }).success).toBe(false)
+  })
+
+  it('holds cliLineSchema\'s levels equal to LineLevel', () => {
+    expectTypeOf<z.output<typeof cliLineSchema>['level']>().toEqualTypeOf<LineLevel>()
+    expect(cliLineSchema.shape.level.options.toSorted()).toEqual([...LEVELS].toSorted())
   })
 })
 

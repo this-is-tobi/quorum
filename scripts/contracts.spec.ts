@@ -2,8 +2,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { Ajv } from 'ajv'
 import { describe, expect, it } from 'vitest'
+import { jsonWriter } from '../src/cli/view/json.ts'
+import type { LineLevel } from '../src/cli/view/writer.ts'
+import { panelSuiteSchema } from '../src/bench/panel.ts'
+import { parseYaml } from '../src/config/load.ts'
 import { inertJson } from '../src/core/sanitize.ts'
 import { publicView } from '../src/report/view.ts'
+import { EVENT_SAMPLES, interrupted, longReview, providerDown, slowResearch, streamedReview, twoProfiles } from '../src/testing/events.ts'
 import { corpusResult } from '../src/testing/github-corpus.ts'
 import { blankResult, judgedResult, relatedResult, reportResult } from '../src/testing/report.ts'
 import { CONTRACTS, contractText } from './contracts.ts'
@@ -11,6 +16,8 @@ import { CONTRACTS, contractText } from './contracts.ts'
 const DRAFT_07 = 'http://json-schema.org/draft-07/schema#'
 const RESULT_FILE = 'schema/result.schema.json'
 const VIEW_FILE = 'schema/public-view.schema.json'
+const PROGRESS_FILE = 'schema/progress.schema.json'
+const SUITE_FILE = 'schema/panel-suite.schema.json'
 
 type Json = Record<string, any>
 
@@ -38,6 +45,29 @@ const SCHEMAS = [
   ],
 ] as const
 
+const LINE_LEVELS: readonly LineLevel[] = [
+  'warning',
+  'banner',
+  'estimate',
+  'notice',
+  'error',
+]
+
+const STRICT_AND_CODE = 'a strict, draft-07 schema of its fields. Code checks the rest, which docs/95-reference/60-contracts.md lists'
+
+const FILES = [
+  [
+    PROGRESS_FILE,
+    'quorum progress line',
+    `One JSON line of --progress json of this quorum release, an event of the review or a cli:line: ${STRICT_AND_CODE}.`,
+  ],
+  [
+    SUITE_FILE,
+    'quorum panel suite',
+    `A panel suite's suite.yaml for quorum bench of this release: ${STRICT_AND_CODE}: quorum bench --dry-run reads a suite whole.`,
+  ],
+] as const
+
 describe('the contract files', () => {
   it.each(CONTRACTS.map(contract => [contract.file, contract] as const))('%s is what bun run schema writes, byte for byte', (file, contract) => {
     expect(read(file), `${file} differs from the code: run bun run schema`).toBe(contractText(contract))
@@ -56,6 +86,14 @@ describe('the contract files', () => {
     expect(schema.additionalProperties).toBe(false)
     expect(schema.properties.meta.additionalProperties).toBe(false)
     expect(schema.properties.kept.items.additionalProperties).toBe(false)
+  })
+
+  it.each(FILES)('%s is a draft-07 schema of the input side, its title and description first', (file, title, text) => {
+    const schema = JSON.parse(read(file)) as Record<string, unknown>
+    expect(Object.keys(schema).slice(0, 3)).toEqual(['$schema', 'title', 'description'])
+    expect(schema.$schema).toBe(DRAFT_07)
+    expect(schema.title).toBe(title)
+    expect(schema.description).toBe(text)
   })
 
   it('writes the text of a build with its hidden characters escaped and a line feed at its end', () => {
@@ -174,5 +212,275 @@ describe('the published schemas of a result and of its public view', () => {
       forge(value)
       expect(validate(value), name).toBe(false)
     }
+  })
+})
+
+describe('the published schema of a progress line', () => {
+  /** Every line `--progress json` writes for the recorded reviews, the samples of each event, and one line of the CLI's own at each level, as the writer writes them. */
+  function written(): unknown[] {
+    const lines: string[] = []
+    const writer = jsonWriter(line => lines.push(line))
+    for (const review of [
+      longReview(),
+      streamedReview(),
+      interrupted(),
+      twoProfiles(),
+      slowResearch(3),
+      providerDown(),
+    ]) {
+      for (const { event } of review) writer.sink(event)
+    }
+    for (const event of Object.values(EVENT_SAMPLES)) writer.sink(event)
+    for (const level of LINE_LEVELS) writer.line(level, `a ${level} line`)
+    return lines.map(line => JSON.parse(line) as unknown)
+  }
+
+  /** The sample of an event type as a line holds it, a value a test may spread into a forged line. */
+  const sample = (type: keyof typeof EVENT_SAMPLES): Record<string, unknown> => JSON.parse(JSON.stringify(EVENT_SAMPLES[type])) as Record<string, unknown>
+
+  /** The sample of a call event made a lens's vote on `finding`: the samples are research calls, which name no finding. */
+  const voteCall = (type: 'call:start' | 'call', finding: string): Record<string, unknown> => {
+    const line = {
+      ...sample(type),
+      role: 'vote',
+      lens: 'reachability',
+      finding,
+    }
+    Reflect.deleteProperty(line, 'part')
+    return line
+  }
+
+  it('accepts every line a --progress json review writes, through the published schema', () => {
+    const validate = compile(PROGRESS_FILE)
+    const lines = written()
+    expect(lines.length).toBeGreaterThan(Object.keys(EVENT_SAMPLES).length + LINE_LEVELS.length)
+    for (const line of lines) expect(validate(line), JSON.stringify(line)).toBe(true)
+  })
+
+  it('refuses an unknown type, an unknown key, a value outside a list, a count that is no whole number and a model past its cap', () => {
+    const validate = compile(PROGRESS_FILE)
+    const cliLine = {
+      type: 'cli:line',
+      level: 'notice',
+      text: 'a line',
+    }
+    expect(validate(cliLine)).toBe(true)
+    expect(validate({
+      ...sample('call'),
+      model: 'm'.repeat(100),
+    })).toBe(true)
+    expect(validate(voteCall('call:start', '0123456789ab'))).toBe(true)
+    expect(validate(voteCall('call', '0123456789ab'))).toBe(true)
+    const forged: Array<[string, unknown]> = [
+      [
+        'an unknown type',
+        { type: 'run:paused' },
+      ],
+      [
+        'an unknown key of an event',
+        {
+          ...sample('run:end'),
+          extra: 1,
+        },
+      ],
+      [
+        'an unknown key of a line of the CLI',
+        { ...cliLine, extra: 1 },
+      ],
+      [
+        'a level the CLI does not write',
+        { ...cliLine, level: 'debug' },
+      ],
+      [
+        'a stage outside its list',
+        {
+          ...sample('stage:start'),
+          stage: 'finish',
+        },
+      ],
+      [
+        'a read piece counted among the unread',
+        {
+          ...sample('part'),
+          pieces: {
+            count: 2,
+            read: 1,
+            unread: { reviewed: 1 },
+          },
+        },
+      ],
+      [
+        'a status that is no HTTP status',
+        {
+          ...sample('call:retry'),
+          failure: { kind: 'http', status: 600 },
+        },
+      ],
+      [
+        'a profile id that breaks its pattern',
+        {
+          ...sample('vote'),
+          profile: 'Security',
+        },
+      ],
+      [
+        'a finding id that breaks its pattern',
+        {
+          ...sample('vote'),
+          findingId: '0123',
+        },
+      ],
+      [
+        'a finding id of a vote call:start that breaks its pattern',
+        voteCall('call:start', '0123'),
+      ],
+      [
+        'a finding id of a vote call that breaks its pattern',
+        voteCall('call', '0123'),
+      ],
+      [
+        'a profile id of a run:start list that breaks its pattern',
+        {
+          ...sample('run:start'),
+          profiles: ['Security'],
+        },
+      ],
+      [
+        'a profile id of a run:start record that breaks its pattern',
+        {
+          ...sample('run:start'),
+          providers: {
+            Security: {
+              research: { id: 'research', model: 'research-model' },
+              lenses: {},
+            },
+          },
+        },
+      ],
+      [
+        'a count that is no whole number',
+        {
+          ...sample('run:end'),
+          kept: 1.5,
+        },
+      ],
+      [
+        'a negative count',
+        {
+          ...sample('run:end'),
+          kept: -1,
+        },
+      ],
+      [
+        'a model past its cap',
+        {
+          ...sample('call'),
+          model: 'm'.repeat(101),
+        },
+      ],
+      [
+        'a call failure of no kind',
+        {
+          ...sample('call'),
+          failure: { kind: 'token-cap' },
+        },
+      ],
+      [
+        'an unusable reply with a status',
+        {
+          ...sample('call'),
+          failure: { kind: 'unusable-reply', status: 500 },
+        },
+      ],
+    ]
+    for (const [name, line] of forged) expect(validate(line), name).toBe(false)
+  })
+})
+
+/** A case of `bench/findings/suite.yaml`, as data: the keys the tests read are typed. */
+type SuiteCase = Record<string, unknown> & { readonly finding: Record<string, unknown>, readonly change: Record<string, unknown> }
+
+describe('the published schema of a panel suite', () => {
+  const suite = (): Record<string, unknown> & { readonly cases: readonly SuiteCase[] } => {
+    const read = parseYaml(readFileSync(new URL('../bench/findings/suite.yaml', import.meta.url), 'utf8'))
+    if (!('value' in read)) throw new Error(read.problem)
+    return read.value as Record<string, unknown> & { readonly cases: readonly SuiteCase[] }
+  }
+
+  it('accepts bench/findings/suite.yaml through the published schema, and refuses a case with an unknown key or no finding', () => {
+    const validate = compile(SUITE_FILE)
+    const whole = suite()
+    expect(validate(whole)).toBe(true)
+    const [first, ...others] = whole.cases
+    const { finding: _finding, ...bare } = first
+    const withFirst = (changed: Record<string, unknown>): unknown => ({
+      ...whole,
+      cases: [changed, ...others],
+    })
+    const forged: Array<[string, unknown]> = [
+      [
+        'an unknown key of a case',
+        withFirst({ ...first, extra: 1 }),
+      ],
+      [
+        'a case with no finding',
+        withFirst(bare),
+      ],
+      [
+        'an unknown key of the suite',
+        { ...whole, window: 3 },
+      ],
+      [
+        'an unknown key of a finding',
+        withFirst({
+          ...first,
+          finding: { ...first.finding, extra: 1 },
+        }),
+      ],
+      [
+        'a kind other than panel',
+        { ...whole, kind: 'patch' },
+      ],
+      [
+        'a label that is no boolean',
+        withFirst({ ...first, label: 'yes' }),
+      ],
+      [
+        'a label source outside its list',
+        withFirst({ ...first, labelSource: 'model' }),
+      ],
+      [
+        'a line below 1',
+        withFirst({
+          ...first,
+          finding: { ...first.finding, line: 0 },
+        }),
+      ],
+      [
+        'no case',
+        { ...whole, cases: [] },
+      ],
+    ]
+    for (const [name, value] of forged) expect(validate(value), name).toBe(false)
+  })
+
+  it('leaves a case\'s rules to code: a change that holds a range and paths passes the schema, and quorum bench refuses it', () => {
+    const whole = suite()
+    const [first, ...others] = whole.cases
+    const both = {
+      ...whole,
+      cases: [
+        {
+          ...first,
+          change: {
+            ...first.change,
+            paths: ['src/a.ts'],
+          },
+        },
+        ...others,
+      ],
+    }
+    expect(compile(SUITE_FILE)(both)).toBe(true)
+    expect(panelSuiteSchema.safeParse(both).success).toBe(false)
   })
 })

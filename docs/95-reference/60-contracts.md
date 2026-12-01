@@ -1,6 +1,6 @@
 # The contract files
 
-The files under `schema/` that a program written in another language reads: the structure of a result, of its public view and of a config, as JSON Schema. They are generated from the zod schemas the code checks with, committed, and attached to every release beside the binaries. This page says what each file describes, what a schema leaves to code, and how to check a file you downloaded.
+The files under `schema/` that a program written in another language reads: the structure of a config, of a result and its public view, of a line of `--progress json` and of a panel suite, as JSON Schema. They are generated from the zod schemas the code checks with, committed, and attached to every release beside the binaries. This page says what each file describes, what a schema leaves to code, and how to check a file you downloaded.
 
 ## The files
 
@@ -9,10 +9,12 @@ The files under `schema/` that a program written in another language reads: the 
 | `schema/quorum.schema.json` | A YAML or JSON config, for the editors that read a schema: [A config file](../20-using/20-configuration.md#a-config-file) | `configFileSchema`, `src/config/schema.ts` |
 | `schema/result.schema.json` | A result, as a review writes it and [`readResult`](./30-library-api.md#readresult) reads it: [The JSON result](./20-json-result.md) | `resultSchema`, `src/core/result-schema.ts` |
 | `schema/public-view.schema.json` | The public view of a result, which every public sink renders and which `readResult` reads too, told apart by `meta.view` | `publicViewSchema`, `src/core/result-schema.ts` |
+| `schema/progress.schema.json` | One line of [`--progress json`](../20-using/10-cli.md#json-lines): an event of the review, of any type of [the events](./30-library-api.md#events), or a `cli:line` | `progressLineSchema`, `src/core/event-schema.ts` |
+| `schema/panel-suite.schema.json` | A panel suite's `suite.yaml`, as `quorum bench` reads it: [Panel suites](../20-using/70-bench.md#panel-suites) | `panelSuiteSchema`, `src/bench/panel.ts` |
 
 `bun run schema` writes every file of the table from the code, and a test of the suite fails a committed file that differs from what the code writes, byte for byte, and a file in `schema/` the table does not list. So a file is never stale: it is what the commit's code writes. Each is written as `inertJson` writes a result, so none holds a raw hidden character.
 
-Each file is draft-07, the draft every validator of the ecosystem reads, and the input side of its zod schema: the shape of the file as it is written, never a value the code reads out of it. The result's and the view's open with `$schema`, `title` and `description`, in that order. The description says the schema is structural and names this page.
+Each file is draft-07, the draft every validator of the ecosystem reads, and the input side of its zod schema: the shape of the file as it is written, never a value the code reads out of it. Every file but the config's opens with `$schema`, `title` and `description`, in that order. The description says the schema is structural and names this page.
 
 ## Where a release attaches them
 
@@ -40,11 +42,17 @@ A file names no release: the release's version is set after the files are commit
 
 A schema states structure: the type of each field, the fields an object requires, the closed lists a value belongs to, the pattern of an id, a hash or a commit, and a string's most characters. It is strict: `additionalProperties` is `false` wherever a file names an object's fields, so a key the code does not write is refused, in `meta` and in a verdict as at the top. A result and a public view differ by what the view withholds, and each file refuses the other's fields, so a full result read as a view fails, and a view read as a full result fails too.
 
+A progress line is a union, as the line is: one strict object for each type of event, told apart by `type`, and the `cli:line` object, whose `level` is one of `warning`, `banner`, `estimate`, `notice` and `error`. A line of a type this release does not write matches none of them and is refused, as a line of a later release may be: [JSON lines](../20-using/10-cli.md#json-lines) says what a reader does then. Every count and every duration is a whole number from 0, the core having rounded it, but the numbers of a `usage`, in a `call` event as in a result: its token counts and its cost are numbers from 0, not whole numbers. Each profile id an event holds, a `profile`, an entry of `run:start`'s `profiles` and a key of its `providers` and its `relatedCode.lenses` or of a `context` event's `rules`, matches the pattern of a profile id; a `findingId` is 12 hexadecimal digits, the id a verdict holds, and so is the `finding` that a vote's `call:start` and `call` events name; the commit a `run:start` event names related code at is a full commit id, as in a result. The model a `call` event names is at most 100 characters. A panel suite's file is one strict object, with each case and each finding strict too.
+
 One record is open: a provider's settings, `meta.settings.providers.<id>`. The schema says it is an object whose keys are strings of at most 4096 characters, and leaves its values open (`additionalProperties: {}`), since code checks each field one by one, as the next section says. A schema holds no order of keys either: the order [The JSON result](./20-json-result.md) lists is the order the core writes, and no validator checks it.
 
 ## What code checks
 
-A JSON Schema cannot hold these rules, so a document the schema accepts can still be one quorum refuses. `readResult` reads a result whole, and a program that needs the full check calls it. These are the checks `src/core/result-schema.ts` makes beyond the structure, and the one `readResult` makes before it:
+A JSON Schema cannot hold these rules, so a document the schema accepts can still be one quorum refuses. `readResult` reads a result or a public view whole, and `quorum bench --dry-run` reads a panel suite whole: a program that needs the full check calls the one that reads its document. A progress line is read one at a time, and its few rules are listed with it.
+
+### A result and a public view
+
+These are the checks `src/core/result-schema.ts` makes beyond the structure, and the one `readResult` makes before it:
 
 - **The release.** `readResult` refuses a result whose `meta.version` is another release's, before it reads the shape. The schema takes any string as `meta.version`, so a result of another release that has this release's structure passes it.
 - **Every verdict and every gap names a profile of the result.** Each verdict of `kept`, `discarded` and `unreviewed`, and each entry of `meta.incomplete`, has a `profile` that is a key of `meta.profiles`.
@@ -59,6 +67,28 @@ A JSON Schema cannot hold these rules, so a document the schema accepts can stil
 - **An `extraBody`'s values.** Each entry of a provider's `extraBody` holds at most 64 values, each object and array counted as one, and each string of one, a key too, is at most 64 code points.
 - **The entries of a record.** `meta.settings.providers`, `meta.settings.profiles`, a provider's record, its `headers`, its `query`, its `extraBody` and each object inside it, and a profile's `lenses` and `replyTokens.votes` each hold at most 256 entries. A list's 256 is `maxItems`, which the schema holds.
 - **Code points, not UTF-16 units.** `maxLength` counts code points, where zod counts the UTF-16 units of a string, a character outside the Basic Multilingual Plane being two. So a string of characters outside that plane, emoji for instance, may pass a schema at a length `readResult` refuses, since it holds the string to the bound in units. A string the code bounds in code points, an `extraBody`'s, carries no `maxLength`.
+
+### A progress line
+
+`src/core/event-schema.ts` refines no event of its own. Three things stay outside the schema:
+
+- **A context event's documents and reports.** The `context` event holds the record a result's `meta.context` holds, whose two rules the schema cannot state: a document's origin, status and kind, and a report's fields by its format, as the result's list above says them.
+- **Code points, not UTF-16 units.** The 100 characters of a `call` event's `model` are counted as the result's strings are: a schema counts code points and quorum counts UTF-16 units, so a model name of characters outside the Basic Multilingual Plane may pass the schema at a length quorum never writes.
+- **What one line says of another.** A schema reads one line alone. That `call` events carry the number of their `call:start`, that a `part` follows its `recovered` and that `run:end` comes last are no part of it.
+
+### A panel suite
+
+The checks `src/bench/panel.ts` and `src/bench/suite.ts` make beyond the structure, each naming the file and the case by its index, all at once:
+
+- **The file.** `suite.yaml` is a regular file of at most 1 MiB and one YAML 1.2 document of the core schema, with no repeated key, alias or YAML 1.1 tag, plain data at most 64 keys deep and 10 000 values, with no `__proto__` key. The schema reads the data after that: its `date` is a string, so a YAML 1.1 reader that turns `2026-07-14` into a date hands it a value it refuses.
+- **A case's change.** It holds exactly one of `range` and `paths`, and a `range` is never the case's own `commit`. Each path is relative, with no empty, `.` or `..` segment.
+- **A case's labels.** `refutedBy` belongs to a false case alone, and `labelSource: advisory`, which names a true finding, to a true case alone.
+- **A case's texts.** `date` is a real day written `YYYY-MM-DD`, and `repo` an `https://` URL of the form `https://<host>/<owner>/<name>` of at most 200 characters, with no credentials, port, query or fragment. A `note`, a finding's `file`, `category` and `claim` are one line of visible text, with no hidden character.
+- **A location.** A `refutedBy` location starts at or before its end and spans at most 500 lines.
+- **Code points, not UTF-16 units.** The `maxLength` of a `note`, of a finding's `file`, `category` and `claim` and of a `refutedBy` location's `file` counts code points, where `--dry-run` counts the UTF-16 units of a string, a character outside the Basic Multilingual Plane being two. So a text of such characters, emoji for instance, may pass the schema at a length `--dry-run` refuses.
+- **Unique ids.** Each case's `id` differs from every other's in the suite.
+
+`quorum bench --dry-run` adds the checks that read a clone and each configuration, so a suite the schema accepts is not yet one a run accepts: each case's clone and the change it names, the finding's file as a section of the change and its line as a row of a hunk, each refuting file at the read commit with the lines the location names, the changes read being at most 64 MiB in all, and each configuration running the profile of every finding and passing the estimate of judging it. [Panel suites](../20-using/70-bench.md#panel-suites) lists them with the messages they give.
 
 ## Related
 
