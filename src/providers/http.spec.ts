@@ -3,7 +3,8 @@ import { ProviderError } from '../core/errors.ts'
 import type { CompletionResponse, StreamSignal } from '../core/ports.ts'
 import { REDACTED } from '../core/result-schema.ts'
 import { brokenReply, jsonReply, streamedReply, textReply } from '../testing/http.ts'
-import { endpointUrl, httpOrigin, originOf, postStream, rateLimitOf, redactionsOf, replyOf, retryAfterHint, snippet } from './http.ts'
+import { fakeServer } from '../testing/server.ts'
+import { endpointUrl, exchangeJson, httpOrigin, originOf, postStream, rateLimitOf, redactionsOf, replyOf, retryAfterHint, snippet } from './http.ts'
 import type { ErrorHints } from './http.ts'
 import type { StreamItem } from './stream.ts'
 
@@ -1440,5 +1441,129 @@ describe('replyOf', () => {
     expect(await replyOf({
       items: none(),
     }, false, assemble, read)).not.toHaveProperty('rateLimit')
+  })
+})
+
+describe('exchangeJson', () => {
+  const open: Array<{ close: () => Promise<void> }> = []
+
+  afterEach(async () => {
+    await Promise.all(open.splice(0).map(async server => server.close()))
+  })
+
+  async function serve(handle: Parameters<typeof fakeServer>[0]): ReturnType<typeof fakeServer> {
+    const server = await fakeServer(handle)
+    open.push(server)
+    return server
+  }
+
+  it('reads a GET reply as JSON, and sends no body and no content type', async () => {
+    const seen: Array<{ method?: string, contentType?: string, authorization?: string, body: string }> = []
+    const server = await serve(async (incoming, response) => {
+      let body = ''
+      for await (const part of incoming) body += String(part)
+      seen.push({
+        method: incoming.method,
+        contentType: incoming.headers['content-type'],
+        authorization: incoming.headers.authorization,
+        body,
+      })
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end('{"total_slots":4}')
+    })
+    await expect(exchangeJson({
+      providerId: 'local',
+      url: `${server.url}/props`,
+      method: 'GET',
+      headers: { authorization: 'Bearer local-key' },
+    })).resolves.toEqual({ total_slots: 4 })
+    expect(seen).toEqual([
+      { method: 'GET', authorization: 'Bearer local-key', body: '' },
+    ])
+  })
+
+  it('posts a JSON body with its content type', async () => {
+    const seen: Array<{ method?: string, contentType?: string, body: string }> = []
+    const server = await serve(async (incoming, response) => {
+      let body = ''
+      for await (const part of incoming) body += String(part)
+      seen.push({ method: incoming.method, contentType: incoming.headers['content-type'], body })
+      response.end('{"ok":true}')
+    })
+    await expect(exchangeJson({
+      providerId: 'local',
+      url: `${server.url}/api/show`,
+      method: 'POST',
+      body: { model: 'local-model' },
+    })).resolves.toEqual({ ok: true })
+    expect(seen).toEqual([
+      { method: 'POST', contentType: 'application/json', body: '{"model":"local-model"}' },
+    ])
+  })
+
+  it('refuses a redirect as http 302, and never follows it', async () => {
+    let hits = 0
+    const target = await serve((_incoming, response) => {
+      hits += 1
+      response.end('{}')
+    })
+    const server = await serve((_incoming, response) => {
+      response.writeHead(302, { location: `${target.url}/elsewhere` })
+      response.end()
+    })
+    const failure = await exchangeJson({
+      providerId: 'local',
+      url: `${server.url}/props`,
+      method: 'GET',
+      headers: { authorization: 'Bearer local-key' },
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(ProviderError)
+    expect(failure).toMatchObject({ kind: 'http', status: 302 })
+    expect((failure as Error).message).toContain('(redirects are not followed)')
+    expect(hits).toBe(0)
+  })
+
+  it('refuses a reply over its byte cap, and one that is no JSON, as invalid-response', async () => {
+    const server = await serve((incoming, response) => {
+      response.end(incoming.url === '/long'
+        ? JSON.stringify({
+            text: 'x'.repeat(40),
+          })
+        : 'not json')
+    })
+    for (const path of ['/long', '/plain']) {
+      const failure = await exchangeJson({
+        providerId: 'local',
+        url: `${server.url}${path}`,
+        method: 'GET',
+        maxBytes: 16,
+      }).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(ProviderError)
+      expect(failure).toMatchObject({ kind: 'invalid-response' })
+    }
+    await expect(exchangeJson({
+      providerId: 'local',
+      url: `${server.url}/long`,
+      method: 'GET',
+    })).resolves.toEqual({
+      text: 'x'.repeat(40),
+    })
+  })
+
+  it('names a refused status as http with its status, redacting the key it echoes', async () => {
+    const server = await serve((_incoming, response) => {
+      response.writeHead(401, { 'content-type': 'application/json' })
+      response.end('{"error":"no access for local-key"}')
+    })
+    const failure = await exchangeJson({
+      providerId: 'local',
+      url: `${server.url}/props`,
+      method: 'GET',
+      redact: ['local-key'],
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(ProviderError)
+    expect(failure).toMatchObject({ kind: 'http', status: 401 })
+    expect((failure as Error).message).toContain('[redacted]')
+    expect((failure as Error).message).not.toContain('local-key')
   })
 })
