@@ -1068,6 +1068,63 @@ describe('what a built provider adapts', () => {
   })
 })
 
+describe('the server a built provider reads the window of', () => {
+  const abort = new AbortController().signal
+  const build = (spec: Record<string, unknown>): ReturnType<typeof buildProvider> => buildProvider(sized({ id: 'p', model: 'local-model', ...spec }) as unknown as ProviderSpec)
+  /** The URL of the one read the provider states, which answers nothing: a failure is a code word, so the URL is all that is looked at. */
+  async function readAt(spec: Record<string, unknown>): Promise<string | undefined> {
+    const fetchMock = stubFetch({})
+    await build(spec).discover?.(abort)
+    return fetchMock.mock.calls[0]?.[0]
+  }
+
+  it('hands each local preset\'s server to its adapter, never a spec\'s', async () => {
+    expect(await readAt({ preset: 'llamacpp' })).toBe('http://127.0.0.1:9931/props?model=local-model')
+    expect(await readAt({ preset: 'vllm' })).toBe('http://localhost:8000/v1/models')
+    expect(await readAt({ preset: 'lmstudio' })).toBe('http://localhost:1234/api/v1/models')
+    expect(await readAt({ preset: 'ollama' })).toBe('http://localhost:11434/api/show')
+    // A server a spec names is no one's: it neither reaches the adapter nor adds a read to a preset with none.
+    expect(await readAt({ preset: 'llamacpp', server: 'vllm' })).toBe('http://127.0.0.1:9931/props?model=local-model')
+    expect(await readAt({ preset: 'openai', server: 'vllm', apiKey: 'k' })).toBeUndefined()
+    expect(await readAt({ preset: 'anthropic', server: 'ollama', apiKey: 'k' })).toBeUndefined()
+    expect(await readAt({ protocol: 'openai-compatible', baseUrl: 'http://127.0.0.1:8080/v1', server: 'llamacpp' })).toBeUndefined()
+    expect(build({ preset: 'llamacpp', loadedWindow: 'off' })).not.toHaveProperty('discover')
+    expect(build({ preset: 'llamacpp', loadedWindow: 'auto' })).toHaveProperty('discover')
+  })
+
+  it('hands a plain ollama protocol the ollama server, and ollama-cloud none', async () => {
+    expect(await readAt({ protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434' })).toBe('http://127.0.0.1:11434/api/show')
+    expect(await readAt({ preset: 'ollama', baseUrl: 'http://127.0.0.1:11435' })).toBe('http://127.0.0.1:11435/api/show')
+    expect(await readAt({ preset: 'ollama-cloud', apiKey: 'k' })).toBeUndefined()
+    expect(build({ protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434', loadedWindow: 'off' })).not.toHaveProperty('discover')
+  })
+
+  it('refuses a loadedWindow other than auto or off, at the provider', () => {
+    expect(issuesOf({
+      id: 'p',
+      model: 'm',
+      contextTokens: 131072,
+      preset: 'llamacpp',
+      loadedWindow: 'on',
+    })).toEqual([
+      { path: 'p.loadedWindow', message: 'must be auto or off' },
+    ])
+  })
+
+  it('hands a claude-code adapter no loadedWindow', () => {
+    vi.mocked(claudeCode).mockClear()
+    buildProvider({
+      id: 'p',
+      protocol: 'claude-code',
+      model: 'sonnet',
+      contextTokens: 1000000,
+      loadedWindow: 'off',
+    })
+    expect(vi.mocked(claudeCode).mock.lastCall?.[0]).not.toHaveProperty('loadedWindow')
+    expect(vi.mocked(claudeCode).mock.lastCall?.[0]).not.toHaveProperty('server')
+  })
+})
+
 describe('a claude-code provider', () => {
   const cc = {
     id: 'p',

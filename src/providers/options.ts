@@ -1,10 +1,12 @@
 import { ConfigError, issuePath } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { retriesProblem, timeoutProblem } from '../core/ports.ts'
-import type { Adapts, CompletionRequest } from '../core/ports.ts'
+import type { Adapts, CompletionRequest, Provider } from '../core/ports.ts'
 import { endpointUrl, redactionsOf } from './http.ts'
 import type { SystemPrompt } from './messages.ts'
 import { TEMPLATE_TOKENS } from './size.ts'
+import { readWindow } from './window.ts'
+import type { ServerAccess, ServerKind } from './window.ts'
 
 const HTTP_URL_WITH_HOST = /^https?:\/\/[^/\\?#\s]/i
 /** An HTTP header name: one or more token characters. */
@@ -33,6 +35,9 @@ export type Thinking = 'low' | 'off'
 
 /** The levels a provider may set, in the order a message names them. */
 export const THINKING_LEVELS: readonly Thinking[] = ['low', 'off']
+
+/** What `loadedWindow` may be: `auto` reads the window the provider's server loaded, where its preset or protocol names a server that reports one, and `off` keeps `contextTokens` alone. */
+export const LOADED_WINDOWS: readonly ('auto' | 'off')[] = ['auto', 'off']
 
 /** The options every HTTP adapter takes. Each adapter documents its defaults. */
 export interface HttpProviderOptions {
@@ -96,6 +101,16 @@ export interface HttpProviderOptions {
   stallTimeoutMs?: number
   /** The retries of a call that failed in passing, from 0 to 5. Default 2. */
   retries?: number
+  /**
+   * The server the provider's endpoint is, which the builder hands over from the preset or the protocol alone, never
+   * from a spec: an adapter that reads it states a `discover`, and one that does not read it refuses the value.
+   */
+  server?: ServerKind
+  /**
+   * Whether a review reads the window the provider's server loaded and counts the lesser of it and `contextTokens`:
+   * `auto`, the default, or `off`, which keeps `contextTokens` alone and reads nothing. It matters only where `server` is set.
+   */
+  loadedWindow?: 'auto' | 'off'
 }
 
 /** What an adapter declares of its protocol, which the shared checks hold the options to. */
@@ -315,6 +330,23 @@ export function wordList(words: readonly string[], conjunction: 'or' | 'and' = '
     : `${words.slice(0, -1).join(', ')} ${conjunction} ${words.at(-1)}`
 }
 
+/** The issue of the option `field`, at `<id>.<field>`, when it is set and is none of `choices`: `must be` and the choices as `wordList` writes them. No message repeats the value. */
+export function choiceIssues(id: string, field: string, value: unknown, choices: readonly string[]): ConfigIssue[] {
+  if (value === undefined || choices.includes(value as string)) return []
+  return [
+    { path: `${id}.${field}`, message: `must be ${wordList(choices)}` },
+  ]
+}
+
+/** The issue of a `server` option on an adapter that reads no server's API, at `<id>.server`: it is refused, never left to be ignored. No message repeats the value. */
+export function unreadServerIssues(id: string, server: unknown): ConfigIssue[] {
+  return server === undefined
+    ? []
+    : [
+        { path: `${id}.server`, message: 'must be left out: quorum reads no server of this protocol' },
+      ]
+}
+
 /** Whether `value` is a whole number of tokens, at least 1 and safe to count with. */
 function isTokenCount(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 1
@@ -400,7 +432,7 @@ export function attemptFacts({ timeoutMs, stallTimeoutMs }: Pick<HttpProviderOpt
  * message repeats a value: a key, a header value or a URL can be a secret.
  */
 export function httpOptionIssues(options: HttpProviderOptions, rules: AdapterRules): ConfigIssue[] {
-  const { id, baseUrl, apiKey, headers, query, extraBody, temperature, maxTokens, contextTokens, systemPrompt, structuredOutput, stream, timeoutMs, stallTimeoutMs, retries } = options
+  const { id, baseUrl, apiKey, headers, query, extraBody, temperature, maxTokens, contextTokens, systemPrompt, structuredOutput, stream, timeoutMs, stallTimeoutMs, retries, loadedWindow } = options
   const { auth, structuredOutputs } = rules
   const fixedHeaders = rules.fixedHeaders.map(name => name.toLowerCase())
   const issues = [
@@ -438,6 +470,7 @@ export function httpOptionIssues(options: HttpProviderOptions, rules: AdapterRul
   }
   if (stream !== undefined && typeof stream !== 'boolean') issues.push({ path: `${id}.stream`, message: 'must be true or false' })
   issues.push(...attemptIssues(id, timeoutMs, retries, stallTimeoutMs))
+  issues.push(...choiceIssues(id, 'loadedWindow', loadedWindow, LOADED_WINDOWS))
   return issues
 }
 
@@ -522,6 +555,31 @@ export function adaptsOf(options: Pick<HttpProviderOptions, 'thinking' | 'struct
         ? { stream: true as const }
         : {},
     },
+  }
+}
+
+/**
+ * What an adapter states of its server's window: the read of its `server`'s API, `discover`, unless the options set
+ * `loadedWindow` to `off` or name no server. The read goes to the provider's own origin with the headers, the redactions and the
+ * query its requests have, and the model's id, and nothing of the review.
+ */
+export function discoverFacts(server: ServerKind | undefined, options: Pick<HttpProviderOptions, 'id' | 'baseUrl' | 'model' | 'query' | 'loadedWindow'>, prepared: Pick<PreparedHttp, 'headers' | 'redact'>): { readonly discover?: NonNullable<Provider['discover']> } {
+  if (server === undefined || options.loadedWindow === 'off') return {}
+  const { id, baseUrl, model, query } = options
+  const access: ServerAccess = {
+    providerId: id,
+    baseUrl,
+    model,
+    headers: prepared.headers,
+    redact: prepared.redact,
+    ...query === undefined
+      ? {}
+      : {
+          query: { ...query },
+        },
+  }
+  return {
+    discover: signal => readWindow(server, access, signal),
   }
 }
 

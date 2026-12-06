@@ -1407,3 +1407,37 @@ describe('gemini streams with a field of the wrong type', () => {
     })
   })
 })
+
+describe('gemini and the window a request carries', () => {
+  const base: GeminiOptions = {
+    id: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    model: 'gemini-3.8-flash',
+    contextTokens: 32768,
+    maxTokens: 100,
+  }
+
+  it('honours a request\'s lower window, and states no read', async () => {
+    const provider = gemini({ ...base, loadedWindow: 'auto' })
+    const plain = gemini({ ...base, contextTokens: 8192 })
+    const lowered = { ...request, window: 8192 }
+    expect(provider.room?.(lowered)).toBe(plain.room?.(request))
+    expect(provider.worstCase?.(lowered)).toBe(plain.worstCase?.(request))
+    expect(provider.room?.({ ...request, window: 65536 })).toBe(provider.room?.(request))
+    expect(provider).not.toHaveProperty('discover')
+    expect(gemini({ ...base, loadedWindow: 'off' })).not.toHaveProperty('discover')
+
+    stubFetch(generateContentResponse)
+    await expect(provider.complete({ ...request, window: 600 })).rejects.toMatchObject({
+      kind: 'too-large',
+      message: expect.stringContaining('more than the server\'s loaded window (600)'),
+    })
+  })
+
+  it.each(['llamacpp', 'ollama'] as const)('refuses a server option, %s, which it does not read, before any request', (server) => {
+    expect(() => gemini({ ...base, server })).toThrow(new ConfigError([
+      { path: 'gemini.server', message: 'must be left out: quorum reads no server of this protocol' },
+    ]))
+    expect(gemini({ ...base, loadedWindow: 'off' })).not.toHaveProperty('discover')
+  })
+})

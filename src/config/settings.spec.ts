@@ -809,6 +809,7 @@ describe('providerView', () => {
       retries: 2,
       thinking: 'low',
       temperature: null,
+      loadedWindow: 'off',
     }
     for (const sink of ['print-config', 'result'] as const) {
       expect(providerView(spec, sink)).toMatchObject({
@@ -819,7 +820,9 @@ describe('providerView', () => {
         retries: 2,
         thinking: 'low',
         temperature: null,
+        loadedWindow: 'off',
       })
+      expect(providerView({ ...spec, loadedWindow: undefined }, sink)).not.toHaveProperty('loadedWindow')
     }
     expect(JSON.stringify(providerView(spec, 'result'))).not.toContain('French')
     expect(settingsSchema.safeParse({

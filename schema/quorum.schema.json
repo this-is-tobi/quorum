@@ -204,6 +204,14 @@
             "minimum": 0,
             "maximum": 5
           },
+          "loadedWindow": {
+            "description": "Whether a review reads the window the provider's server loaded, where its preset or protocol names a server that reports one, and counts the lesser of it and contextTokens: auto, the default, or off, which keeps contextTokens alone",
+            "type": "string",
+            "enum": [
+              "auto",
+              "off"
+            ]
+          },
           "args": {
             "description": "On claude-code, extra claude flags, each with its value: --effort, --fallback-model, --max-budget-usd, or --betas with auth api-key",
             "type": "array",

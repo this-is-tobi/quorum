@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ProviderError } from '../core/errors.ts'
-import { checkFits, contextBudget, replyBudgetOf, roomTokens, textTokens, utf8Length, worstCaseTokens } from './size.ts'
+import type { CompletionRequest } from '../core/ports.ts'
+import { checkFits, contextBudget, replyBudgetOf, requestBudget, roomTokens, textTokens, utf8Length, windowOf, worstCaseTokens } from './size.ts'
 
 const output = {
   name: 'panel_vote',
@@ -316,5 +317,73 @@ describe('worstCaseTokens', () => {
   it('counts each turn\'s text and template, and each turn\'s reply as input to the next', () => {
     expect(worstCaseTokens(shaped, output, contextBudget(100_000, 16_000, 4096), 2)).toBe(2 * (33 + 4096) + 3 * 16_000)
     expect(worstCaseTokens(shaped, output, contextBudget(100_000, 16_000, 4096), 2)).toBe(56_258)
+  })
+})
+
+describe('windowOf', () => {
+  it('is the lesser of contextTokens and a whole-number window, and contextTokens for anything else', () => {
+    expect(windowOf(32768, 8192)).toBe(8192)
+    expect(windowOf(32768, 1)).toBe(1)
+    expect(windowOf(32768, 32767)).toBe(32767)
+    for (const window of [
+      32768,
+      65536,
+      0,
+      -5,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      '8192',
+      null,
+      undefined,
+      {},
+    ]) {
+      expect(windowOf(32768, window)).toBe(32768)
+    }
+  })
+})
+
+describe('requestBudget', () => {
+  const request: CompletionRequest = {
+    system: 'instructions',
+    messages: [
+      { role: 'user', content: 'data' },
+    ],
+    output,
+  }
+
+  it('counts a request against the lesser of contextTokens and its window, and never raises it', () => {
+    const lowered = requestBudget(32768, undefined, { ...request, window: 8192 })
+    expect(lowered.contextTokens).toBe(8192)
+    expect(lowered.loaded).toBe(true)
+    expect(lowered.replyTokens).toBe(16_000)
+    for (const window of [
+      32768,
+      65536,
+      0,
+      1.5,
+      '8192' as unknown as number,
+    ]) {
+      const kept = requestBudget(32768, undefined, { ...request, window })
+      expect(kept.contextTokens).toBe(32768)
+      expect(kept).not.toHaveProperty('loaded')
+    }
+    const alone = requestBudget(32768, 900, request)
+    expect(alone).toEqual(contextBudget(32768, 900))
+  })
+
+  it('reserves the reply budget of the request, at most maxTokens', () => {
+    expect(requestBudget(32768, 1000, { ...request, replyTokens: 4000, window: 8192 })).toEqual({
+      contextTokens: 8192,
+      replyTokens: 1000,
+      templateTokens: 512,
+      loaded: true,
+    })
+  })
+
+  it('names the server\'s loaded window in the guard\'s refusal', () => {
+    const budget = requestBudget(32768, undefined, { ...request, window: 644 })
+    expect(() => checkFits('p', shaped, output, { ...budget, replyTokens: 100 })).toThrow('p: may need 645 tokens, more than the server\'s loaded window (644): 33 for its text at one token per byte, 512 for the chat template and 100 for the reply')
+    expect(() => checkFits('p', shaped, output, { contextTokens: 644, replyTokens: 100 })).toThrow('more than contextTokens (644)')
   })
 })

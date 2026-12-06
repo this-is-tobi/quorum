@@ -5,10 +5,10 @@ import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } fr
 import { postStream, replyOf, snippet } from './http.ts'
 import type { PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, bodyKeyForm, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues } from './options.ts'
+import { adaptsOf, attemptFacts, bodyKeyForm, choiceIssues, discoverFacts, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { MAX_MODEL_TEXT, readAnswer, replyFailure, STREAMED_REASONING, tokenUsage } from './reply.ts'
-import { checkFits, contextBudget, replyBudgetOf, roomTokens, statedReply, worstCaseTokens } from './size.ts'
+import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
 import type { ContextBudget } from './size.ts'
 import { answerTooLong, malformedStream, MAX_ANSWER_CHARS, objectField, objectValue, streamedTokens, streamEnded, textField } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -43,6 +43,8 @@ const THINKING: ThinkingControl = {
 const FORMAT_FIELDS = ['format']
 /** The one spelling of the options key that the adapter merges its own into. */
 const OPTIONS = 'options'
+/** The one server this adapter reads the window of: a self-hosted Ollama, never its cloud. */
+const SERVERS = ['ollama']
 /** The words a 400 may name when the server refuses streaming: the one body field this adapter sends for it. */
 const STREAM_WORDS: NonNullable<PostStreamOptions['streamWords']> = [
   { word: 'stream', refused: 'stream' },
@@ -227,8 +229,10 @@ export async function assembleOllama(items: AsyncIterable<StreamItem>, providerI
  * I1); a local server needs none. `truncate: false` makes a prompt past the model's context a 400, instead
  * of its oldest messages dropped in silence, and `shift: false` makes a reply that fills the context
  * stop as a truncation, instead of part of the prompt dropped so the reply can go on (Ollama 0.12.6 or
- * later; an older server ignores both fields). It sends `contextTokens` as `options.num_ctx`, so the server
- * loads the context the size guard counts with, and refuses, before any request, a request that may not
+ * later; an older server ignores both fields). It sends the window its guard counts with as `options.num_ctx`, so the
+ * server loads that context: `contextTokens`, or the lower window a request carries (`requestBudget`), which a request
+ * lowers and never raises. When the options name `server: ollama`, which the builder gives a self-hosted Ollama, and
+ * `loadedWindow` is not `off`, it states `discover`, the read of that server's own API. It refuses, before any request, a request that may not
  * fit it. It sends the reply's limit, the request's reply budget at most `maxTokens`, else `maxTokens`, else
  * 16000 (`replyBudgetOf`), as `options.num_predict`, so the server bounds a reply's length. It states its worst
  * case from the count its size guard keeps: the text it sends, the template reserve and that budget, and the
@@ -248,12 +252,13 @@ export async function assembleOllama(items: AsyncIterable<StreamItem>, providerI
  * @throws ConfigError with every problem of the options, before any request
  */
 export function ollama(options: OllamaOptions): Provider {
-  const { id, model, auth = 'bearer' as Auth, temperature = 0, maxTokens, contextTokens, systemPrompt = 'native', structuredOutput = 'json', thinking, retries = DEFAULT_RETRIES, stream: streamOption } = options
+  const { id, model, auth = 'bearer' as Auth, temperature = 0, maxTokens, contextTokens, systemPrompt = 'native', structuredOutput = 'json', thinking, retries = DEFAULT_RETRIES, server, stream: streamOption } = options
   const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/api/chat', [
     ...numCtxIssues(id, options.extraBody),
+    ...choiceIssues(id, 'server', server, SERVERS),
     ...thinkingIssues(id, thinking, options.extraBody, THINKING),
   ])
-  const budgetOf = (request: CompletionRequest): ContextBudget => contextBudget(contextTokens, replyBudgetOf(request, maxTokens))
+  const budgetOf = (request: CompletionRequest): ContextBudget => requestBudget(contextTokens, maxTokens, request)
   const adapting = adaptsOf(options, {
     level: 'off',
     control: THINKING,
@@ -269,6 +274,7 @@ export function ollama(options: OllamaOptions): Provider {
     ...streamFacts(streamOption),
     ...statedReply(contextTokens, maxTokens, thinking),
     ...adapting,
+    ...discoverFacts(server, options, { headers, redact }),
     worstCase: request => worstCaseTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     room: request => roomTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     async complete(request) {
@@ -293,7 +299,7 @@ export function ollama(options: OllamaOptions): Provider {
           stream: streams,
           truncate: false,
           shift: false,
-          options: { temperature: temperature ?? undefined, num_predict: budget.replyTokens, num_ctx: contextTokens },
+          options: { temperature: temperature ?? undefined, num_predict: budget.replyTokens, num_ctx: budget.contextTokens },
           format: format(settings.structuredOutput, request.output),
           think: think(settings.thinking),
         }, extraBody),

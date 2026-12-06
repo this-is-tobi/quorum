@@ -21,6 +21,7 @@ describe('presets', () => {
         auth: 'bearer',
         structuredOutput: 'json',
         temperature: 0,
+        server: 'ollama',
         toolModels: [],
       },
       'ollama-cloud': {
@@ -38,6 +39,7 @@ describe('presets', () => {
         structuredOutput: 'schema',
         temperature: 0,
         maxTokensField: 'max_tokens',
+        server: 'lmstudio',
         toolModels: [],
       },
       llamacpp: {
@@ -47,6 +49,7 @@ describe('presets', () => {
         temperature: 0,
         maxTokensField: 'max_tokens',
         lowersThinkingTo: 'off',
+        server: 'llamacpp',
         toolModels: [],
       },
       vllm: {
@@ -56,6 +59,7 @@ describe('presets', () => {
         temperature: 0,
         maxTokensField: 'max_tokens',
         lowersThinkingTo: 'off',
+        server: 'vllm',
         toolModels: [],
       },
       openai: {

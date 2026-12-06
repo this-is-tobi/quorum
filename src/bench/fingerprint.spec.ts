@@ -1306,6 +1306,16 @@ describe('providerIdentity', () => {
     expect(identityOf(object('m'), 'other')).not.toBe(base)
   })
 
+  it('moves the fingerprint when a configuration sets loadedWindow, and keeps the state identity', () => {
+    const base = identityOf(PROVIDER)
+    expect(identityOf({ ...PROVIDER, loadedWindow: 'off' })).toBe(base)
+    expect(identityOf({ ...PROVIDER, loadedWindow: 'auto' })).toBe(base)
+    expect(base).not.toContain('loadedWindow')
+    expect(same(of({ ...PROVIDER, loadedWindow: 'off' }), of(PROVIDER))).toBe(false)
+    expect(same(of({ ...PROVIDER, loadedWindow: 'auto' }), of(PROVIDER))).toBe(false)
+    expect(same(of({ ...PROVIDER, loadedWindow: 'off' }), of({ ...PROVIDER, loadedWindow: 'off' }))).toBe(true)
+  })
+
   it('leaves stream out of a provider\'s identity and keeps it in the fingerprint', () => {
     const base = identityOf(PROVIDER)
     for (const stream of [true, false]) {

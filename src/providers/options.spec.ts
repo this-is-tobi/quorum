@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
-import { adaptsOf, baseUrlIssues, httpOptionIssues, mergeBody, prepareHttp, requestHeaders, requestSettings, streamFacts, thinkingControl, thinkingIssues } from './options.ts'
+import { adaptsOf, baseUrlIssues, choiceIssues, discoverFacts, httpOptionIssues, mergeBody, prepareHttp, requestHeaders, requestSettings, streamFacts, thinkingControl, thinkingIssues, unreadServerIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions } from './options.ts'
 
 describe('baseUrlIssues', () => {
@@ -674,5 +674,42 @@ describe('the stream setting', () => {
     expect(streamFacts(undefined)).toEqual({ streams: true })
     expect(streamFacts(true)).toEqual({ streams: true })
     expect(streamFacts(false)).toEqual({})
+  })
+})
+
+describe('choiceIssues', () => {
+  it('is empty for an unset value or one of the choices, and names the choices otherwise, never the value', () => {
+    expect(choiceIssues('p', 'loadedWindow', undefined, ['auto', 'off'])).toEqual([])
+    expect(choiceIssues('p', 'loadedWindow', 'off', ['auto', 'off'])).toEqual([])
+    expect(choiceIssues('p', 'loadedWindow', 'zz-secret', ['auto', 'off'])).toEqual([
+      { path: 'p.loadedWindow', message: 'must be auto or off' },
+    ])
+    expect(choiceIssues('p', 'server', 7, ['llamacpp', 'vllm', 'lmstudio'])).toEqual([
+      { path: 'p.server', message: 'must be llamacpp, vllm or lmstudio' },
+    ])
+    expect(choiceIssues('p', 'server', 'x', ['ollama'])).toEqual([
+      { path: 'p.server', message: 'must be ollama' },
+    ])
+  })
+})
+
+describe('unreadServerIssues', () => {
+  it('is empty for an unset server and refuses any other, never naming its value', () => {
+    expect(unreadServerIssues('p', undefined)).toEqual([])
+    expect(unreadServerIssues('p', 'zz-secret')).toEqual([
+      { path: 'p.server', message: 'must be left out: quorum reads no server of this protocol' },
+    ])
+  })
+})
+
+describe('discoverFacts', () => {
+  const options = { id: 'p', baseUrl: 'http://127.0.0.1:8080/v1', model: 'local-model' }
+  const prepared = { headers: {}, redact: [] }
+
+  it('states a read only for a named server, unless loadedWindow is off', () => {
+    expect(discoverFacts('llamacpp', options, prepared)).toHaveProperty('discover')
+    expect(discoverFacts('llamacpp', { ...options, loadedWindow: 'auto' }, prepared)).toHaveProperty('discover')
+    expect(discoverFacts('llamacpp', { ...options, loadedWindow: 'off' }, prepared)).toEqual({})
+    expect(discoverFacts(undefined, options, prepared)).toEqual({})
   })
 })

@@ -1586,3 +1586,93 @@ describe('openaiCompatible streams with a field of the wrong type', () => {
     })
   })
 })
+
+describe('openaiCompatible and the window its server loaded', () => {
+  const base: OpenAICompatibleOptions = {
+    id: 'local',
+    baseUrl: 'http://127.0.0.1:8080/v1',
+    model: 'local-model',
+    contextTokens: 32768,
+    apiKey: 'local-key',
+  }
+  const abort = new AbortController().signal
+  const props = {
+    default_generation_settings: { n_ctx: 8192 },
+    total_slots: 2,
+  }
+  const lowered = { ...request, window: 8192 }
+
+  it('states a read for the llamacpp, vllm and lmstudio servers, and none with loadedWindow off or with no server', async () => {
+    const fetchMock = stubFetch(props)
+    const reading = openaiCompatible({ ...base, server: 'llamacpp' })
+    expect(await reading.discover?.(abort)).toEqual({ kind: 'read', window: 8192, slots: 2 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:8080/props?model=local-model')
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ authorization: 'Bearer local-key' })
+    expect(fetchMock.mock.calls[0][1].body).toBeUndefined()
+
+    const vllm = stubFetch({
+      data: [
+        { id: 'local-model', max_model_len: 4096 },
+      ],
+    })
+    expect(await openaiCompatible({ ...base, server: 'vllm' }).discover?.(abort)).toEqual({ kind: 'read', window: 4096 })
+    expect(vllm.mock.calls[0][0]).toBe('http://127.0.0.1:8080/v1/models')
+
+    const lmstudio = stubFetch({
+      models: [
+        {
+          key: 'local-model',
+          loaded_instances: [
+            {
+              id: 'local-model',
+              config: { context_length: 2048, parallel: 4 },
+            },
+          ],
+        },
+      ],
+    })
+    expect(await openaiCompatible({ ...base, server: 'lmstudio' }).discover?.(abort)).toEqual({ kind: 'read', window: 2048, slots: 4 })
+    expect(lmstudio.mock.calls[0][0]).toBe('http://127.0.0.1:8080/api/v1/models')
+
+    expect(openaiCompatible({ ...base, server: 'llamacpp', loadedWindow: 'off' })).not.toHaveProperty('discover')
+    expect(openaiCompatible(base)).not.toHaveProperty('discover')
+    expect(openaiCompatible({ ...base, server: 'llamacpp', loadedWindow: 'auto' })).toHaveProperty('discover')
+  })
+
+  it('sends the provider\'s own query on its read, and a failure of it is a code word that holds none of the key', async () => {
+    const fetchMock = stubFetch({ error: 'bad local-key' }, 503)
+    const reading = openaiCompatible({
+      ...base,
+      server: 'llamacpp',
+      query: { 'api-version': '1' },
+    })
+    expect(await reading.discover?.(abort)).toEqual({ kind: 'unread', failure: 'http', status: 503 })
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:8080/props?api-version=1&model=local-model')
+  })
+
+  it('refuses a server no builder hands and a loadedWindow other than auto or off', () => {
+    expect(() => openaiCompatible({ ...base, server: 'ollama', loadedWindow: 'sometimes' as unknown as 'auto' })).toThrow(new ConfigError([
+      { path: 'local.loadedWindow', message: 'must be auto or off' },
+      { path: 'local.server', message: 'must be llamacpp, vllm or lmstudio' },
+    ]))
+  })
+
+  it('sizes its room, its worst case and its guard at a request\'s lower window', async () => {
+    const plain = openaiCompatible({ ...base, contextTokens: 8192 })
+    const provider = openaiCompatible(base)
+    expect(provider.room?.(lowered)).toBe(plain.room?.(request))
+    expect(provider.worstCase?.(lowered)).toBe(plain.worstCase?.(request))
+    expect(provider.room?.(request)).toBeGreaterThan(provider.room?.(lowered) ?? 0)
+    expect(provider.window).toBe(32768)
+
+    stubFetch(ok)
+    const tight = openaiCompatible({ ...base, contextTokens: 100_000, maxTokens: 100 })
+    await expect(tight.complete({ ...request, window: 600 })).rejects.toMatchObject({
+      kind: 'too-large',
+      message: expect.stringContaining('more than the server\'s loaded window (600)'),
+    })
+    await expect(tight.complete({ ...request, window: 100_000_000 })).resolves.toBeDefined()
+    await expect(tight.complete({ ...request, window: 0 })).resolves.toBeDefined()
+  })
+})
