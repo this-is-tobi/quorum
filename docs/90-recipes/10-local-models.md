@@ -29,6 +29,24 @@ export QUORUM_RESEARCH_CONTEXT_TOKENS=32768
 
 Quorum sends the key as `Authorization: Bearer <key>`. A proxy that reads another header takes `auth` in a config file: [The key header](../20-using/30-providers.md#the-key-header).
 
+### Not through `/v1`
+
+Use Ollama through `preset: ollama` or the `ollama` protocol, its native API, which takes `num_ctx`: Ollama's OpenAI-compatible `/v1` takes none and cuts a prompt past its context in silence. A review whose `openai-compatible` provider has no preset and whose server answers `GET /api/version` with an Ollama version is refused at exit `2` before any request, with the words that name this fix:
+
+```yaml
+version: 1
+providers:
+  local:
+    preset: ollama
+    baseUrl: http://localhost:11434
+    model: qwen3.6:27b
+    contextTokens: 32768
+```
+
+From the environment alone, `QUORUM_RESEARCH_PRESET=ollama` does the same: set it with `QUORUM_RESEARCH_MODEL` and `QUORUM_RESEARCH_CONTEXT_TOKENS`, and `QUORUM_RESEARCH_BASE_URL` as the server's base URL without `/v1`, or leave the base URL unset for the default, `http://localhost:11434`.
+
+With a server that really is Ollama behind `/v1` and cannot be moved, set `OLLAMA_CONTEXT_LENGTH` to at least `contextTokens`, check `ollama ps`, and set `loadedWindow: off` on the provider, which needs a config file, since no environment variable sets it: the check is then not made. The refusal and its words are in [An Ollama server behind `/v1`](../20-using/30-providers.md#an-ollama-server-behind-v1).
+
 ## vLLM
 
 ```bash

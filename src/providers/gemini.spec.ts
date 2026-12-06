@@ -1434,7 +1434,7 @@ describe('gemini and the window a request carries', () => {
     })
   })
 
-  it.each(['llamacpp', 'ollama'] as const)('refuses a server option, %s, which it does not read, before any request', (server) => {
+  it.each(['llamacpp', 'ollama', 'unnamed'] as const)('refuses a server option, %s, which it does not read, before any request', (server) => {
     expect(() => gemini({ ...base, server })).toThrow(new ConfigError([
       { path: 'gemini.server', message: 'must be left out: quorum reads no server of this protocol' },
     ]))

@@ -18,6 +18,7 @@ import { FINDING_FIELDS, FINDING_FIELDS_WITH_RULE, researchRequest, voteRequest 
 import { createQuorum, createQuorumWith } from './quorum.ts'
 import { rulesBlock } from './rules.ts'
 import { resultSchema } from './result-schema.ts'
+import { OLLAMA_OPENAI_WORDS } from './servers.ts'
 import { findingId, FINGERPRINT_PATTERN } from './stages/research.ts'
 import { requestTokens, tokenBound } from './tokens.ts'
 import type { CoverageReport, Finding, IncompleteEntry, LeftOutFile, Profile, Quorum, QuorumEvent, QuorumOptions, QuorumResult, ReviewDocument, ReviewInput, ReviewSettings, ReviewSource, RoleCalls, ScannerIssue, ScannerReport, Usage, VoteFailure } from './types.ts'
@@ -12641,7 +12642,6 @@ describe('the servers\' windows at a review\'s start', () => {
       async () => ({ kind: 'read' }),
       async () => ({ kind: 'unread', failure: 'network' }),
       async () => Promise.reject(new Error('down')),
-      async () => ({ kind: 'refused', reason: 'ollama-openai' }),
     ]
     for (const discover of unchanged) {
       expect(await keysOf(reading('local', 32_768, discover), fake('api', answer))).toEqual(stated)
@@ -12665,6 +12665,24 @@ describe('the servers\' windows at a review\'s start', () => {
     expect(lines[0]).toBe('providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens')
     expect(lines).toHaveLength(2)
     expect(lines[1]).toBe('profiles.security: the research request on local leaves no tokens for the diff, its other tokens 767 over the window, where a hunk may need 1024: the server\'s loaded window 2048 counts 1791 for the instructions, 512 for the chat template and 512 for the reply: lower maxTokens, or load the model with a larger window')
+    expect(events).toEqual([])
+    expect(research.requests).toEqual([])
+  })
+
+  it('rejects with a ConfigError and sends no event and no request when a provider\'s server answers as Ollama behind its OpenAI-compatible API', async () => {
+    const events: QuorumEvent[] = []
+    const research = reading('local', 32_768, async () => ({ kind: 'refused', reason: 'ollama-openai' }))
+    const quorum = createQuorum({
+      profiles: [securityProfile],
+    }, {
+      ...portsFor(securityProfile, research, fake('api', answer)),
+      events: event => events.push(event),
+    })
+    const error = await quorum.review({ diff }).catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(ConfigError)
+    expect((error as ConfigError).issues).toEqual([
+      { path: 'providers.local', message: OLLAMA_OPENAI_WORDS },
+    ])
     expect(events).toEqual([])
     expect(research.requests).toEqual([])
   })

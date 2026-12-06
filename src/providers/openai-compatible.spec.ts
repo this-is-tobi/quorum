@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConfigError } from '../core/errors.ts'
+import { READ_GRACE_MS, READ_TIMEOUT_MS, readServer } from '../core/servers.ts'
 import type { CompletionRequest, StreamSignal } from '../core/ports.ts'
+import { fakeClock, settle } from '../testing/clock.ts'
 import { sent, stubFetch, stubResponses, textReply } from '../testing/http.ts'
+import { fakeServer } from '../testing/server.ts'
 import { chunkedBody, lostStream, openAiStream, sse } from '../testing/streams.ts'
 import { assembleOpenAi, openaiCompatible } from './openai-compatible.ts'
 import { sseItems } from './stream.ts'
@@ -1640,6 +1643,41 @@ describe('openaiCompatible and the window its server loaded', () => {
     expect(openaiCompatible({ ...base, server: 'llamacpp', loadedWindow: 'auto' })).toHaveProperty('discover')
   })
 
+  it('states, for the unnamed server, a read of /api/version that refuses an Ollama answer and is silent on any other', async () => {
+    const asked = stubFetch({ version: '0.12.6' })
+    const unnamed = openaiCompatible({ ...base, server: 'unnamed' })
+    expect(await unnamed.discover?.(abort)).toEqual({ kind: 'refused', reason: 'ollama-openai' })
+    expect(asked.mock.calls[0][0]).toBe('http://127.0.0.1:8080/api/version')
+    expect(asked.mock.calls[0][1].headers).toMatchObject({ authorization: 'Bearer local-key' })
+    stubFetch({ error: 'not found' }, 404)
+    expect(await unnamed.discover?.(abort)).toEqual({ kind: 'read' })
+    expect(openaiCompatible({ ...base, server: 'unnamed', loadedWindow: 'off' })).not.toHaveProperty('discover')
+  })
+
+  it('is silent when the server of an unnamed provider hangs on /api/version: the review reads `read`, which names no gap', async () => {
+    const asked = Promise.withResolvers<void>()
+    const server = await fakeServer(async () => {
+      asked.resolve()
+      return new Promise<void>(() => {})
+    })
+    try {
+      const clock = fakeClock()
+      const pending = readServer(openaiCompatible({ ...base, baseUrl: `${server.url}/v1`, server: 'unnamed' }), { stop: abort, clock })
+      await asked.promise
+      // The abort comes at the grace before the bound, and the adapter's own answer is heard, so the 10 s bound never fires.
+      expect(await settle(clock, pending)).toEqual({ kind: 'read' })
+      expect(clock.now()).toBe(READ_TIMEOUT_MS - READ_GRACE_MS)
+      expect(clock.pending()).toBe(0)
+      // A window read of the same hang is a gap: its failure is a `timeout`.
+      const windowClock = fakeClock()
+      const reading = readServer(openaiCompatible({ ...base, baseUrl: `${server.url}/v1`, server: 'llamacpp' }), { stop: abort, clock: windowClock })
+      expect(await settle(windowClock, reading)).toEqual({ kind: 'unread', failure: 'timeout' })
+      expect(windowClock.now()).toBe(READ_TIMEOUT_MS - READ_GRACE_MS)
+    } finally {
+      await server.close()
+    }
+  })
+
   it('sends the provider\'s own query on its read, and a failure of it is a code word that holds none of the key', async () => {
     const fetchMock = stubFetch({ error: 'bad local-key' }, 503)
     const reading = openaiCompatible({
@@ -1654,7 +1692,7 @@ describe('openaiCompatible and the window its server loaded', () => {
   it('refuses a server no builder hands and a loadedWindow other than auto or off', () => {
     expect(() => openaiCompatible({ ...base, server: 'ollama', loadedWindow: 'sometimes' as unknown as 'auto' })).toThrow(new ConfigError([
       { path: 'local.loadedWindow', message: 'must be auto or off' },
-      { path: 'local.server', message: 'must be llamacpp, vllm or lmstudio' },
+      { path: 'local.server', message: 'must be llamacpp, vllm, lmstudio or unnamed' },
     ]))
   })
 

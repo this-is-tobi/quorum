@@ -334,13 +334,29 @@ A local server serves the window it was started with, which can be less than the
 | `vllm` preset | `GET <baseUrl>/models` | The `max_model_len` of the entry whose `id` is the model; no entry is not loaded |
 | `lmstudio` preset | `GET <root>/api/v1/models` | The least `config.context_length` among the loaded instances of the model; `config.parallel` as the slots when exactly one instance matches |
 | `ollama` preset, or the `ollama` protocol with no preset | `POST <baseUrl>/api/show`, with the model's id alone | The trained context length, `<architecture>.context_length` in `model_info`, which is the most Ollama loads for the `num_ctx` quorum sends |
+| `openai-compatible` with no preset | `GET <root>/api/version` | No window: an answer of Ollama's shape refuses the review, as [An Ollama server behind `/v1`](#an-ollama-server-behind-v1) says |
 | `ollama-cloud`, every hosted preset, `anthropic`, `gemini`, `claude-code`, and a provider object that states none | None | None |
 
 - **The root** is the base URL less its trailing slashes and then one trailing `/v1` segment, so `http://127.0.0.1:8080/v1/` reads under `http://127.0.0.1:8080`. `vllm` reads under its base URL, since its models list sits there.
 - **The read goes to the provider's own origin** with its own `headers`, key and `query`, follows no redirect and carries nothing of the review: a GET with no body, or Ollama's show with the model's id, which every request carries. The reply is capped at 1 MiB and read as numbers only: a word of the server's never reaches a line.
 - **A failed read keeps `contextTokens`.** A server that is down, slow, refuses the read, answers something else or has no model loaded leaves the window as stated, and the review says so by a code word and a status, never by the server's text.
-- **Never by probing.** A preset names the server, because an answer that looks like llama.cpp's proves nothing through a gateway: `ollama-cloud` reads nothing, since a hosted server's show is not the generating runner's.
+- **Never by probing, but for one question.** A preset names the server, because an answer that looks like llama.cpp's proves nothing through a gateway: `ollama-cloud` reads nothing, since a hosted server's show is not the generating runner's. A provider with no preset is asked only whether it is Ollama behind `/v1`, below, and never for a window.
 - **`loadedWindow: off`** states no read: nothing is read, and `contextTokens` is the window.
+
+### An Ollama server behind `/v1`
+
+Ollama's OpenAI-compatible API takes no `num_ctx`, so a prompt past the context Ollama loaded is cut in silence, and a review of what was left can come back clean. A provider of the `openai-compatible` protocol with no preset, whose base URL is a server of that kind, is the one case quorum cannot size a request for. So a review asks its server once, before any request, `GET <root>/api/version`, with the provider's own headers, key and `query`, no redirect followed. A 2xx JSON object whose `version` is a string of Ollama's shape, three whole numbers with an optional suffix such as `0.12.6` or `0.12.6-rc1`, refuses the review at exit `2`, before the first request and before any progress event:
+
+```text
+Error: providers.local: answers as an Ollama server on its OpenAI-compatible API, which cuts a prompt past its context in silence and takes no num_ctx: use preset: ollama, its native API, or set loadedWindow: off once OLLAMA_CONTEXT_LENGTH is at least contextTokens
+```
+
+- **Use `preset: ollama`**, with the server's base URL and no `/v1`: it sends `num_ctx` and refuses a prompt that does not fit ([Local models](../90-recipes/10-local-models.md#ollama)).
+- **From the environment alone**, set `QUORUM_RESEARCH_PRESET=ollama` (`QUORUM_VOTER_PRESET` for the voter) with the model and its context size, and `QUORUM_RESEARCH_BASE_URL` as the server's base URL without `/v1`, or no base URL for the default, `http://localhost:11434`: [The environment variables](./20-configuration.md#the-environment-variables).
+- **Or set `loadedWindow: off`** on the provider, once `OLLAMA_CONTEXT_LENGTH` on the server is at least `contextTokens` and `ollama ps` shows that context. The check is then not made, and nothing else is read from the server. It has no environment variable: it needs a config file.
+- **Any other answer is no signal.** A 404, a server error, a reply that is no JSON, a `version` that is not three numbers (`v1`, `7`) and a server that is down leave the review as it was, silently: the check never fails a review for a server that does not answer.
+- **A gateway that only answers like Ollama is refused too**, since an answer is all the check has: `loadedWindow: off` lifts it.
+- **A preset is never asked whether it is Ollama**: `openai`, `vllm` and the other presets name their server, or are hosted, so the check is made only of a provider with no preset.
 
 ### The model ids a preset refuses
 
@@ -400,7 +416,7 @@ These are the options of the four HTTP adapters. `claudeCode` takes `id`, `model
 | `stallTimeoutMs` | `number` | Learned | How long a streamed attempt may show no progress, in milliseconds, from 1000 to 86400000: [The stall window](#the-stall-window) |
 | `retries` | `number` | `2` | How many times a call that failed in passing is tried again, from 0 to 5: [What is retried](#what-is-retried) |
 | `loadedWindow` | `'auto' \| 'off'` | `'auto'` | Whether a review reads the window the provider's server loaded and counts the lesser of it and `contextTokens`, where the preset or the protocol names a server that reports one; `off` keeps `contextTokens` alone and reads nothing: [The window a server loaded](#the-window-a-server-loaded) |
-| `server` | `'llamacpp' \| 'vllm' \| 'lmstudio' \| 'ollama'` | The builder's | The server whose own API a read of the loaded window goes to. The builder sets it from the preset, or from the `ollama` protocol with no preset, and no spec sets it; an adapter refuses a server it does not read: `<id>.server: must be llamacpp, vllm or lmstudio` (`openaiCompatible`), `must be ollama` (`ollama`) |
+| `server` | `'llamacpp' \| 'vllm' \| 'lmstudio' \| 'ollama' \| 'unnamed'` | The builder's | The server whose own API a read goes to. The builder sets it from the preset, from the `ollama` protocol with no preset, or to `unnamed` for `openai-compatible` with no preset, which asks only whether the server is Ollama behind `/v1`, and no spec sets it; an adapter refuses a server it does not read: `<id>.server: must be llamacpp, vllm, lmstudio or unnamed` (`openaiCompatible`), `must be ollama` (`ollama`), `must be left out: quorum reads no server of this protocol` (`anthropic`, `gemini`) |
 | `systemPrompt` | `'native' \| 'inline'` | `'native'` | `native` sends the system text in the protocol's own place; `inline` puts it at the head of the first user message, joined by a blank line, for a chat template that rejects a system role |
 | `structuredOutput` | `'prompt' \| 'json' \| 'schema'` | The adapter's | How the reply's shape reaches the endpoint: [Structured output](#structured-output) |
 | `thinking` | `'low' \| 'off'` | The server's own | How much the model thinks, sent as the protocol's own control: [Thinking](#thinking) |
@@ -615,7 +631,7 @@ Each adapter checks its options when it is called, before any request, and throw
 | `<id>.retries` | `must be a whole number from 0 to 5` |
 | `<id>.stallTimeoutMs` | `must be a whole number of milliseconds from 1000 to 86400000` |
 | `<id>.loadedWindow` | `must be auto or off` |
-| `<id>.server` | `must be llamacpp, vllm or lmstudio` (`openai-compatible`) or `must be ollama` (`ollama`) |
+| `<id>.server` | `must be llamacpp, vllm, lmstudio or unnamed` (`openai-compatible`), `must be ollama` (`ollama`) or `must be left out: quorum reads no server of this protocol` (`anthropic` and `gemini`) |
 | `<id>.maxTokensField` | `must be max_tokens or max_completion_tokens` |
 | `<id>.query.<name>` | `would carry a key in the URL: set apiKey instead` |
 | `<id>.query.alt` | `is set by the adapter and cannot be replaced` |

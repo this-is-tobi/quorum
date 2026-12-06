@@ -19,6 +19,9 @@ import type { Discovery, Provider, WindowFailure } from './ports.ts'
 import type { ProfileRun, Target } from './stages/context.ts'
 import type { Adaptation, ProviderRef } from './types.ts'
 
+/** What a provider whose server answers as Ollama behind its OpenAI-compatible API is told, after its id: the words of the refusal, code words only. */
+export const OLLAMA_OPENAI_WORDS = 'answers as an Ollama server on its OpenAI-compatible API, which cuts a prompt past its context in silence and takes no num_ctx: use preset: ollama, its native API, or set loadedWindow: off once OLLAMA_CONTEXT_LENGTH is at least contextTokens'
+
 /** How long a read of a server may take, in milliseconds, on the review's clock: a server that is down or silent delays the review's start by this much at most. */
 export const READ_TIMEOUT_MS = 10_000
 
@@ -178,12 +181,32 @@ function loadedIssues(stated: ProfileRun, effective: ProfileRun): ConfigIssue[] 
       ])
 }
 
+/** The refusals of the providers whose server answered as Ollama on its OpenAI-compatible API: one at each provider's id, in the order a run first uses them. */
+function refusedIssues(runs: readonly ProfileRun[], reads: ReadonlyMap<Provider, Discovery>): ConfigIssue[] {
+  const seen = new Set<Provider>()
+  const issues: ConfigIssue[] = []
+  for (const run of runs) {
+    for (const target of [run.research, ...run.lenses]) {
+      if (seen.has(target.provider)) continue
+      seen.add(target.provider)
+      if (reads.get(target.provider)?.kind === 'refused') {
+        issues.push({
+          path: issuePath(['providers', target.ref.id]),
+          message: OLLAMA_OPENAI_WORDS,
+        })
+      }
+    }
+  }
+  return issues
+}
+
 /**
  * The runs of a review at the windows its reads found: each provider object's read lowers the targets that use it, the budgets and rooms
  * of every run are computed again at the effective windows (`profileBudgets`, with the same signature `createQuorum` uses at the stated
  * ones), and a run whose room the lower window leaves under what a hunk may need is a refusal, with one issue first that names the
  * loaded window, since the room's own words name `contextTokens`, which the operator set high enough. A read that refused, failed or
- * found nothing lowers nothing.
+ * found nothing lowers nothing; one that refused, because the server answers as Ollama behind its OpenAI-compatible API, is an issue
+ * of its own at the provider's id, before every other.
  */
 export function loadedRuns(runs: readonly ProfileRun[], reads: ReadonlyMap<Provider, Discovery>, settings: BudgetSettings): Loaded {
   const effective = runs.map((run) => {
@@ -227,7 +250,7 @@ export function loadedRuns(runs: readonly ProfileRun[], reads: ReadonlyMap<Provi
     profileBudgets(run, target => target.window, settings),
   ]))
   const messages = new Set<string>()
-  const issues: ConfigIssue[] = []
+  const issues: ConfigIssue[] = refusedIssues(runs, reads)
   effective.forEach((run, index) => {
     const room = roomIssues(run.id, budgets[run.id], run, run.maxFindings)
     if (room.length === 0) return

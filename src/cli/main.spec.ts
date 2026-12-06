@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import packageJson from '../../package.json' with { type: 'json' }
 import { documentSha256 } from '../core/documents.ts'
+import { OLLAMA_OPENAI_WORDS } from '../core/servers.ts'
 import { securityProfile } from '../profiles/security.ts'
 import { fakeClaudeEnv, readFakeRecord, writeFakeClaude } from '../testing/claude.ts'
 import { fakeClock } from '../testing/clock.ts'
@@ -14,9 +15,10 @@ import * as fixtures from '../testing/fixtures/claude-code.ts'
 import * as diffs from '../testing/fixtures/git.ts'
 import { harness } from '../testing/cli.ts'
 import { fakeGit, treeReply } from '../testing/git.ts'
+import { fakeServer } from '../testing/server.ts'
 import { fakeTerminal } from '../testing/terminal.ts'
 import type { GitCall, GitReply, TreeFile } from '../testing/git.ts'
-import { chatReply, jsonReply, ollamaReply, sent, stubChat, stubFetch, stubOllamaChat, textReply } from '../testing/http.ts'
+import { chatReply, jsonReply, ollamaReply, sent, stubChat, stubFetch, stubFetchWithReads, stubOllamaChat, textReply } from '../testing/http.ts'
 import type { ViewFacts } from './view/model.ts'
 import { CSI, CURSOR_SHOW } from './view/terminal.ts'
 import { EXIT, interruptSignal, runCli } from './main.ts'
@@ -302,7 +304,7 @@ describe('runCli', () => {
   })
 
   it('exits 3 when the model endpoint fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')))
+    stubFetchWithReads(vi.fn().mockRejectedValue(new TypeError('fetch failed')))
     const { io } = harness({ env: MODEL, stdin: DIFF })
     expect(await runCli(io)).toBe(EXIT.runtime)
   })
@@ -313,14 +315,14 @@ describe('runCli', () => {
         throw Object.create(null)
       },
     }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply))
+    stubFetchWithReads(vi.fn().mockResolvedValue(reply))
     const { io, stdout } = harness({ env: MODEL, stdin: DIFF })
     expect(await runCli(io)).toBe(EXIT.incomplete)
     expect(JSON.parse(stdout()).meta.incomplete.map((entry: { reason: string }) => entry.reason)).toEqual(['research-failed'])
   })
 
   it('exits 4 with a reply-cut-off gap when a gating profile\'s research reply is cut off, its one-hunk diff being at the floor at once', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => jsonReply({
+    stubFetchWithReads(vi.fn().mockImplementation(async () => jsonReply({
       choices: [
         {
           finish_reason: 'length',
@@ -340,7 +342,7 @@ describe('runCli', () => {
   })
 
   it('exits 3 with the provider-down line, then the server\'s own words, when the endpoint answers 500 to every call', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => failed('busy now')))
+    stubFetchWithReads(vi.fn().mockImplementation(async () => failed('busy now')))
     const { io, stdout, stderr } = harness({ env: MODEL, stdin: DIFF })
     expect(await runCli(io)).toBe(EXIT.runtime)
     expect(stdout()).toBe('')
@@ -748,6 +750,72 @@ describe('runCli', () => {
     expect(JSON.parse((fetchMock.mock.calls[1][1] as { body: string }).body).options).toMatchObject({ num_ctx: 131_072 })
     expect(stderr()).toContain('default: the server\'s loaded window could not be read (http 404): the review counts contextTokens 131072; set loadedWindow: off to skip the read\n')
     expect(stderr()).not.toContain('model not found')
+  })
+
+  describe('an OpenAI-compatible provider whose server answers as Ollama', () => {
+    const open: Array<{ close: () => Promise<void> }> = []
+    afterEach(async () => {
+      await Promise.all(open.splice(0).map(async server => server.close()))
+    })
+
+    /** A server on the loopback that answers `/api/version` as Ollama does, any chat as an empty review, and counts each path asked. */
+    async function ollamaBehindV1(): Promise<{ url: string, asked: (path: string) => number }> {
+      const counts = new Map<string, number>()
+      const server = await fakeServer(async (incoming, response) => {
+        for await (const part of incoming) void part
+        const path = incoming.url ?? ''
+        counts.set(path, (counts.get(path) ?? 0) + 1)
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(path === '/api/version'
+          ? JSON.stringify({ version: '0.12.6' })
+          : JSON.stringify({
+              choices: [
+                {
+                  message: { content: '{"findings":[]}' },
+                  finish_reason: 'stop',
+                },
+              ],
+            }))
+      })
+      open.push(server)
+      return {
+        url: server.url,
+        asked: path => counts.get(path) ?? 0,
+      }
+    }
+
+    it('refuses a review whose OpenAI-compatible provider answers as Ollama, exit 2, before any request', async () => {
+      const server = await ollamaBehindV1()
+      const { io, stdout, stderr } = harness({
+        env: { ...DEFAULT, QUORUM_RESEARCH_BASE_URL: `${server.url}/v1` },
+        stdin: DIFF,
+      })
+      expect(await runCli(io)).toBe(EXIT.usage)
+      expect(stdout()).toBe('')
+      expect(stderr()).toBe(`Research (m @ ${server.url})...\nPanel will use m @ ${server.url}\nError: providers.default: ${OLLAMA_OPENAI_WORDS}\n`)
+      expect(server.asked('/api/version')).toBe(1)
+      expect(server.asked('/v1/chat/completions')).toBe(0)
+    })
+
+    it('reviews that provider with loadedWindow: off, reading nothing', async () => {
+      const server = await ollamaBehindV1()
+      const config = write('ollama-behind-v1.yaml', [
+        'providers:',
+        `  local: {protocol: openai-compatible, baseUrl: "${server.url}/v1", model: m, contextTokens: 131072, loadedWindow: off}`,
+        'roles: {research: local}',
+        '',
+      ].join('\n'))
+      const { io, stderr } = harness({
+        argv: ['-c', config],
+        env: {},
+        cwd: dir,
+        stdin: DIFF,
+      })
+      expect(await runCli(io)).toBe(EXIT.ok)
+      expect(stderr()).not.toContain('Ollama')
+      expect(server.asked('/api/version')).toBe(0)
+      expect(server.asked('/v1/chat/completions')).toBeGreaterThan(0)
+    })
   })
 
   it('sends the OpenAI-compatible request when a base URL is the only endpoint variable, as before', async () => {
@@ -2311,7 +2379,7 @@ describe('flags', () => {
       }))
     })
     for (let calls = 0; calls < 3; calls += 1) fetchMock.mockImplementationOnce(async () => chatReply(vote(true)))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const { io, stdout, stderr } = harness({
       argv: ['--output', 'json=gone/r.json'],
       cwd,
@@ -2340,7 +2408,7 @@ describe('flags', () => {
       }))
     })
     for (let calls = 0; calls < 3; calls += 1) fetchMock.mockImplementationOnce(async () => chatReply(vote(true)))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const { io, stderr } = harness({
       argv: [
         '--view',
@@ -2424,7 +2492,7 @@ describe('flags', () => {
     expect(unusable.stderr).not.toMatch(/SNIPPET|CANARY|holds no object/)
     expect(unusable.stdout).not.toMatch(/SNIPPET|CANARY|holds no object|"detail"/)
 
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => failed('SERVER-CANARY')))
+    stubFetchWithReads(vi.fn().mockImplementation(async () => failed('SERVER-CANARY')))
     const refused = await run(MODEL)
     expect(refused.code).toBe(EXIT.runtime)
     expect(refused.stderr.trimEnd().split('\n').at(-1)).toBe('Error: default: its one call failed (http 500): lower concurrency or wait')
@@ -2450,7 +2518,7 @@ describe('flags', () => {
   })
 
   it('writes a provider down in its fixed words alone under --view public', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => failed('SERVER-CANARY')))
+    stubFetchWithReads(vi.fn().mockImplementation(async () => failed('SERVER-CANARY')))
     const { io, stderr, stdout } = harness({
       argv: ['--view', 'public'],
       env: MODEL,
@@ -2755,7 +2823,7 @@ describe('interrupts', () => {
     const fetchMock = vi.fn().mockImplementationOnce(() => new Promise<Response>((resolve) => {
       release = content => resolve(chatReply(content))
     })).mockImplementation(async () => chatReply(vote(true)))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     return {
       fetchMock,
       release: content => release(content),
@@ -2875,7 +2943,7 @@ describe('interrupts', () => {
     const fetchMock = vi.fn().mockImplementationOnce(() => new Promise<Response>((_resolve, reject) => {
       fail = reject
     })).mockRejectedValue(new TypeError('fetch failed'))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const clock = fakeClock()
     const { io, stderr } = harness({
       env: MODEL,
@@ -2961,7 +3029,7 @@ function heldChat(first: Response, ...rest: string[]): { fetchMock: ReturnType<t
       release = () => resolve(first)
     })
   })
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetchWithReads(fetchMock)
   return {
     fetchMock,
     release: () => release(),
@@ -3120,7 +3188,7 @@ describe('progress modes', () => {
     expect(await runCli(clean.io)).toBe(EXIT.ok)
     expect(clean.stderr()).toBe('')
 
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(textReply('bad request', 400)))
+    stubFetchWithReads(vi.fn().mockResolvedValue(textReply('bad request', 400)))
     const failed = harness({
       argv: ['--progress', 'none'],
       env: MODEL,
@@ -3262,7 +3330,7 @@ describe('progress modes', () => {
 describe('the summary of a capped review', () => {
   /** A fetch whose first call is the research reply, and whose later calls keep every vote. */
   function researchThenVotes(research: string): void {
-    vi.stubGlobal('fetch', vi.fn().mockImplementationOnce(async () => chatReply(research)).mockImplementation(async () => chatReply(vote(true))))
+    stubFetchWithReads(vi.fn().mockImplementationOnce(async () => chatReply(research)).mockImplementation(async () => chatReply(vote(true))))
   }
 
   it('names findingsCap for the findings the cap left unread, in the summary, the gap and the run\'s result', async () => {
@@ -3320,7 +3388,7 @@ describe('interruptSignal', () => {
 
 describe('inert output', () => {
   it('writes the server text an error quotes inert, on one line, as the line after the provider-down line', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => failed('\u009B2J\u202Eboom\n::error::x')))
+    stubFetchWithReads(vi.fn().mockImplementation(async () => failed('\u009B2J\u202Eboom\n::error::x')))
     const { io, stderr } = harness({ env: MODEL, stdin: DIFF })
     expect(await runCli(io)).toBe(EXIT.runtime)
     expect(stderr()).toContain('Error: default: its one call failed (http 500): lower concurrency or wait\ndefault: HTTP 500: "<U+009B>2J<U+202E>boom\\n::error::x"\n')
@@ -3355,7 +3423,7 @@ describe('inert output', () => {
   })
 
   it('writes the JSON result inert: it parses back to the text the servers sent', async () => {
-    vi.stubGlobal('fetch', vi.fn()
+    stubFetchWithReads(vi.fn()
       .mockImplementationOnce(async () => chatReply(JSON.stringify({
         findings: [FINDING],
       })))
@@ -4020,7 +4088,7 @@ describe('the sources', () => {
   it('prints the estimate of a path review on stderr before any call', async () => {
     const written: string[] = []
     let beforeTheCall = ''
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => {
+    stubFetchWithReads(vi.fn().mockImplementation(async () => {
       beforeTheCall ||= written.join('')
       return chatReply(JSON.stringify({ findings: [] }))
     }))
@@ -4188,7 +4256,7 @@ describe('the sources', () => {
 
   it('runs a path review that 0.8.0 would have held, its expected spend and calls in flight past 2000000, to its end, under its worst case as cap and a deadline of 24 hours, after the large review\'s warning', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] })))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const { io, stdout, stderr } = harness({
       argv: ['--path', 'src'],
       env: MODEL,
@@ -4219,7 +4287,7 @@ describe('the sources', () => {
   it('names a set maxFindings in a path review\'s estimate, and counts the votes at it', async () => {
     const config = write('findings.yaml', `${TEAM_YAML}maxFindings: 3\n`)
     const fetchMock = vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] })))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const { io, stderr } = harness({
       argv: ['--config', config, '--path', 'src'],
       git: bigGit().seam,
@@ -4248,7 +4316,7 @@ describe('the sources', () => {
             quote: `compute(${index})`,
           })),
         })))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const { io, stdout, stderr } = harness({
       argv: ['--config', config, '--path', 'src'],
       git: bigGit(60_000).seam,
@@ -4282,7 +4350,7 @@ describe('the sources', () => {
       '      - {id: grounded, question: "Is it backed by a stated convention?"}',
       '',
     ].join('\n'))
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] }))))
+    stubFetchWithReads(vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] }))))
     const { io, stderr } = harness({
       argv: ['--config', config, '--path', 'src'],
       git: bigGit(9000).seam,
@@ -4316,7 +4384,7 @@ describe('the sources', () => {
     /** A path review of the tree under `profiles`, on `--progress` `progress`: the whole review's lines of its estimate, each as written (a profile's own start with its id). */
     async function estimating(profiles: string, progress: 'plain' | 'json'): Promise<string[]> {
       const config = write(`every-profile-${progress}.yaml`, `${TEAM_YAML}profiles:\n${profiles}`)
-      vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] }))))
+      stubFetchWithReads(vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] }))))
       const { io, stderr } = harness({
         argv: [
           '--config',
@@ -4356,7 +4424,7 @@ describe('the sources', () => {
   it('reads a config\'s findingsCap as a path review\'s finding cap, and its bounds line says so', async () => {
     const config = write('findings-cap.yaml', `${TEAM_YAML}findingsCap: 7\n`)
     const fetchMock = vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] })))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const { io, stderr } = harness({
       argv: ['--config', config, '--path', 'src'],
       git: bigGit().seam,
@@ -4387,7 +4455,7 @@ describe('the sources', () => {
     ],
   ])('reads %s as a path review\'s finding cap', async (_name, setting, env, cap) => {
     const config = write('findings-cap-over.yaml', `${TEAM_YAML}${setting}`)
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] }))))
+    stubFetchWithReads(vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] }))))
     const { io, stderr } = harness({
       argv: ['--config', config, '--path', 'src'],
       env,
@@ -4418,7 +4486,7 @@ describe('the sources', () => {
 
   it('runs a path review under an explicit maxReviewTokens below its estimate to the cap, after its warning, the rest a token-cap gap', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => chatReply(JSON.stringify({ findings: [] })))
-    vi.stubGlobal('fetch', fetchMock)
+    stubFetchWithReads(fetchMock)
     const { io, stdout, stderr } = harness({
       argv: ['--path', 'src'],
       env: { ...MODEL, QUORUM_MAX_REVIEW_TOKENS: '120000' },
@@ -4555,7 +4623,7 @@ describe('the sources', () => {
       const fetchMock = vi.fn().mockImplementationOnce(() => new Promise<Response>((resolve) => {
         release = content => resolve(chatReply(content))
       })).mockImplementation(async () => chatReply(vote(true)))
-      vi.stubGlobal('fetch', fetchMock)
+      stubFetchWithReads(fetchMock)
       return {
         fetchMock,
         release: content => release(content),
@@ -4593,7 +4661,7 @@ describe('the sources', () => {
 
     it('removes the default directory once the review completes with nothing left for a rerun', async () => {
       let during = false
-      vi.stubGlobal('fetch', vi.fn(async () => {
+      stubFetchWithReads(vi.fn(async () => {
         during = existsSync(place())
         return chatReply('{"findings":[]}')
       }))

@@ -1087,9 +1087,20 @@ describe('the server a built provider reads the window of', () => {
     expect(await readAt({ preset: 'llamacpp', server: 'vllm' })).toBe('http://127.0.0.1:9931/props?model=local-model')
     expect(await readAt({ preset: 'openai', server: 'vllm', apiKey: 'k' })).toBeUndefined()
     expect(await readAt({ preset: 'anthropic', server: 'ollama', apiKey: 'k' })).toBeUndefined()
-    expect(await readAt({ protocol: 'openai-compatible', baseUrl: 'http://127.0.0.1:8080/v1', server: 'llamacpp' })).toBeUndefined()
+    expect(await readAt({ protocol: 'openai-compatible', baseUrl: 'http://127.0.0.1:8080/v1', server: 'llamacpp' })).toBe('http://127.0.0.1:8080/api/version')
     expect(build({ preset: 'llamacpp', loadedWindow: 'off' })).not.toHaveProperty('discover')
     expect(build({ preset: 'llamacpp', loadedWindow: 'auto' })).toHaveProperty('discover')
+  })
+
+  it('hands an OpenAI-compatible provider with no preset the unnamed server, and loadedWindow off states no read', async () => {
+    const spec = { protocol: 'openai-compatible', baseUrl: 'http://127.0.0.1:8080/v1' }
+    expect(await readAt(spec)).toBe('http://127.0.0.1:8080/api/version')
+    expect(await readAt({ ...spec, server: 'unnamed' })).toBe('http://127.0.0.1:8080/api/version')
+    expect(build(spec)).toHaveProperty('discover')
+    expect(build({ ...spec, loadedWindow: 'off' })).not.toHaveProperty('discover')
+    // A preset that names no server, and the ollama protocol, which reads its own.
+    expect(await readAt({ preset: 'openai', apiKey: 'k' })).toBeUndefined()
+    expect(await readAt({ protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434', server: 'unnamed' })).toBe('http://127.0.0.1:11434/api/show')
   })
 
   it('hands a plain ollama protocol the ollama server, and ollama-cloud none', async () => {
