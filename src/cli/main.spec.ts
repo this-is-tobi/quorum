@@ -121,6 +121,7 @@ const USAGE = [
   '       quorum bench [options] <suite>',
   '       quorum report [options] [<result>|-]',
   '       quorum mcp [options]',
+  '       quorum check [options]',
   '',
   'Options:',
   '  -c, --config <path>      Read this config file, over QUORUM_CONFIG',
@@ -4760,6 +4761,7 @@ describe('the sources', () => {
       '       quorum bench [options] <suite>',
       '       quorum report [options] [<result>|-]',
       '       quorum mcp [options]',
+      '       quorum check [options]',
     ])
     const options = lines.slice(lines.indexOf('Options:') + 1).filter(line => line !== '')
     expect(options).toHaveLength(29)
@@ -4785,6 +4787,29 @@ describe('the sources', () => {
     writeFileSync(join(cwd, 'report'), '\n')
     const reviewed = harness({
       argv: ['./report'],
+      cwd,
+      env: MODEL,
+    })
+    expect(await runCli(reviewed.io)).toBe(EXIT.ok)
+    expect(reviewed.stderr()).toContain('empty diff: nothing to review')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('runs quorum check for the check subcommand, and reviews a file named check as ./check', async () => {
+    const cwd = mkdtempSync(join(dir, 'check-'))
+    const fetchMock = stubChat()
+    const refused = harness({
+      argv: ['check', 'extra'],
+      cwd,
+      env: MODEL,
+    })
+    expect(await runCli(refused.io)).toBe(EXIT.usage)
+    expect(refused.stderr()).toMatch(/^Error: takes no argument, and 1 were given\nUsage: quorum check \[options\]\n/)
+    expect(refused.stdout()).toBe('')
+
+    writeFileSync(join(cwd, 'check'), '\n')
+    const reviewed = harness({
+      argv: ['./check'],
       cwd,
       env: MODEL,
     })

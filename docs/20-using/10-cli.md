@@ -1,6 +1,6 @@
 # The CLI
 
-The `quorum` command reviews one diff with the profiles its config selects, the security profile alone by default, writes the report on stdout and exits with a code that says what to do with it. This page is its whole surface: the invocation, what it reads, what goes to stdout and stderr, the report, every exit code, and how a CI job should read them. Its settings are a config file that `--config` or `QUORUM_CONFIG` names and the environment variables, on [Configuration](./20-configuration.md). Its three subcommands are `quorum report`, which renders a result a review saved, `quorum bench`, which measures configurations on a suite of bugs, and `quorum mcp`, which serves the review as a tool to an agent: [quorum report](#quorum-report), [quorum bench](#quorum-bench) and [quorum mcp](#quorum-mcp).
+The `quorum` command reviews one diff with the profiles its config selects, the security profile alone by default, writes the report on stdout and exits with a code that says what to do with it. This page is its whole surface: the invocation, what it reads, what goes to stdout and stderr, the report, every exit code, and how a CI job should read them. Its settings are a config file that `--config` or `QUORUM_CONFIG` names and the environment variables, on [Configuration](./20-configuration.md). Its four subcommands are `quorum report`, which renders a result a review saved, `quorum bench`, which measures configurations on a suite of bugs, `quorum mcp`, which serves the review as a tool to an agent, and `quorum check`, which tests each provider of a config with a few fixed requests: [quorum report](#quorum-report), [quorum bench](#quorum-bench), [quorum mcp](#quorum-mcp) and [quorum check](#quorum-check).
 
 ```text
 Usage: quorum [options] [diff-file]
@@ -11,6 +11,7 @@ Usage: quorum [options] [diff-file]
        quorum bench [options] <suite>
        quorum report [options] [<result>|-]
        quorum mcp [options]
+       quorum check [options]
 
 Options:
   -c, --config <path>      Read this config file, over QUORUM_CONFIG
@@ -63,7 +64,7 @@ quorum --path src --at v1.2.0
 - **`--local` and `--staged`** are sources too, for what is not committed yet: `--local` is what `git add -A` would commit, untracked files included, and `--staged` what the next commit holds. A second source is refused as `--range` is: `Error: --staged: cannot be given with --local: give one source`. A repository whose own config names a filter program exits `2` unless `--trust-repo-config` says the repository is yours: [Trust](./15-sources.md#trust). `--trust-repo-config` alone is `Error: --trust-repo-config: needs --local or --staged`.
 - **`--path <path>`** is a source too, for the files under a path at a commit rather than a change: `--at <rev>` names the commit, `HEAD` by default, and the tree is read by id, never the working tree. It repeats, to review several paths. By default it skips vendored, lockfile, minified, test and binary files, each listed in `meta.leftOut`, and `--no-default-skips` reviews them; it always skips a file named as a secret, or whose text holds a credential, listed and flagged the same way, unless `--send` names it: [The files at a commit](./15-sources.md#the-files-at-a-commit). Quorum prints what a path review may cost before it calls a model, and derives its token cap and its deadline from that estimate, never holding the review for its size: [The bounds of a path review](./15-sources.md#the-bounds-of-a-path-review). `--at`, `--large` and `--no-default-skips` without `--path` are `Error: --at: needs --path`, `Error: --large: needs --path` and `Error: --no-default-skips: needs --path`, and a second `--at` is `Error: --at: takes one commit`.
 - **A diff over 16 MiB**, on stdin or in a file, is an error: `Error: the diff is over 16 MiB, the most quorum reads`, then the usage, exit `2`. The bytes are counted as they arrive, and quorum stops reading there.
-- **`bench`, `report` or `mcp` as the first argument** runs [the bench](#quorum-bench), [`quorum report`](#quorum-report) or [`quorum mcp`](#quorum-mcp), with the arguments after it, before any flag of a review is read. A diff file named `bench`, `report` or `mcp` is reviewed as `quorum ./bench`, `quorum ./report` or `quorum ./mcp`.
+- **`bench`, `report`, `mcp` or `check` as the first argument** runs [the bench](#quorum-bench), [`quorum report`](#quorum-report), [`quorum mcp`](#quorum-mcp) or [`quorum check`](#quorum-check), with the arguments after it, before any flag of a review is read. A diff file named `bench`, `report`, `mcp` or `check` is reviewed as `quorum ./bench`, `quorum ./report`, `quorum ./mcp` or `quorum ./check`.
 
 The flags go before or after the file:
 
@@ -811,6 +812,79 @@ Options:
 | `130` | Interrupted: the records are kept and the reports are written, or nothing is written when it came during the checks and the plan |
 
 These are the bench's own codes, not a review's: it has no `1`, and its `4` means failed or unrun reviews where a review's means an incomplete one. [Benchmarks](./70-bench.md) has the rest: the plan and the progress lines, writing a suite, the run directory, resuming it and re-scoring it, reading the report, what a run costs, where not to run it, and [running a panel suite](./70-bench.md#running-a-panel-suite) from clones.
+
+## quorum check
+
+`quorum check` tests the providers of a config before a review spends on them. It reads the config as a review does, sends each provider a few requests of fixed text, says on stderr what it found, and prints on stdout the settings that fix what failed, as YAML to paste into the config. It reviews no diff, reads no repository and writes no file.
+
+```text
+Usage: quorum check [options]
+
+Check each provider the selected profiles use with a few fixed requests, and print the settings that fix what failed.
+
+Options:
+  -c, --config <path>      Read this config file, over QUORUM_CONFIG
+  -p, --profile <id>       Check the providers of only this profile; repeat it to check several
+  -h, --help               Print this help and exit
+```
+
+```bash
+quorum check
+quorum check -c quorum.yaml -p security
+```
+
+- **Which providers.** The ones the selected profiles use, research and votes, each once, in the order a profile first uses them, as a review reads them: the config of `--config` or `QUORUM_CONFIG` and the profiles of `--profile` or `QUORUM_PROFILES`. A provider no selected profile uses is not checked: `--profile` selects the others. The config's warnings are written first, as `warning:` lines, as a review writes them.
+- **What it sends.** At most four chat requests to each provider, all at once across the providers, of three fixed texts and nothing of a review or a repository: the first asks for `{"ok": true}` in the provider's own JSON mode; a second, only when the first was refused for its format and the provider may step to prompt mode, asks for the same in prompt mode; a third, only when the reply held reasoning and no answer, asks again with thinking lowered; the last asks for a list far longer than its reply limit of 64 tokens, to see whether the server holds to the limit. It also reads the server's own numbers, as a review does (the loaded window and the slots), and asks it one count of the first request where the provider counts. Each request goes to the provider's own origin with its own auth, follows no redirect, is never retried, and has the provider's `timeoutMs`, else five minutes, as its deadline. A check stops sending at 20000 tokens, reservations counted.
+- **What it prints.** A start line, `checking 2 provider(s): local, research`, then each provider's lines below, then `checked 2 provider(s): 1 passed, 1 did not`. Every line holds the provider's id, numbers and code words, never a word a server or a model wrote, and goes through the same inert writer as the review's lines:
+
+| Line | Meaning |
+| --- | --- |
+| `local: reached, its key accepted` | The first request was answered |
+| `local: not reached (network): check baseUrl, and that the server runs` | The request was lost |
+| `local: its key was refused (http 401): check apiKey or its variable` | The server answered 401 or 403 |
+| `local: failed (http 404): check model and baseUrl` | Any other failure of the first request, as the status it came with or its code word |
+| `local: failed (timeout): check that the server runs, or raise timeoutMs` | The first request ran past its deadline |
+| `local: JSON mode works` | The provider's own mode was answered |
+| `local: JSON mode failed, prompt mode works: set structuredOutput: prompt` | The server refused or ignored the JSON mode and answered in prompt mode, which the check confirmed |
+| `local: JSON mode failed` | Neither mode was answered |
+| `local: answers in its reply` | The answer was in the reply |
+| `local: answers only in its reasoning, and in its reply with thinking lowered to off: set thinking: off` | The model reasoned past its reply budget, and answered once thinking was lowered (`off` or `low`) |
+| `local: answers only in its reasoning` | It did not answer in its reply, lowered or not |
+| `local: the reply limit is honoured` | The server cut the long list at the limit |
+| `local: the reply limit is ignored: 210 tokens came back for a limit of 64` | The server sent more than the limit asked |
+| `local: the reply limit is reported wrongly: the reply was cut with no cut-off reported` | The reply was cut and the server did not say so |
+| `local: the reply limit could not be checked` | The reply showed neither: the request was answered, and the check cannot tell |
+| `local: the reply limit could not be checked: its request failed (http 500)` | The limit request itself failed, as the status it came with or its code word (`timeout`, `network`) |
+| `local: the server loaded a window of 8192 tokens, less than contextTokens 32768: set contextTokens: 8192` | The server loaded less than the provider states, which a review would count instead |
+| `local: the server loaded a window of 32768 tokens, and contextTokens 32768 fits it` | The window the server loaded holds the one stated |
+| `local: the server's loaded window could not be read (http 404): set loadedWindow: off to skip the read` | The read failed: its status, or `network`, `timeout` or `unreadable` |
+| `local: the model is not loaded on the server, so its window could not be read: load it with a window of at least 32768 tokens` | The server has not loaded the model |
+| `local: answers as an Ollama server on its OpenAI-compatible API, which cuts a prompt past its context in silence and takes no num_ctx: use preset: ollama, its native API, or set loadedWindow: off once OLLAMA_CONTEXT_LENGTH is at least contextTokens` | The endpoint is Ollama's OpenAI-compatible one, which a review refuses: [Not through `/v1`](../90-recipes/10-local-models.md#not-through-v1) |
+| `local: the server serves 4 calls at once` | The slots the server reports, when it reports them |
+| `local: the server counts 41 tokens for a request the byte bound puts at 160 or less` | The server's count agrees with the byte bound |
+| `local: the server counted 200 tokens, more than the byte bound's 160` | The count is above the bound: the bound is not safe on this server |
+| `local: the server's count failed (http 404): set tokenCount: bytes, or update the server` | The count was refused or unreadable: `tokenCount: bytes` leaves the byte bound as the only guard |
+| `local: stopped at the check's cap of 20000 tokens` | The cap stopped the check before a request |
+| `local: passed` / `local: did not pass` | The verdict: reached, JSON mode working, the answer in its reply, a reply limit that is neither ignored, reported wrongly nor left unchecked by a failed request, no loaded window below the stated one, a count the bound agrees with and no cap reached |
+
+- **What makes a provider not pass.** Any line that reports a failure: the server not reached, its key refused or its first request failed; JSON mode that failed in both modes; an answer only in the reasoning; a reply limit that is ignored or reported wrongly, or whose request failed; a loaded window below the stated one, or an endpoint that is Ollama's OpenAI-compatible one; a count that failed or that is above the byte bound; the cap. `the reply limit could not be checked` alone is not among them: a model that abbreviates a long list, or stops short of the limit on its own, leaves the limit untested, and the check does not fail the provider for what it could not test. The same line with `its request failed` is: the limit request got no answer, and a provider that fails it does not pass.
+- **The fragment.** Only a setting a request confirmed is written: `structuredOutput: prompt`, `thinking: off` or `low`, and `contextTokens` set to a window the server loaded below the stated one. Stdout holds the YAML of the providers that have one, and nothing when none does:
+
+```yaml
+providers:
+  local:
+    structuredOutput: prompt
+    contextTokens: 8192
+```
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Every provider passed |
+| `2` | A usage or configuration error: an unknown flag, an argument (`quorum check` takes none), an empty `--config`, a profile that is unknown, or a provider that cannot be built. The message and the usage are on stderr, and nothing is on stdout |
+| `3` | A provider did not pass, or the run failed in another way, with its lines on stderr |
+| `130` | The CLI received SIGINT or SIGTERM: `interrupted` is on stderr, as a review writes it, and nothing is on stdout |
+
+A file named `check` is reviewed as `quorum ./check`.
 
 ## Next
 
