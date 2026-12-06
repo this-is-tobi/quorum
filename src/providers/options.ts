@@ -6,7 +6,7 @@ import { endpointUrl, redactionsOf } from './http.ts'
 import type { SystemPrompt } from './messages.ts'
 import { TEMPLATE_TOKENS } from './size.ts'
 import { readWindow } from './window.ts'
-import type { ServerAccess, ServerKind } from './window.ts'
+import type { ServerAccess, ServerKind, UnnamedServer } from './window.ts'
 
 const HTTP_URL_WITH_HOST = /^https?:\/\/[^/\\?#\s]/i
 /** An HTTP header name: one or more token characters. */
@@ -103,9 +103,10 @@ export interface HttpProviderOptions {
   retries?: number
   /**
    * The server the provider's endpoint is, which the builder hands over from the preset or the protocol alone, never
-   * from a spec: an adapter that reads it states a `discover`, and one that does not read it refuses the value.
+   * from a spec: an adapter that reads it states a `discover`, and one that does not read it refuses the value. `unnamed` is
+   * an OpenAI-compatible provider with no preset, whose server is only asked whether it is Ollama behind `/v1`.
    */
-  server?: ServerKind
+  server?: ServerKind | UnnamedServer
   /**
    * Whether a review reads the window the provider's server loaded and counts the lesser of it and `contextTokens`:
    * `auto`, the default, or `off`, which keeps `contextTokens` alone and reads nothing. It matters only where `server` is set.
@@ -563,7 +564,7 @@ export function adaptsOf(options: Pick<HttpProviderOptions, 'thinking' | 'struct
  * `loadedWindow` to `off` or name no server. The read goes to the provider's own origin with the headers, the redactions and the
  * query its requests have, and the model's id, and nothing of the review.
  */
-export function discoverFacts(server: ServerKind | undefined, options: Pick<HttpProviderOptions, 'id' | 'baseUrl' | 'model' | 'query' | 'loadedWindow'>, prepared: Pick<PreparedHttp, 'headers' | 'redact'>): { readonly discover?: NonNullable<Provider['discover']> } {
+export function discoverFacts(server: ServerKind | UnnamedServer | undefined, options: Pick<HttpProviderOptions, 'id' | 'baseUrl' | 'model' | 'query' | 'loadedWindow'>, prepared: Pick<PreparedHttp, 'headers' | 'redact'>): { readonly discover?: NonNullable<Provider['discover']> } {
   if (server === undefined || options.loadedWindow === 'off') return {}
   const { id, baseUrl, model, query } = options
   const access: ServerAccess = {

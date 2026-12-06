@@ -6,7 +6,7 @@ import type { BudgetSettings } from './budgets.ts'
 import type { CompletionRequest, Discovery, Provider } from './ports.ts'
 import { thresholdsFor } from './profile.ts'
 import { renderTemplate } from './prompts.ts'
-import { loadedRuns, loadedTarget, READ_GRACE_MS, READ_TIMEOUT_MS, readServer, readServers } from './servers.ts'
+import { loadedRuns, loadedTarget, OLLAMA_OPENAI_WORDS, READ_GRACE_MS, READ_TIMEOUT_MS, readServer, readServers } from './servers.ts'
 import { targetOf } from './stages/context.ts'
 import type { ProfileRun } from './stages/context.ts'
 import { replyLimit, requestTokens } from './tokens.ts'
@@ -476,6 +476,48 @@ describe('loadedRuns', () => {
       'providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens',
       'profiles.security: the research request on local leaves no tokens for the diff, its other tokens 767 over the window, where a hunk may need 1024: the server\'s loaded window 2048 counts 1791 for the instructions, 512 for the chat template and 512 for the reply: lower maxTokens, or load the model with a larger window',
     ])
+  })
+
+  it('refuses a provider whose server is Ollama behind its OpenAI-compatible API, before any room issue', () => {
+    const behind = guarded('local', 32_768)
+    const other = guarded('api', 32_768)
+    const run = runOf(other, behind)
+    const loaded = loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        behind,
+        { kind: 'refused', reason: 'ollama-openai' },
+      ],
+      [
+        other,
+        read(2048),
+      ],
+    ]), settings)
+    const messages = loaded.issues.map(issue => `${issue.path}: ${issue.message}`)
+    // One issue for the provider though its object serves every lens, then the loaded window of the other.
+    expect(messages[0]).toBe(`providers.local: ${OLLAMA_OPENAI_WORDS}`)
+    expect(messages.filter(message => message.includes(OLLAMA_OPENAI_WORDS))).toHaveLength(1)
+    expect(messages[1]).toContain('providers.api: the server loaded a window of 2048 tokens')
+    expect(OLLAMA_OPENAI_WORDS).toBe('answers as an Ollama server on its OpenAI-compatible API, which cuts a prompt past its context in silence and takes no num_ctx: use preset: ollama, its native API, or set loadedWindow: off once OLLAMA_CONTEXT_LENGTH is at least contextTokens')
+    expect(loaded.unread).toEqual([])
+  })
+
+  it('refuses a provider alone with its one issue, and refuses nothing for a read that found no Ollama', () => {
+    const behind = guarded('local', 32_768)
+    const run = runOf(behind)
+    expect(loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        behind,
+        { kind: 'refused', reason: 'ollama-openai' },
+      ],
+    ]), settings).issues).toEqual([
+      { path: 'providers.local', message: OLLAMA_OPENAI_WORDS },
+    ])
+    expect(loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        behind,
+        { kind: 'read' },
+      ],
+    ]), settings).issues).toEqual([])
   })
 
   it('refuses nothing at the stated windows, and nothing a read that lowered no window', () => {

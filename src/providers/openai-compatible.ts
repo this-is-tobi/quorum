@@ -71,8 +71,13 @@ const THINKING: ThinkingControl = {
   path: ['reasoning_effort'],
 }
 const MAX_TOKENS_FIELDS: ReadonlySet<unknown> = new Set(['max_tokens', 'max_completion_tokens'])
-/** The servers this adapter reads the window of: the presets' that name one. */
-const SERVERS = ['llamacpp', 'vllm', 'lmstudio']
+/** The servers this adapter reads: the presets' that name one, and the `unnamed` one of a provider with no preset. */
+const SERVERS = [
+  'llamacpp',
+  'vllm',
+  'lmstudio',
+  'unnamed',
+]
 /** The body field that sets the structured-output mode, which a 400 may name. */
 const FORMAT_FIELDS = ['response_format']
 /** The streaming fields a 400 may name: the options first, so a body that names them is no refusal of streaming itself. */
@@ -439,8 +444,9 @@ export async function assembleOpenAi(items: AsyncIterable<StreamItem>, providerI
  *
  * It sizes its guard, its room, its worst case and its reading of a window cut-off at the lesser of `contextTokens` and
  * the window a request carries (`requestBudget`), so a request lowers the window and never raises it. When the options name
- * a `server` (`llamacpp`, `vllm` or `lmstudio`, which the builder takes from the preset) and `loadedWindow` is not `off`, it states
- * `discover`, the read of that server's own API for the window it loaded.
+ * a `server` (`llamacpp`, `vllm` or `lmstudio`, which the builder takes from the preset, or `unnamed`, which it hands a provider with
+ * no preset) and `loadedWindow` is not `off`, it states `discover`, the read of that server's own API for the window it loaded, or,
+ * for `unnamed`, for whether it answers as Ollama.
  *
  * @throws ConfigError with every problem of the options, before any request
  */

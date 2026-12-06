@@ -299,6 +299,81 @@ describe('readWindow', () => {
     expect(JSON.stringify(discovery)).not.toContain('local-key')
   })
 
+  it.each(['0.12.6', '0.12.6-rc1'])('refuses an unnamed OpenAI-compatible server whose /api/version answers as Ollama: %s', async (version) => {
+    const server = await serve({ version })
+    await expect(readWindow('unnamed', accessOf(`${server.url}/v1`), signal)).resolves.toEqual({ kind: 'refused', reason: 'ollama-openai' })
+    expect(server.seen).toEqual([
+      {
+        method: 'GET',
+        url: '/api/version',
+        authorization: 'Bearer local-key',
+        body: '',
+      },
+    ])
+    expect(server.seen[0]!.contentType).toBeUndefined()
+  })
+
+  it('asks /api/version at the root of a base URL with no /v1, with the provider\'s query parameters', async () => {
+    const server = await serve({ version: '0.12.6' })
+    await readWindow('unnamed', accessOf(`${server.url}/`, {
+      query: { region: 'eu' },
+    }), signal)
+    expect(server.seen.map(seen => seen.url)).toEqual(['/api/version?region=eu'])
+  })
+
+  it.each<[string, unknown, number?]>([
+    [
+      'a 404',
+      { error: 'not found' },
+      404,
+    ],
+    [
+      'a 500',
+      { version: '0.12.6' },
+      500,
+    ],
+    [
+      'a version of v1',
+      { version: 'v1' },
+    ],
+    [
+      'a version of 7',
+      { version: 7 },
+    ],
+    [
+      'a version of 1.2',
+      { version: '1.2' },
+    ],
+    [
+      'a version of 1.2.3 and a space',
+      { version: '1.2.3 x' },
+    ],
+    [
+      'no version',
+      { name: 'gateway' },
+    ],
+    ['no JSON', 'not json'],
+    [
+      'a list',
+      ['0.12.6'],
+    ],
+  ])('reads %s from /api/version as no signal', async (_name, reply, status) => {
+    const server = await serve(reply, status)
+    await expect(readWindow('unnamed', accessOf(server.url), signal)).resolves.toEqual({ kind: 'read' })
+  })
+
+  it('reads a closed port, an abort and an inherited version from /api/version as no signal', async () => {
+    const closed = await fakeServer(() => {})
+    const gone = closed.url
+    await closed.close()
+    await expect(readWindow('unnamed', accessOf(gone), signal)).resolves.toEqual({ kind: 'read' })
+    const live = await serve({ version: '0.12.6' })
+    await expect(readWindow('unnamed', accessOf(live.url), AbortSignal.abort())).resolves.toEqual({ kind: 'read' })
+    expect(live.seen).toEqual([])
+    const inherited = await serve('{"__proto__":{"version":"0.12.6"}}')
+    await expect(readWindow('unnamed', accessOf(inherited.url), signal)).resolves.toEqual({ kind: 'read' })
+  })
+
   it.each<[ServerKind, string, unknown]>([
     [
       'llamacpp',

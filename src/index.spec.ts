@@ -375,8 +375,7 @@ describe('openRelatedCode', () => {
 describe('runQuorum', () => {
   it('builds its providers from process.env', async () => {
     isolateEnv({ RESEARCH_MODEL: 'env-model', RESEARCH_BASE_URL: 'http://env.example/v1', QUORUM_RESEARCH_CONTEXT_TOKENS: '131072' })
-    const fetchMock = vi.fn().mockImplementation(async () => chatReply('{"findings":[]}'))
-    vi.stubGlobal('fetch', fetchMock)
+    const fetchMock = stubFetchWithReads(vi.fn().mockImplementation(async () => chatReply('{"findings":[]}')))
     await runQuorum(diff)
     expect(fetchMock.mock.calls[0][0]).toBe('http://env.example/v1/chat/completions')
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe('env-model')

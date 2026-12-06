@@ -12,6 +12,12 @@ import { endpointUrl, exchangeJson } from './http.ts'
 /** The servers quorum knows how to read: each one's preset names it. */
 export type ServerKind = 'llamacpp' | 'vllm' | 'lmstudio' | 'ollama'
 
+/** The server of an OpenAI-compatible provider with no preset: one that is asked only whether it is an Ollama server behind `/v1`. */
+export type UnnamedServer = 'unnamed'
+
+/** What the `version` of Ollama's `/api/version` looks like: three whole numbers, and a build suffix of safe characters. */
+export const OLLAMA_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Z.-]{1,64})?$/i
+
 /** The most bytes of a read's reply: a models list or a props document is a few kilobytes. */
 export const READ_REPLY_BYTES = 1_048_576
 
@@ -125,12 +131,26 @@ function readOllama(reply: unknown): Discovery {
 }
 
 /**
+ * Whether the server behind an OpenAI-compatible base URL answers as Ollama: `GET <root>/api/version` with a JSON object whose own
+ * `version` is a string of Ollama's shape. Every other answer, and every failure, is no signal: the review goes on, as it would without
+ * the read. A gateway that only mimics the answer is refused too.
+ */
+function readUnnamed(reply: unknown): Discovery {
+  const version = member(reply, 'version')
+  return typeof version === 'string' && OLLAMA_VERSION.test(version)
+    ? { kind: 'refused', reason: 'ollama-openai' }
+    : { kind: 'read' }
+}
+
+/**
  * What the server of `access` says of its loaded window and its slots, by the one read its kind has: a GET of
  * llama.cpp's `/props` for the model, of vLLM's `<baseUrl>/models`, or of LM Studio's `/api/v1/models`, or a POST of Ollama's
  * `/api/show` with the model's id alone. The provider's query parameters go on every read. A failure is a code word and a
- * status, never the server's text, and the read never throws.
+ * status, never the server's text, and the read never throws. The `unnamed` server of an OpenAI-compatible provider with no preset
+ * is read by a GET of `<root>/api/version`, and is `refused` as `ollama-openai` when it answers as Ollama, else `{ kind: 'read' }`
+ * whatever the answer or failure, since it names no window.
  */
-export async function readWindow(server: ServerKind, access: ServerAccess, signal: AbortSignal): Promise<Discovery> {
+export async function readWindow(server: ServerKind | UnnamedServer, access: ServerAccess, signal: AbortSignal): Promise<Discovery> {
   const { providerId, baseUrl, model, headers, query, redact } = access
   const root = serverRoot(baseUrl)
   const exchange = async (method: 'GET' | 'POST', url: string, body?: unknown): Promise<unknown> => exchangeJson({
@@ -155,8 +175,13 @@ export async function readWindow(server: ServerKind, access: ServerAccess, signa
         return readLmstudio(await exchange('GET', endpointUrl(root, '/api/v1/models', query)), model)
       case 'ollama':
         return readOllama(await exchange('POST', endpointUrl(baseUrl, '/api/show', query), { model }))
+      case 'unnamed':
+        return readUnnamed(await exchange('GET', endpointUrl(root, '/api/version', query)))
     }
   } catch (error) {
-    return failureOf(error)
+    // The unnamed read names no window, so a read that failed has no gap to show: `readServer` reads the review's own stop.
+    return server === 'unnamed'
+      ? { kind: 'read' }
+      : failureOf(error)
   }
 }
