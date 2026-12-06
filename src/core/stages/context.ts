@@ -64,6 +64,8 @@ export interface Target {
   readonly discover?: (signal: AbortSignal) => Promise<unknown>
   /** The window the provider's server loaded, in tokens, when it is lower than the stated one: a review's copy of the target holds it as its `window`, and every request sent to the provider carries it. */
   readonly loaded?: number
+  /** Set when the provider states, as own data, a `counts` function: its server counts a request the byte bound refuses, so the planner may send it a unit past its room. */
+  readonly counts?: true
 }
 
 /** One lens of a compiled profile: its vote instructions, rendered once, and its own provider. */
@@ -295,7 +297,7 @@ export interface Requester {
  * states nothing. Its window and its `maxTokens` are taken as own data when each is a whole number of tokens of at
  * least 1, else it states none, its thinking when it is `default`, `low` or `off`, else `default`, and its `adapts` as
  * a copy of the own data it holds when it passes its check, else none. It streams when its own data `streams` is `true`, its `slots` are
- * the own data it states when that is a whole number of at least 1, and its `discover` is the own data it states when that is a function.
+ * the own data it states when that is a whole number of at least 1, its `discover` is the own data it states when that is a function, and it counts when its own data `counts` is a function.
  */
 export function targetOf(provider: Provider): Target {
   const timeoutMs = ownData(provider, 'timeoutMs')
@@ -310,6 +312,7 @@ export function targetOf(provider: Provider): Target {
   const streams = ownData(provider, 'streams')
   const slots = ownData(provider, 'slots')
   const discover = ownData(provider, 'discover')
+  const counts = ownData(provider, 'counts')
   return {
     provider,
     ref: Object.freeze({ id: provider.id, model: provider.model }),
@@ -346,6 +349,9 @@ export function targetOf(provider: Provider): Target {
       : undefined,
     ...typeof discover === 'function'
       ? { discover: discover as NonNullable<Target['discover']> }
+      : {},
+    ...typeof counts === 'function'
+      ? { counts: true }
       : {},
   }
 }
@@ -829,6 +835,11 @@ export async function callProvider(ctx: RunContext, requester: Requester, target
       // A streamed call the server answered whole moves its provider to whole replies, shown once.
       if (ownData(sent.reply, 'whole') === true) {
         const moved = ctx.adapt.answeredWhole(target)
+        if (moved !== undefined) ctx.emit({ type: 'adapted', adaptation: moved })
+      }
+      // A request the byte bound refused and the server's count held moves its provider's count to the server, shown once.
+      if (ownData(sent.reply, 'counted') === 'auto') {
+        const moved = ctx.adapt.counted(target)
         if (moved !== undefined) ctx.emit({ type: 'adapted', adaptation: moved })
       }
       if (requester.role === 'research') ctx.adapt.reasoned(target, sent.reply)

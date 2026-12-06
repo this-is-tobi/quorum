@@ -1886,3 +1886,46 @@ describe('estimate', () => {
     expect(() => quorum.estimate('diff text' as unknown as { diff: string })).toThrow('input: must be an object holding the diff string')
   })
 })
+
+describe('estimate for a provider that counts', () => {
+  /** A file whose one hunk adds `lines` rows, which no 50-line cut splits. */
+  const oneHunk = (name: string, lines: number): string => [
+    `diff --git a/${name} b/${name}`,
+    '--- /dev/null',
+    `+++ b/${name}`,
+    `@@ -0,0 +1,${lines} @@`,
+    ...Array.from({ length: lines }, (_, index) => `+export const value${index} = compute(${index})`),
+  ].join('\n')
+  const WINDOW = 40_000
+  const diff = [
+    addedFile('a.js', 5),
+    oneHunk('big.js', 2400),
+  ].join('\n')
+  const providerOf = (counting: boolean): Provider => ({
+    ...windowed(WINDOW, () => '{"findings":[]}'),
+    window: WINDOW,
+    ...counting
+      ? {
+          counts: () => Promise.resolve(1),
+        }
+      : {},
+  })
+  const estimateFor = (provider: Provider): Estimate => createQuorum({
+    profiles: [securityProfile],
+    partTokens: 10_000,
+  }, portsFor(securityProfile, provider)).estimate({ diff })
+
+  it('plans the counted part and reserves it at its byte bound', () => {
+    const plain = estimateFor(providerOf(false)).profiles.security
+    const counted = estimateFor(providerOf(true)).profiles.security
+    // The hunk no part's room holds is no part for a provider that counts nothing, and a part of its own for one that counts.
+    expect(counted.parts).toHaveLength(plain.parts.length + 1)
+    const [largest] = counted.parts.toSorted((a, b) => b - a)
+    // Its reservation is its byte bound and the reserve, past the window itself: the server's count settles it at its usage.
+    expect(largest).toBeGreaterThan(WINDOW)
+    expect(largest).toBeGreaterThan(tokenBound(oneHunk('big.js', 2400)) + RESERVE)
+    expect(largest).toBeLessThanOrEqual(4 * WINDOW + RESERVE)
+    // The small file stays a part of its own, within the window.
+    expect(counted.parts.toSorted((a, b) => a - b)[0]).toBeLessThan(WINDOW)
+  })
+})

@@ -601,7 +601,7 @@ export const contextRecord = z.strictObject({
 
 /**
  * What a review moved by itself: a provider's id, the setting, what it moved from and to, and the cause, each setting
- * and cause one of the closed lists of `Adaptation`, the ones a later release moves included.
+ * and cause one of the closed lists of `Adaptation`.
  */
 export const adaptation = z.strictObject({
   provider: z.string(),

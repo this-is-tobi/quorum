@@ -149,6 +149,18 @@ A window the server loaded that leaves a profile less than 1,024 tokens of diff 
 Error: providers.local: the server loaded a window of 4096 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens
 ```
 
+## A hunk the byte bound cannot hold
+
+The guard counts one token per byte, so a large hunk can be over what a window holds by bytes and within it by tokens. With a llama.cpp or vLLM server, which the `llamacpp` and `vllm` presets count, a review that would leave such a hunk out, after the plans a provider that counts nothing gets, sends it alone in a part of its own, up to four times the window, and the server's own count decides whether it fits ([The server's own count](../20-using/30-providers.md#the-servers-own-count)). The hunk is reviewed where a provider that counts nothing leaves it a `too-large` gap. A review that leaves no hunk out is planned as before, and every unit within the byte room packs as before, though the parts beside a counted unit split there.
+
+The cost is the part's reservation: the token cap reserves a counted part at its byte bound, up to four times the window, and settles it at its usage once it answers. The [estimate](../95-reference/30-library-api.md#estimate) plans the same parts and reserves them the same way. A count the server refuses is the part's `request-too-large` gap, which `--allow-incomplete` does not lift. The first request sent on a count quorum chose by itself is shown once:
+
+```text
+local: tokenCount moved to server for the rest of the review: the byte bound refused a request the server's own count could hold; set tokenCount to choose it yourself
+```
+
+Set `tokenCount: bytes` to count by bytes only, or `tokenCount: server` to choose the server's count yourself, in which case the line is not written ([The server's own count](../20-using/20-configuration.md#the-servers-own-count)).
+
 ## A window too small
 
 A small window is refused when quorum starts, before any call, with exit `2`, once the fixed text of a request, the chat template and the reply's budget leave no room for 1,024 tokens of diff, the least a hunk may need. It reads as:

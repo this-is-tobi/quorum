@@ -123,13 +123,17 @@ export function hunksText(text: string, starts: readonly number[], from: number,
  * its section while the part stays within `cap`, else opens a slice, in the open part when it fits,
  * else in a new part, and never joins the slice before a hunk that was set aside. A unit over `cap`,
  * a hunk or a section with no hunk, goes alone into a part of its own when it is within `room`,
- * else it is set aside. A hunk is never cut: a section is cut only at the lines `parseHunks` opens
- * a hunk at, so the text outside any hunk travels with the hunk before it, or with the header when
- * none precedes it, and every line of every section is in exactly one part, besides the header a
- * piece repeats, or in a unit set aside. The work is linear in the size of the diff.
+ * else it is set aside; a provider that counts states a `countRoom` past `room`, and a unit within it
+ * goes alone the same way, its server's count deciding whether the part is sent. A hunk is never cut:
+ * a section is cut only at the lines `parseHunks` opens a hunk at, so the text outside any hunk
+ * travels with the hunk before it, or with the header when none precedes it, and every line of every
+ * section is in exactly one part, besides the header a piece repeats, or in a unit set aside. The
+ * work is linear in the size of the diff.
  */
-export function packParts(sections: readonly DiffSection[], budget: { readonly partTokens: number, readonly room: number }): Packing {
+export function packParts(sections: readonly DiffSection[], budget: { readonly partTokens: number, readonly room: number, readonly countRoom?: number }): Packing {
   const cap = Math.min(budget.partTokens, budget.room)
+  // What a part of its own may hold: the room, or a counting provider's count room, which its server's count then decides.
+  const alonePast = Math.max(budget.room, budget.countRoom ?? 0)
   const parts: Part[] = []
   const tooLarge: Unplaced[] = []
   const cuts = new Map<number, Cut>()
@@ -148,9 +152,9 @@ export function packParts(sections: readonly DiffSection[], budget: { readonly p
       : used + 1 + tokens
     open.push(slice)
   }
-  // One unit over `cap`: a part of its own when it is within the room, else set aside.
+  // One unit over `cap`: a part of its own when it is within the room or the count room, else set aside.
   const alone = (slice: OpenSlice, tokens: number, unplaced: Unplaced): void => {
-    if (tokens > budget.room) {
+    if (tokens > alonePast) {
       tooLarge.push(unplaced)
       return
     }

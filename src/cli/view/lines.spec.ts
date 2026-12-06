@@ -292,6 +292,20 @@ describe('renderEvent', () => {
       },
       'api: the server loaded a window of 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it',
     ],
+    [
+      'the count moved to the server',
+      {
+        type: 'adapted',
+        adaptation: {
+          provider: 'api',
+          setting: 'tokenCount',
+          from: 'bytes',
+          to: 'server',
+          cause: 'byte-bound-refused',
+        },
+      },
+      'api: tokenCount moved to server for the rest of the review: the byte bound refused a request the server\'s own count could hold; set tokenCount to choose it yourself',
+    ],
   ])('writes an adapted event as %s, one inert line whatever the view', (_name, event, line) => {
     expect(renderEvent(event)).toBe(line)
     expect(renderEvent(event, true, 'public')).toBe(line)

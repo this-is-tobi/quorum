@@ -4464,6 +4464,106 @@ describe('a large change in parts', () => {
     ])
   })
 
+  describe('with a provider that counts', () => {
+    const BIG = 'big.js'
+    const bigSection = wideSection(BIG, 1300)
+    const WINDOW = 8192
+    /** Three files each too wide to share a part, so the change holds parts beside the hunk a counting provider is sent. */
+    const wideFiles = ['a.js', 'b.js', 'c.js'].map(file => wideSection(file, 450)).join('\n')
+    const counting = (answer?: (request: CompletionRequest) => 'auto' | 'set' | undefined, extra: Partial<Provider> = {}): Finder => {
+      const finder = partsFinder(1100, () => findings(), {
+        window: WINDOW,
+        counts: () => Promise.resolve(1),
+        ...extra,
+      })
+      const sent = finder.complete.bind(finder)
+      finder.complete = async (request) => {
+        const reply = await sent(request)
+        const counted = answer?.(request)
+        return counted === undefined
+          ? reply
+          : { ...reply, counted }
+      }
+      return finder
+    }
+    const isBig = (request: CompletionRequest): boolean => /([yz])\1{999}/.test(request.messages[0].content)
+    /** The request as a part sends it, the part's place in the change aside, so reviews of changes of a different number of parts compare. */
+    const contentOf = (request: CompletionRequest): unknown => JSON.parse(JSON.stringify(plain(request)).replaceAll(/Part (\d+) of \d+/g, 'Part $1'))
+    const tokenCountMoves = (events: readonly QuorumEvent[]): QuorumEvent[] => events.filter(event => event.type === 'adapted' && event.adaptation.setting === 'tokenCount')
+
+    it('sends a hunk over the byte room alone to a counting provider, and keeps every other part as it was', async () => {
+      const diffWithBig = `${wideFiles}\n${bigSection}`
+      expect(tokenBound(bigSection)).toBeGreaterThan(1100)
+      const plainFinder = partsFinder(1100, () => findings(), { window: WINDOW })
+      const plainResult = await quorumOf(plainFinder).review({ diff: diffWithBig })
+      const countingFinder = counting()
+      const countedResult = await quorumOf(countingFinder).review({ diff: diffWithBig })
+      // The provider that counts nothing leaves the hunk a too-large gap; the one that counts reviews it, in a part of its own.
+      expect(plainResult.meta.incomplete.map(entry => entry.reason)).toEqual(['too-large'])
+      expect(plainResult.meta.profiles.security.coverage).toContainEqual({ file: BIG, status: 'unreviewed', reason: 'too-large' })
+      expect(countedResult.meta.incomplete).toEqual([])
+      expect(countedResult.meta.profiles.security.coverage).toEqual(reviewedFiles(['a.js', 'b.js', 'c.js', BIG]))
+      expect(countingFinder.requests.filter(isBig)).toHaveLength(1)
+      expect(countingFinder.requests.find(isBig)?.messages[0].content).toMatch(/Part 4 of 4 of the change/)
+      // Every other part holds the same diff text and files, in the same order, whether its provider counts or not.
+      const others = (finder: Finder): unknown[] => finder.requests.filter(request => !isBig(request)).toSorted((a, b) => partOf(a) - partOf(b)).map(contentOf)
+      expect(plainFinder.requests).toHaveLength(3)
+      expect(others(countingFinder)).toEqual(others(plainFinder))
+    })
+
+    it('records the tokenCount adaptation once, on the first answer sent on an automatic count', async () => {
+      const finder = counting(request => isBig(request)
+        ? 'auto'
+        : undefined)
+      const events: QuorumEvent[] = []
+      const second = wideSection('huge.js', 1300).replaceAll('y', 'z')
+      const result = await quorumOf(finder, {}, securityProfile, events).review({ diff: `${partsDiff}\n${bigSection}\n${second}` })
+      const moved = {
+        provider: 'finder',
+        setting: 'tokenCount',
+        from: 'bytes',
+        to: 'server',
+        cause: 'byte-bound-refused',
+      }
+      expect(tokenCountMoves(events)).toEqual([
+        { type: 'adapted', adaptation: moved },
+      ])
+      expect(result.meta.adaptations).toEqual([moved])
+    })
+
+    it('records none for an answer counted because tokenCount is server', async () => {
+      const finder = counting(request => isBig(request)
+        ? 'set'
+        : undefined)
+      const events: QuorumEvent[] = []
+      const result = await quorumOf(finder, {}, securityProfile, events).review({ diff: `${partsDiff}\n${bigSection}` })
+      expect(finder.requests.some(isBig)).toBe(true)
+      expect(tokenCountMoves(events)).toEqual([])
+      expect(result.meta.adaptations).toEqual([])
+    })
+
+    it('records a counted part the server refuses as request-too-large', async () => {
+      const refused = 'the server counted 9 tokens, more than contextTokens (8)'
+      const finder = counting(undefined, {
+        complete: (request) => {
+          if (isBig(request)) throw new ProviderError({ providerId: 'finder', kind: 'too-large', message: refused })
+          return Promise.resolve({
+            text: findings(),
+            model: 'finder-model',
+          })
+        },
+      })
+      const result = await quorumOf(finder).review({ diff: `${partsDiff}\n${bigSection}` })
+      expect(result.meta.incomplete).toEqual([
+        { profile: 'security', reason: 'request-too-large', detail: `1 of 2 research requests were not sent: finder: ${refused}` },
+      ])
+      expect(result.meta.profiles.security.coverage).toEqual([
+        ...reviewedFiles(FILES),
+        { file: BIG, status: 'unreviewed', reason: 'request-too-large' },
+      ])
+    })
+  })
+
   it('reviews in one request what one request holds, rather than leave a hunk unread for the parts block', async () => {
     const finder = partsFinder(1300)
     const large = wideSection('big.js', 1130)

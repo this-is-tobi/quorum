@@ -13,7 +13,8 @@ import type { Adaptation } from './types.ts'
  * mode to prompt mode on an empty reply or a 400 or 422 that names the structured-output field, and `stream`, which
  * steps down twice: to a stream with no stream options (`bare`) on a 400 or 422 that names them, and to whole replies on
  * one that names streaming itself, each step with its own probe, and to whole replies at once, with no probe, when a
- * server answered a streamed call whole (`answeredWhole`). A provider's
+ * server answered a streamed call whole (`answeredWhole`). A provider whose server counts a request the byte bound refuses moves its
+ * count to the server's the first time a reply says it was counted on its own choice (`counted`). A provider's
  * state is kept per provider object, as its health is, and per setting it goes through these phases, once:
  *
  * - none: no call has needed the setting, and every call sends the provider's own;
@@ -98,6 +99,11 @@ export interface Adaptations {
    */
   readonly answeredWhole: (target: Target) => Adaptation | undefined
   /**
+   * A fresh reply came back counted on an automatic count (`counted: 'auto'`): the provider's count moved from the byte bound to
+   * its server's for the rest of the review, with no probe, once per provider object; the record it makes, else `undefined`.
+   */
+  readonly counted: (target: Target) => Adaptation | undefined
+  /**
    * A move the review made with no probe, from a fact the call path read (a learned cut that lowers a derived reply
    * budget): it is recorded as it is, in the order it happened, and the caller sends its `adapted` event.
    */
@@ -154,6 +160,8 @@ interface State {
   moved: { thinking?: 'low' | 'off', structuredOutput?: 'prompt', stream?: false | 'bare' }
   /** A research reply showed no reasoning. */
   noReasoning: boolean
+  /** The move of the count to the server was recorded. */
+  counted?: true
 }
 
 /** `wait`, ended at once with the stop's reason when `stop` aborts first; the listener goes with whichever ends first. */
@@ -337,6 +345,20 @@ export function createAdaptations(): Adaptations {
       }
       state.moved.stream = false
       state.streamWhole = { phase: 'tried' }
+      records.push(record)
+      return { ...record }
+    },
+    counted: (target) => {
+      const state = stateOf(target)
+      if (state.counted === true) return undefined
+      state.counted = true
+      const record: Adaptation = {
+        provider: target.ref.id,
+        setting: 'tokenCount',
+        from: 'bytes',
+        to: 'server',
+        cause: 'byte-bound-refused',
+      }
       records.push(record)
       return { ...record }
     },
