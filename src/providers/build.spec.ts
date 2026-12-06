@@ -1136,6 +1136,74 @@ describe('the server a built provider reads the window of', () => {
   })
 })
 
+describe('the tokenCount of a built provider', () => {
+  it.each([
+    [
+      'ollama protocol',
+      { protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434' },
+      'is server, but the ollama protocol has no token count: set bytes, or remove it',
+    ],
+    [
+      'lmstudio preset',
+      { preset: 'lmstudio' },
+      'is server, but only the llamacpp and vllm presets have a token count quorum asks: use one of them, set bytes, or remove it',
+    ],
+    [
+      'an OpenAI-compatible endpoint with no preset',
+      { protocol: 'openai-compatible', baseUrl: 'http://127.0.0.1:8080/v1' },
+      'is server, but only the llamacpp and vllm presets have a token count quorum asks: use one of them, set bytes, or remove it',
+    ],
+    [
+      'claude-code',
+      { protocol: 'claude-code', model: 'sonnet', contextTokens: 1000000 },
+      'is server, but the claude-code protocol has no token count: set bytes, or remove it',
+    ],
+  ] as const)('refuses tokenCount server on %s, naming the fix', (_name, spec, message) => {
+    expect(issuesOf({
+      id: 'p',
+      model: 'local-model',
+      ...spec,
+      tokenCount: 'server',
+    })).toEqual([
+      { path: 'p.tokenCount', message },
+    ])
+  })
+
+  it('accepts tokenCount bytes on every protocol', () => {
+    for (const spec of [
+      { preset: 'llamacpp' },
+      { preset: 'lmstudio' },
+      { protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434' },
+      { protocol: 'openai-compatible', baseUrl: 'http://127.0.0.1:8080/v1' },
+      { protocol: 'anthropic', baseUrl: 'https://gateway.example.com', apiKey: 'k' },
+      { protocol: 'gemini', baseUrl: 'https://gateway.example.com', apiKey: 'k' },
+      { protocol: 'claude-code', model: 'sonnet', contextTokens: 1000000 },
+    ]) {
+      expect(issuesOf({
+        id: 'p',
+        model: 'local-model',
+        ...spec,
+        tokenCount: 'bytes',
+      })).toEqual([])
+    }
+  })
+
+  it('refuses a tokenCount other than bytes or server on claude-code, and hands its adapter none', () => {
+    const cc = {
+      id: 'p',
+      protocol: 'claude-code',
+      model: 'sonnet',
+      contextTokens: 1000000,
+    }
+    expect(issuesOf({ ...cc, tokenCount: 'sometimes' })).toEqual([
+      { path: 'p.tokenCount', message: 'must be bytes or server' },
+    ])
+    vi.mocked(claudeCode).mockClear()
+    buildProvider({ ...cc, tokenCount: 'bytes' } as ProviderSpec)
+    expect(vi.mocked(claudeCode).mock.lastCall?.[0]).not.toHaveProperty('tokenCount')
+  })
+})
+
 describe('a claude-code provider', () => {
   const cc = {
     id: 'p',

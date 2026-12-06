@@ -311,6 +311,7 @@ export function providerView(spec: ProviderSpec, sink: ProviderSink): ProviderSe
     stallTimeoutMs: own(spec, 'stallTimeoutMs'),
     retries: own(spec, 'retries'),
     loadedWindow: own(spec, 'loadedWindow'),
+    tokenCount: own(spec, 'tokenCount'),
   })
 }
 

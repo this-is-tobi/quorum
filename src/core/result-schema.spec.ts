@@ -3017,6 +3017,9 @@ describe('settingsSchema', () => {
     }))).toBe(true)
     expect(accepts(provider({ loadedWindow: 'auto' }))).toBe(true)
     expect(accepts(provider({ loadedWindow: 'sometimes' }))).toBe(false)
+    expect(accepts(provider({ tokenCount: 'server' }))).toBe(true)
+    expect(accepts(provider({ tokenCount: 'bytes' }))).toBe(true)
+    expect(accepts(provider({ tokenCount: 'sometimes' }))).toBe(false)
     expect(accepts(provider({ auth: 'bearer' }))).toBe(true)
     expect(accepts(forged({
       providers: {

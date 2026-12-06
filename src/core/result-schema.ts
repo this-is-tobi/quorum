@@ -720,6 +720,7 @@ const PROVIDER_FIELDS: Readonly<Record<string, z.ZodType>> = {
   stallTimeoutMs: z.number(),
   retries: z.number(),
   loadedWindow: z.enum(['auto', 'off']),
+  tokenCount: z.enum(['bytes', 'server']),
 }
 
 /**

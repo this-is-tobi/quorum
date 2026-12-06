@@ -660,6 +660,29 @@ describe('fromConfig', () => {
     expect(vi.mocked(createQuorum).mock.lastCall?.[1].profiles.security.research).not.toHaveProperty('discover')
   })
 
+  it('hands a code config\'s provider object\'s stated counts to the quorum, which calls it on the object', async () => {
+    const complete = vi.fn<(request: CompletionRequest) => Promise<CompletionResponse>>()
+    const mine = {
+      model: 'm',
+      complete,
+      window: 8192,
+      async counts(this: { window: number }) {
+        return this.window
+      },
+    }
+    await fromConfig({
+      providers: { mine },
+    }, { env: {} })
+    const handed = vi.mocked(createQuorum).mock.lastCall?.[1].profiles.security.research
+    expect(await handed?.counts?.({} as CompletionRequest)).toBe(8192)
+    await fromConfig({
+      providers: {
+        plain: { model: 'm', complete },
+      },
+    }, { env: {} })
+    expect(vi.mocked(createQuorum).mock.lastCall?.[1].profiles.security.research).not.toHaveProperty('counts')
+  })
+
   it('hands a provider the config defines as data its read, unless loadedWindow is off', async () => {
     const config = (loadedWindow?: 'off'): ConfigInput => ({
       providers: {

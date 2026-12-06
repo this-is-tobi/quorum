@@ -711,6 +711,12 @@ describe('printConfig', () => {
     expect(printed(SPEC)).not.toContain('loadedWindow')
   })
 
+  it('prints tokenCount after loadedWindow when it is set, and nothing when it is unset', () => {
+    expect(printed({ ...SPEC, loadedWindow: 'off', tokenCount: 'server' })).toContain('    loadedWindow: "off"\n    tokenCount: server\n')
+    expect(printed({ ...SPEC, tokenCount: 'bytes' })).toContain('\n    tokenCount: bytes\n')
+    expect(printed(SPEC)).not.toContain('tokenCount')
+  })
+
   it('prints thinking when set', () => {
     expect(printed({ ...SPEC, maxTokens: 900, thinking: 'low' })).toContain('    maxTokens: 900\n    thinking: low\n')
     expect(printed({ ...SPEC, thinking: 'off' })).toContain('\n    thinking: "off"\n')
