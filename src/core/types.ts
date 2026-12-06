@@ -10,7 +10,7 @@ import type { NoAnswer, ProviderErrorKind } from './errors.ts'
 import type { ConcurrencyRecord } from './lanes.ts'
 import type { PartOutcome } from './parts.ts'
 import type { PolicyRules } from './policy.ts'
-import type { ReplyStore } from './ports.ts'
+import type { ReplyStore, WindowFailure } from './ports.ts'
 import type { Removed } from './sanitize.ts'
 
 /** A finding the model's finder proposed, in its reply to the research request. */
@@ -1133,6 +1133,11 @@ export interface QuorumMeta {
   judged?: { findings: number }
   /** What the review read of the repository's code beyond the diff, or why it read none: present when the review was given a reader of related code, and when the quorum's `relatedCode` is on and the source names no commit to read it at. */
   relatedCode?: RelatedCodeMeta
+  /**
+   * The reply budgets and rooms the review used for each profile, by profile id, at the windows it counted: the lesser of each provider's
+   * stated window and the one its server loaded, where the review read one. `Quorum.budgets` holds the stated windows'. The public view withholds it.
+   */
+  budgets?: Record<string, ProfileBudgets>
 }
 
 /** Final review output. */
@@ -1165,8 +1170,8 @@ export interface PublicProfileMeta extends Omit<ProfileMeta, 'providers' | 'rese
 /** A gap as the public view keeps it: the profile, the reason and the file, never the detail. */
 export type PublicGap = Omit<IncompleteEntry, 'detail'>
 
-/** The meta of the public view: no usage, no calls, no settings, no providers, no gap detail, and `view` to say so. */
-export interface PublicMeta extends Omit<QuorumMeta, 'profiles' | 'usage' | 'calls' | 'settings' | 'incomplete'> {
+/** The meta of the public view: no usage, no calls, no settings, no budgets, no providers, no gap detail, and `view` to say so. */
+export interface PublicMeta extends Omit<QuorumMeta, 'profiles' | 'usage' | 'calls' | 'settings' | 'incomplete' | 'budgets'> {
   view: 'public'
   profiles: Record<string, PublicProfileMeta>
   incomplete: PublicGap[]
@@ -1618,10 +1623,11 @@ export type QuorumEvent
      * A reply lacked what a review needs, said once per provider and line in a review: `truncated` with
      * `noAnswer` `window` (the server's window ended it) or `reply` or `thinking` with `outputTokens` below the
      * `limit` the request was sent with (the server caps replies lower), and `no-answer` with `thinking` (only
-     * reasoning) or `empty` (nothing). A cut-off at its limit sends none. Every field is a code fact the call path
-     * read, never a word a provider's error or a reply held.
+     * reasoning) or `empty` (nothing). A cut-off at its limit sends none. `window` is the window the request was counted
+     * against, and `loaded` is `true` when that is the window the server loaded, which lowered `contextTokens`. Every field
+     * is a code fact the call path read, never a word a provider's error or a reply held.
      */
-    | { type: 'reply-lacked', provider: string, kind: 'truncated' | 'no-answer', noAnswer: NoAnswer, limit?: number, outputTokens?: number, inputTokens?: number, window?: number }
+    | { type: 'reply-lacked', provider: string, kind: 'truncated' | 'no-answer', noAnswer: NoAnswer, limit?: number, outputTokens?: number, inputTokens?: number, window?: number, loaded?: true }
     /**
      * A research part was recovered: its reply was cut off at its limit, or listed as many findings as it was asked
      * for at most, so it was split in two, each half researched as a part, to a floor of one hunk and three splits.
@@ -1656,6 +1662,12 @@ export type QuorumEvent
      * setting: the same record `meta.adaptations` holds. Every field is a provider's id or a code word.
      */
     | { type: 'adapted', adaptation: Adaptation }
+    /**
+     * A provider's server could not be read for the window it loaded, so the review counts the `window` the provider states: said
+     * once per provider object right after `run:start`, for a provider that states a window and whose read failed (`failure`,
+     * with the reply's `status` for `http`) or found the model not loaded. Every field is a provider's ref, a number or a code word.
+     */
+    | { type: 'window-unread', provider: ProviderRef, window: number, failure: WindowFailure, status?: number }
     /**
      * A reply the review's store held failed the check a fresh reply passes, so the call was made again: said once per
      * provider and role in a review. Whoever wrote the state directory wrote it. It holds a provider's id and a code word only.

@@ -13,7 +13,7 @@ import type { StreamPlan } from '../testing/streams.ts'
 import { ConfigError, ProviderDownError, ProviderError } from './errors.ts'
 import { outcome } from './outcome.ts'
 import { parseResearchReply, readEntries } from './output.ts'
-import type { CompletionRequest, CompletionResponse, Provider, QuorumPorts, ReplyStore, StoredCall } from './ports.ts'
+import type { CompletionRequest, CompletionResponse, Discovery, Provider, QuorumPorts, ReplyStore, StoredCall } from './ports.ts'
 import { FINDING_FIELDS, FINDING_FIELDS_WITH_RULE, researchRequest, voteRequest } from './prompts.ts'
 import { createQuorum, createQuorumWith } from './quorum.ts'
 import { rulesBlock } from './rules.ts'
@@ -1483,6 +1483,21 @@ describe('meta and events', () => {
       flags: [],
       context: { documents: [], reports: [] },
       adaptations: [],
+      budgets: {
+        security: {
+          research: {
+            provider: 'finder',
+            findings: 50,
+            findingsWithoutThinking: 50,
+            maxFindings: 50,
+          },
+          lenses: {
+            reachability: { provider: 'voter' },
+            impact: { provider: 'voter' },
+            defenses: { provider: 'voter' },
+          },
+        },
+      },
       concurrency: {
         finder: {
           limit: 'auto',
@@ -1577,6 +1592,7 @@ describe('meta and events', () => {
       'flags',
       'context',
       'adaptations',
+      'budgets',
       'concurrency',
     ])
   })
@@ -1613,6 +1629,7 @@ describe('meta and events', () => {
       'flags',
       'context',
       'adaptations',
+      'budgets',
       'concurrency',
     ])
   })
@@ -1689,6 +1706,7 @@ describe('meta and events', () => {
       'flags',
       'context',
       'adaptations',
+      'budgets',
       'concurrency',
     ])
     expect(events.flatMap(event => event.type === 'call'
@@ -12502,5 +12520,336 @@ describe('test coverage', () => {
         testCoverage: [REPORT],
       },
     })).toThrow('context.testCoverage: no profile of the quorum reads test coverage')
+  })
+})
+
+describe('the servers\' windows at a review\'s start', () => {
+  const turn = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
+  const never = (): Promise<Discovery> => new Promise<Discovery>(() => {})
+  const answer = (request: CompletionRequest): string => isVote(request)
+    ? vote(true)
+    : findings(reported)
+
+  /** A provider that states a window and reads its server with `discover`. */
+  function reading(id: string, window: number, discover: NonNullable<Provider['discover']>, extra: Partial<Provider> = {}): Fake {
+    return {
+      ...fake(id, answer),
+      window,
+      discover,
+      ...extra,
+    }
+  }
+
+  const lowered = (window: number): NonNullable<Provider['discover']> => async () => ({ kind: 'read', window })
+
+  it('reads every server before any event, and sends the window\'s adaptation and the unread line right after run:start', async () => {
+    const order: string[] = []
+    const research = reading('local', 32_768, async () => {
+      order.push('read local')
+      return { kind: 'read', window: 8192 }
+    })
+    const voter = reading('api', 16_384, async () => {
+      order.push('read api')
+      return { kind: 'unread', failure: 'http', status: 404 }
+    })
+    const events: QuorumEvent[] = []
+    await createQuorum({
+      profiles: [securityProfile],
+    }, {
+      ...portsFor(securityProfile, research, voter),
+      events: (event) => {
+        order.push(event.type)
+        events.push(event)
+      },
+    }).review({ diff })
+    expect(order.slice(0, 5)).toEqual([
+      'read local',
+      'read api',
+      'run:start',
+      'adapted',
+      'window-unread',
+    ])
+    expect(events[1]).toEqual({
+      type: 'adapted',
+      adaptation: {
+        provider: 'local',
+        setting: 'window',
+        from: '32768',
+        to: '8192',
+        cause: 'loaded-window',
+      },
+    })
+    expect(events[2]).toEqual({
+      type: 'window-unread',
+      provider: { id: 'api', model: 'api-model' },
+      window: 16_384,
+      failure: 'http',
+      status: 404,
+    })
+  })
+
+  it('plans and sends at the effective window', async () => {
+    const research = reading('local', 32_768, lowered(8192))
+    const voter = reading('api', 32_768, lowered(65_536))
+    const result = await createQuorum({
+      profiles: [securityProfile],
+    }, portsFor(securityProfile, research, voter)).review({ diff })
+    expect(research.requests).toHaveLength(1)
+    // A window of 8192 sizes the research reply at 2048 tokens where 32768 gives 8192, and the request carries the window it was sized at.
+    expect(research.requests[0]).toMatchObject({ window: 8192, replyTokens: 2048 })
+    // A server that loaded more than the provider states changes nothing, and its requests carry no window.
+    expect(voter.requests.length).toBeGreaterThan(0)
+    expect(voter.requests.every(request => !('window' in request))).toBe(true)
+    expect(result.meta.adaptations).toEqual([
+      {
+        provider: 'local',
+        setting: 'window',
+        from: '32768',
+        to: '8192',
+        cause: 'loaded-window',
+      },
+    ])
+  })
+
+  it('sends what 0.18.0 sent when no provider states a read, digest for digest', async () => {
+    const keysOf = async (research: Fake, voter: Fake): Promise<string[]> => {
+      const looked: string[] = []
+      const store: ReplyStore = {
+        get: async (entry) => {
+          looked.push(entry.key)
+          return undefined
+        },
+        put: async () => {},
+      }
+      const result = await createQuorum({
+        profiles: [securityProfile],
+      }, portsFor(securityProfile, research, voter)).review({ diff }, { store })
+      expect(result.meta.adaptations).toEqual([])
+      expect(research.requests.every(request => !('window' in request))).toBe(true)
+      return looked.toSorted()
+    }
+    const plainOf = (window: number): Fake => ({
+      ...fake('local', answer),
+      window,
+    })
+    const stated = await keysOf(plainOf(32_768), fake('api', answer))
+    expect(stated).toHaveLength(4)
+    // Equal, higher, unread, unreadable and refused reads, and a read that found no window, change no request.
+    const unchanged: Array<NonNullable<Provider['discover']>> = [
+      lowered(32_768),
+      lowered(65_536),
+      async () => ({ kind: 'read' }),
+      async () => ({ kind: 'unread', failure: 'network' }),
+      async () => Promise.reject(new Error('down')),
+      async () => ({ kind: 'refused', reason: 'ollama-openai' }),
+    ]
+    for (const discover of unchanged) {
+      expect(await keysOf(reading('local', 32_768, discover), fake('api', answer))).toEqual(stated)
+    }
+  })
+
+  it('rejects with a ConfigError and sends no event when a loaded window leaves a profile no room', async () => {
+    const events: QuorumEvent[] = []
+    const research = reading('local', 32_768, lowered(2048), {
+      room: (request: CompletionRequest) => (request.window ?? 32_768) - requestTokens(request) - 512 - (request.replyTokens ?? 16_000),
+    })
+    const quorum = createQuorum({
+      profiles: [securityProfile],
+    }, {
+      ...portsFor(securityProfile, research, fake('api', answer)),
+      events: event => events.push(event),
+    })
+    const error = await quorum.review({ diff }).catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(ConfigError)
+    const lines = (error as ConfigError).issues.map(issue => `${issue.path}: ${issue.message}`)
+    expect(lines[0]).toBe('providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens')
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toBe('profiles.security: the research request on local leaves no tokens for the diff, its other tokens 767 over the window, where a hunk may need 1024: the server\'s loaded window 2048 counts 1791 for the instructions, 512 for the chat template and 512 for the reply: lower maxTokens, or load the model with a larger window')
+    expect(events).toEqual([])
+    expect(research.requests).toEqual([])
+  })
+
+  it('records the effective budgets in meta.budgets', async () => {
+    const quorum = createQuorum({
+      profiles: [securityProfile],
+    }, portsFor(securityProfile, reading('local', 32_768, lowered(8192)), reading('api', 32_768, lowered(32_768))))
+    const result = await quorum.review({ diff })
+    expect(result.meta.budgets).toEqual({
+      security: {
+        research: {
+          provider: 'local',
+          window: 8192,
+          replyTokens: 2048,
+          findings: 3,
+          findingsWithoutThinking: 7,
+          maxFindings: 50,
+        },
+        lenses: {
+          reachability: { provider: 'api', window: 32_768, replyTokens: 8192 },
+          impact: { provider: 'api', window: 32_768, replyTokens: 8192 },
+          defenses: { provider: 'api', window: 32_768, replyTokens: 8192 },
+        },
+      },
+    })
+    // The quorum's own budgets stay at the stated windows, and the result passes its schema.
+    expect(quorum.budgets.security.research).toMatchObject({ window: 32_768, replyTokens: 8192 })
+    expect(resultSchema.parse(JSON.parse(JSON.stringify(result)))).toEqual(result)
+  })
+
+  it('counts the parts its token cap holds against the review\'s own cap, not the quorum\'s', async () => {
+    const stating = (id: string): Fake => reading(id, 32_768, lowered(8192), {
+      room: (request: CompletionRequest) => (request.window ?? 32_768) - requestTokens(request) - 512 - (request.replyTokens ?? 16_000),
+      worstCase: (request: CompletionRequest) => requestTokens(request) + 512 + (request.replyTokens ?? 16_000),
+    })
+    const quorum = createQuorum({
+      profiles: [securityProfile],
+      maxReviewTokens: 5_000_000,
+    }, portsFor(securityProfile, stating('local'), fake('api', answer)))
+    const ownCap = 400_000
+    const own = (await quorum.review({ diff }, { maxReviewTokens: ownCap })).meta.budgets?.security.research.worstPart
+    const quorums = (await quorum.review({ diff })).meta.budgets?.security.research.worstPart
+    expect(own).toBeDefined()
+    expect(quorums).toBeDefined()
+    // The part's worst case is the same, and the cap that holds it is the one the review ran under.
+    expect(own?.tokens).toBe(quorums?.tokens)
+    expect(own?.holds).toBe(Math.floor(ownCap / (own?.tokens ?? 1)))
+    expect(quorums?.holds).toBe(Math.floor(5_000_000 / (quorums?.tokens ?? 1)))
+  })
+
+  it('reads the servers of a judgment too, and sends its votes at the lenses\' windows', async () => {
+    const voter = reading('api', 32_768, lowered(8192))
+    const research = reading('local', 32_768, lowered(8192))
+    const quorum = createQuorum({
+      profiles: [securityProfile],
+    }, portsFor(securityProfile, research, voter))
+    const result = await quorum.judge({
+      diff,
+      findings: [
+        {
+          profile: 'security',
+          file: 'a.js',
+          line: 1,
+          category: 'CWE-78',
+          summary: 'command injection',
+        },
+      ],
+    })
+    expect(research.requests).toEqual([])
+    expect(voter.requests).toHaveLength(3)
+    expect(voter.requests.every(request => request.window === 8192)).toBe(true)
+    expect(result.meta.adaptations.map(adaptation => adaptation.provider)).toEqual(['local', 'api'])
+    expect(result.meta.budgets?.security.lenses.impact).toMatchObject({ provider: 'api', window: 8192 })
+  })
+
+  it('reads no server of a diff with nothing left to read', async () => {
+    const discover = vi.fn(lowered(8192))
+    const result = await createQuorum({
+      profiles: [securityProfile],
+    }, portsFor(securityProfile, reading('local', 32_768, discover))).review({ diff: '  \n' })
+    expect(discover).not.toHaveBeenCalled()
+    expect(result.meta.adaptations).toEqual([])
+  })
+
+  it('ends every read at 10 s on the clock, as timeout, whatever the provider does with its signal, and the first call follows', async () => {
+    const clock = fakeClock()
+    const events: QuorumEvent[] = []
+    const research = reading('local', 32_768, never)
+    const voter = reading('api', 16_384, never)
+    const quorum = createQuorumWith({
+      profiles: [securityProfile],
+    }, {
+      ...portsFor(securityProfile, research, voter),
+      events: event => events.push(event),
+    }, clock)
+    const result = await settle(clock, quorum.review({ diff }))
+    expect(clock.armed.filter(ms => ms === 10_000)).toHaveLength(2)
+    expect(events.filter(event => event.type === 'window-unread')).toEqual([
+      {
+        type: 'window-unread',
+        provider: { id: 'local', model: 'local-model' },
+        window: 32_768,
+        failure: 'timeout',
+      },
+      {
+        type: 'window-unread',
+        provider: { id: 'api', model: 'api-model' },
+        window: 16_384,
+        failure: 'timeout',
+      },
+    ])
+    // The review goes on at the stated windows.
+    expect(events.findIndex(event => event.type === 'window-unread')).toBeLessThan(events.findIndex(event => event.type === 'call:start'))
+    expect(research.requests[0]).not.toHaveProperty('window')
+    expect(result.meta.adaptations).toEqual([])
+    expect(clock.pending()).toBe(0)
+  })
+
+  it('rejects with the signal\'s reason when the review is aborted during the reads, with no event and no call', async () => {
+    const clock = fakeClock()
+    const events: QuorumEvent[] = []
+    const controller = new AbortController()
+    const research = reading('local', 32_768, never)
+    const quorum = createQuorumWith({
+      profiles: [securityProfile],
+    }, {
+      ...portsFor(securityProfile, research),
+      events: event => events.push(event),
+    }, clock)
+    const outcome = quorum.review({ diff }, { signal: controller.signal }).catch((error: unknown) => error)
+    await turn()
+    const reason = new Error('stop')
+    controller.abort(reason)
+    expect(await outcome).toBe(reason)
+    expect(events).toEqual([])
+    expect(research.requests).toEqual([])
+    expect(clock.pending()).toBe(0)
+  })
+
+  it('returns the review\'s deadline as a result, not a window-unread gap, when it comes during the reads', async () => {
+    const clock = fakeClock()
+    const events: QuorumEvent[] = []
+    const research = reading('local', 32_768, never)
+    const quorum = createQuorumWith({
+      profiles: [securityProfile],
+    }, {
+      ...portsFor(securityProfile, research),
+      events: event => events.push(event),
+    }, clock)
+    const result = await settle(clock, quorum.review({ diff }, { reviewTimeoutMs: 1000 }))
+    expect(clock.now()).toBe(1000)
+    expect(events.filter(event => event.type === 'window-unread')).toEqual([])
+    expect(result.meta.adaptations).toEqual([])
+    expect(result.meta.incomplete.map(entry => entry.reason)).toEqual(['review-deadline'])
+    expect(research.requests).toEqual([])
+    expect(clock.pending()).toBe(0)
+  })
+
+  it('returns an interrupt as a result, not a window-unread gap, when it comes during the reads', async () => {
+    const clock = fakeClock()
+    const events: QuorumEvent[] = []
+    const interrupt = new AbortController()
+    const research = reading('local', 32_768, never)
+    const quorum = createQuorumWith({
+      profiles: [securityProfile],
+    }, {
+      ...portsFor(securityProfile, research),
+      events: event => events.push(event),
+    }, clock)
+    const running = quorum.review({ diff }, { interrupt: interrupt.signal })
+    await turn()
+    interrupt.abort()
+    const result = await settle(clock, running)
+    expect(events.filter(event => event.type === 'window-unread')).toEqual([])
+    expect(events.filter(event => event.type === 'run:stopping')).toEqual([
+      {
+        type: 'run:stopping',
+        cause: 'interrupt',
+        inFlight: 0,
+        graceMs: 5000,
+      },
+    ])
+    expect(result.meta.incomplete.map(entry => entry.reason)).toEqual(['interrupted'])
+    expect(research.requests).toEqual([])
+    expect(clock.pending()).toBe(0)
   })
 })

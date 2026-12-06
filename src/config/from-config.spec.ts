@@ -9,7 +9,7 @@ import { requestTokens } from '../core/tokens.ts'
 import type { Quorum, QuorumEvent, ReviewDocument, ScannerIssue } from '../core/types.ts'
 import { securityProfile } from '../profiles/security.ts'
 import { isolateEnv } from '../testing/env.ts'
-import { chatReply, ollamaReply, sent } from '../testing/http.ts'
+import { chatReply, ollamaReply, sent, stubFetchWithReads } from '../testing/http.ts'
 import { fromConfig } from './from-config.ts'
 import { resolveConfig } from './resolve.ts'
 import type { ConfigInput } from './schema.ts'
@@ -47,8 +47,7 @@ const finding = JSON.stringify({
 /** A fetch stub answering the research call with one finding, and every vote with a keep, each as `research` and `votes` shape a reply: OpenAI-compatible unless a protocol is given. */
 function stubReview(research: (content: string) => Response = chatReply, votes: (content: string) => Response = research): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn().mockImplementationOnce(async () => research(finding)).mockImplementation(async () => votes(JSON.stringify({ keep: true, reasoning: 'r' })))
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
+  return stubFetchWithReads(fetchMock)
 }
 
 /** The issues of the ConfigError that building `config` throws, with no variable set (a variable aimed at a provider object would be an issue of its own). */

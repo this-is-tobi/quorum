@@ -179,8 +179,8 @@ describe('eventSchema', () => {
     expect(issuesOf(event)).toEqual([])
   })
 
-  it('holds one sample of each of the 25 types, each of the type it is named by', () => {
-    expect(Object.keys(EVENT_SAMPLES)).toHaveLength(25)
+  it('holds one sample of each of the 26 types, each of the type it is named by', () => {
+    expect(Object.keys(EVENT_SAMPLES)).toHaveLength(26)
     expect(Object.entries(EVENT_SAMPLES).every(([type, event]) => event.type === type)).toBe(true)
   })
 
@@ -272,6 +272,22 @@ describe('eventSchema', () => {
         cause: 'doubled',
       },
       {
+        ...sample('window-unread'),
+        failure: 'down',
+      },
+      {
+        ...sample('window-unread'),
+        window: 0,
+      },
+      {
+        ...sample('window-unread'),
+        status: 99,
+      },
+      {
+        ...sample('window-unread'),
+        extra: 1,
+      },
+      {
         ...sample('finding:invalid'),
         cause: 'late',
       },
@@ -280,6 +296,39 @@ describe('eventSchema', () => {
         none: 'unread',
       },
     ]) expect(eventSchema.safeParse(forged).success, JSON.stringify(forged)).toBe(false)
+  })
+
+  it('reads a reply-lacked event that marks the window as the one the server loaded, and no other mark', () => {
+    expect(issuesOf({
+      ...sample('reply-lacked'),
+      loaded: true,
+    })).toEqual([])
+    expect(eventSchema.safeParse({
+      ...sample('reply-lacked'),
+      loaded: false,
+    }).success).toBe(false)
+    expect(eventSchema.safeParse({
+      ...sample('reply-lacked'),
+      loaded: 'yes',
+    }).success).toBe(false)
+  })
+
+  it('reads a window-unread event of every failure, with a status only where the sample holds one', () => {
+    for (const failure of [
+      'network',
+      'timeout',
+      'http',
+      'unreadable',
+      'not-loaded',
+    ] as const) {
+      expect(issuesOf({
+        type: 'window-unread',
+        provider: { id: 'local', model: 'local-model' },
+        window: 8192,
+        failure,
+      })).toEqual([])
+    }
+    expect(issuesOf(sample('window-unread'))).toEqual([])
   })
 
   it('reads a failed call\'s failure as a provider failure or an unreadable reply, and no mixture of the two', () => {

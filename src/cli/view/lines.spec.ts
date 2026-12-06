@@ -6,7 +6,7 @@ import { resolvedConfig } from '../../testing/bench.ts'
 import { longReview, replay, slowResearch } from '../../testing/events.ts'
 import { contextDocument, contextReport, coverageRecord } from '../../testing/report.ts'
 import { viewFacts } from '../render.ts'
-import { elapsedWords, heartbeatLine, logLines, renderEvent, STATE_NOTICE_MS } from './lines.ts'
+import { elapsedWords, heartbeatLine, loadedWindowHead, logLines, renderEvent, STATE_NOTICE_MS, unreadFailureWords } from './lines.ts'
 import { DEFAULT_FACTS, fold, startState } from './model.ts'
 import type { ViewFacts, ViewState } from './model.ts'
 
@@ -125,6 +125,20 @@ describe('renderEvent', () => {
         window: 200_000,
       },
       'api: a reply ended at the server\'s window after 30100 input and 2668 output tokens, below contextTokens 200000: set contextTokens to at most 32768',
+    ],
+    [
+      'a window the server loaded',
+      {
+        type: 'reply-lacked',
+        provider: 'api',
+        kind: 'truncated',
+        noAnswer: 'window',
+        inputTokens: 6100,
+        outputTokens: 2000,
+        window: 8192,
+        loaded: true,
+      },
+      'api: a reply ended at the server\'s window after 6100 input and 2000 output tokens, below the server\'s loaded window 8192: set contextTokens to at most 8100',
     ],
     [
       'only reasoning',
@@ -264,6 +278,20 @@ describe('renderEvent', () => {
       },
       'api: its calls ask for whole replies for the rest of the review: the server answered a streamed call whole; set stream: false to choose it yourself',
     ],
+    [
+      'the window a server loaded below contextTokens',
+      {
+        type: 'adapted',
+        adaptation: {
+          provider: 'api',
+          setting: 'window',
+          from: '32768',
+          to: '8192',
+          cause: 'loaded-window',
+        },
+      },
+      'api: the server loaded a window of 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it',
+    ],
   ])('writes an adapted event as %s, one inert line whatever the view', (_name, event, line) => {
     expect(renderEvent(event)).toBe(line)
     expect(renderEvent(event, true, 'public')).toBe(line)
@@ -272,6 +300,91 @@ describe('renderEvent', () => {
       adaptation: { ...(event as Extract<QuorumEvent, { type: 'adapted' }>).adaptation, provider: `a${RLO}b` },
     } as QuorumEvent
     expect(renderEvent(hostile, true, 'public')).toBe(line.replace('api:', 'a<U+202E>b:'))
+  })
+
+  it.each<[string, Extract<QuorumEvent, { type: 'window-unread' }>['failure'], number | undefined, string]>([
+    [
+      'a refusal with its status',
+      'http',
+      404,
+      'api: the server\'s loaded window could not be read (http 404): the review counts contextTokens 32768; set loadedWindow: off to skip the read',
+    ],
+    [
+      'a refusal with no status',
+      'http',
+      undefined,
+      'api: the server\'s loaded window could not be read (http): the review counts contextTokens 32768; set loadedWindow: off to skip the read',
+    ],
+    [
+      'a lost connection',
+      'network',
+      undefined,
+      'api: the server\'s loaded window could not be read (network): the review counts contextTokens 32768; set loadedWindow: off to skip the read',
+    ],
+    [
+      'a read past its time',
+      'timeout',
+      undefined,
+      'api: the server\'s loaded window could not be read (timeout): the review counts contextTokens 32768; set loadedWindow: off to skip the read',
+    ],
+    [
+      'an answer with no window',
+      'unreadable',
+      undefined,
+      'api: the server\'s loaded window could not be read (unreadable): the review counts contextTokens 32768; set loadedWindow: off to skip the read',
+    ],
+    [
+      'a model that is not loaded',
+      'not-loaded',
+      undefined,
+      'api: the model is not loaded on the server, so its window could not be read: the review counts contextTokens 32768; load it with a window of at least 32768 tokens',
+    ],
+  ])('writes a window-unread event for %s as one inert line with no glyph, whatever the view', (_name, failure, status, line) => {
+    const event: QuorumEvent = {
+      type: 'window-unread',
+      provider: { id: 'api', model: 'model' },
+      window: 32_768,
+      failure,
+      ...status === undefined
+        ? {}
+        : { status },
+    }
+    expect(renderEvent(event)).toBe(line)
+    expect(renderEvent(event, true, 'public')).toBe(line)
+    expect(logLines(event, folded([
+      0,
+      started(['security']),
+    ], [1000, event]), 'full')).toEqual([
+      { text: line },
+    ])
+    const hostile: QuorumEvent = {
+      ...event,
+      provider: { id: `a${RLO}b`, model: 'model' },
+    }
+    expect(renderEvent(hostile)).toBe(line.replace('api:', 'a<U+202E>b:'))
+  })
+
+  it('glyphs the window a server loaded as an adaptation, and exports the words quorum check builds on', () => {
+    const event: QuorumEvent = {
+      type: 'adapted',
+      adaptation: {
+        provider: 'api',
+        setting: 'window',
+        from: '32768',
+        to: '8192',
+        cause: 'loaded-window',
+      },
+    }
+    expect(logLines(event, folded([
+      0,
+      started(['security']),
+    ], [1000, event]), 'full')).toEqual([
+      { glyph: 'adapted', text: 'api: the server loaded a window of 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it' },
+    ])
+    expect(loadedWindowHead('api', 8192, 32_768)).toBe('api: the server loaded a window of 8192 tokens, less than contextTokens 32768')
+    expect(unreadFailureWords('http', 404)).toBe('http 404')
+    expect(unreadFailureWords('http')).toBe('http')
+    expect(unreadFailureWords('timeout', 404)).toBe('timeout')
   })
 
   it('writes a lane\'s cut as a line with the limit it came from and the throttle, and the slots it holds, whatever the view', () => {

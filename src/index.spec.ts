@@ -6,7 +6,7 @@ import * as api from './index.ts'
 import { createQuorum, fileStore, openRelatedCode, readContext, readSource, runQuorum, securityProfile } from './index.ts'
 import type { GivenFinding, JudgeInput, ReportRequest, ResolvedConfig, ReviewOptions } from './index.ts'
 import { isolateEnv } from './testing/env.ts'
-import { chatReply, ollamaReply } from './testing/http.ts'
+import { chatReply, ollamaReply, stubFetchWithReads } from './testing/http.ts'
 
 const diff = [
   'diff --git a/a.js b/a.js',
@@ -411,8 +411,7 @@ describe('runQuorum', () => {
           variables.QUORUM_CONFIG = file
         }
         isolateEnv(variables)
-        const fetchMock = vi.fn().mockImplementation(async () => ollamaReply('{"findings":[]}'))
-        vi.stubGlobal('fetch', fetchMock)
+        const fetchMock = stubFetchWithReads(vi.fn().mockImplementation(async () => ollamaReply('{"findings":[]}')))
         await runQuorum(`${env}${diff}`)
         return fetchMock.mock.calls.map(call => String(call[1].body)).join('\n')
       }
@@ -457,7 +456,7 @@ describe('runQuorum', () => {
 
   it('sends onProgress the progress lines the CLI prints', async () => {
     isolateEnv({ RESEARCH_MODEL: 'env-model', QUORUM_RESEARCH_CONTEXT_TOKENS: '131072' })
-    vi.stubGlobal('fetch', vi.fn()
+    stubFetchWithReads(vi.fn()
       .mockImplementationOnce(async () => ollamaReply(JSON.stringify({
         findings: [
           {
@@ -487,7 +486,7 @@ describe('runQuorum', () => {
       const file = join(dir, 'quorum.yaml')
       writeFileSync(file, 'relatedCode: true\n')
       isolateEnv({ RESEARCH_MODEL: 'env-model', QUORUM_RESEARCH_CONTEXT_TOKENS: '131072', QUORUM_CONFIG: file })
-      vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => ollamaReply('{"findings":[]}')))
+      stubFetchWithReads(vi.fn().mockImplementation(async () => ollamaReply('{"findings":[]}')))
       const lines: string[] = []
       const result = await runQuorum(diff, line => lines.push(line))
       // The review's own line, before any call, and the result says what the line does.

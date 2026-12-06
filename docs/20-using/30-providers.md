@@ -566,7 +566,7 @@ Each adapter's `reasoning` is `true` for a reply that showed reasoning and `fals
 | Cut off below the limit sent | `a reply was cut off at <o> tokens, below the <l> quorum asked for: the server caps replies near <o>: set maxTokens: <o>` |
 | Cut off at the limit | `reply was cut off at its limit of <l> tokens`, or `reply was cut off at its limit` when the limit is not known |
 | Cut off while reasoning | `reply was cut off at its limit of <l> tokens while reasoning, before any answer` |
-| Ended at the server's window, its input and output below `contextTokens` | `a reply ended at the server's window after <i> input and <o> output tokens, below contextTokens <c>: set contextTokens to at most <i + o>` |
+| Ended at the server's window, its input and output below `contextTokens` | `a reply ended at the server's window after <i> input and <o> output tokens, below contextTokens <c>: set contextTokens to at most <i + o>`; below the window the server loaded, when the request was sent at it, `below the server's loaded window <c>` |
 | Ended at the server's window, any other | `a reply ended at the server's window, which is smaller than contextTokens: lower contextTokens` |
 | Only reasoning | `reply has no answer, only reasoning: the server may put its answer in its reasoning field: set thinking: off, or structuredOutput: prompt` |
 | Nothing | `reply has no answer and no reasoning: the server may mishandle its structured output: set structuredOutput: prompt` |

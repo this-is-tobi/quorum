@@ -330,6 +330,9 @@ const VOTE_WORDS: Readonly<Record<DocumentKind, string>> = {
 /** What every refusal ends on, after the documents it names to shorten, when it names any. */
 const LOWER = 'lower maxTokens, or state a larger window'
 
+/** What a refusal ends on for a target a server's read lowered: stating a larger window would change nothing, since a read only lowers, so the fix is to load the model with one. */
+const LOWER_LOADED = 'lower maxTokens, or load the model with a larger window'
+
 /** One term of a request's fixed tokens, as a refusal names it. */
 interface Part {
   readonly words: string
@@ -368,25 +371,30 @@ function countedParts({ instructions, documents }: Parts): string {
 }
 
 /** What a refusal says to lower: the documents it names, the largest first, then the reply and the window. */
-function fixOf({ documents }: Parts): string {
+function fixOf({ documents }: Parts, loaded: boolean): string {
   const largest = documents.toSorted((first, second) => second.tokens - first.tokens)
+  const lower = loaded ? LOWER_LOADED : LOWER
   return largest.length === 0
-    ? LOWER
-    : `shorten ${largest.map(document => document.fix).join(' or ')}, ${LOWER}`
+    ? lower
+    : `shorten ${largest.map(document => document.fix).join(' or ')}, ${lower}`
 }
 
 /**
  * One refusal: the request `subject` names leaves `room` tokens for the diff of a window whose other tokens are `fixed`, the chat template, and the reply.
  * A room below 0 is no number of tokens a person reads as one: its other tokens pass the window by `-room`, which the refusal says instead.
  * The `parts` split `fixed` into the instructions and each document the request carries, and the fix names those documents, the largest first.
- * Every figure stays the integer a person compares with a setting.
+ * Every figure stays the integer a person compares with a setting. A `loaded` window is one a server's read lowered below `contextTokens`:
+ * the refusal names it as the server's loaded window, and its fix is to load the model with a larger one, since stating one changes nothing.
  */
-function refusal(subject: string, facts: { readonly room: number, readonly window: number, readonly fixed: number, readonly reply: number, readonly parts: Parts }): string {
+function refusal(subject: string, facts: { readonly room: number, readonly window: number, readonly fixed: number, readonly reply: number, readonly parts: Parts, readonly loaded: boolean }): string {
   const template = facts.window - facts.fixed - facts.reply - facts.room
   const leaves = facts.room < 0
     ? `leaves no tokens for the diff, its other tokens ${-facts.room} over the window, where a hunk may need ${MIN_PART_TOKENS}`
     : `leaves ${facts.room} tokens for the diff, less than the ${MIN_PART_TOKENS} a hunk may need`
-  return `${subject} ${leaves}: contextTokens ${facts.window} counts ${facts.fixed} for ${countedParts(facts.parts)}, ${template} for the chat template and ${facts.reply} for the reply: ${fixOf(facts.parts)}`
+  const window = facts.loaded
+    ? `the server's loaded window ${facts.window}`
+    : `contextTokens ${facts.window}`
+  return `${subject} ${leaves}: ${window} counts ${facts.fixed} for ${countedParts(facts.parts)}, ${template} for the chat template and ${facts.reply} for the reply: ${fixOf(facts.parts, facts.loaded)}`
 }
 
 /**
@@ -422,6 +430,7 @@ export function roomIssues(id: string, budgets: ProfileBudgets, run: ProfileRun,
       fixed,
       reply: replyTokens,
       parts: partsOf(fixed, 'the instructions', presentOf(run, DOCUMENT_KINDS), without => researchProbe(run, replyTokens, maxFindings, undefined, [without])),
+      loaded: run.research.loaded !== undefined,
     }))
   }
   for (const lens of run.lenses) {
@@ -434,6 +443,7 @@ export function roomIssues(id: string, budgets: ProfileBudgets, run: ProfileRun,
       fixed,
       reply: replyTokens,
       parts: partsOf(fixed, 'the instructions and the finding', presentOf(run, ['guidelines', 'rules']), without => voteProbe(run, lens, replyTokens, [without]), VOTE_WORDS),
+      loaded: lens.loaded !== undefined,
     }))
   }
   return [...messages].map(message => ({ path, message }))

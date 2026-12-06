@@ -193,6 +193,7 @@ export const eventSchema = z.discriminatedUnion('type', [
     outputTokens: count.optional(),
     inputTokens: count.optional(),
     window: count.optional(),
+    loaded: z.literal(true).optional(),
   }),
   z.strictObject({
     type: z.literal('recovered'),
@@ -241,6 +242,19 @@ export const eventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('adapted'),
     adaptation,
+  }),
+  z.strictObject({
+    type: z.literal('window-unread'),
+    provider: providerRef,
+    window: z.int().min(1),
+    failure: z.enum([
+      'network',
+      'timeout',
+      'http',
+      'unreadable',
+      'not-loaded',
+    ]),
+    status: httpStatus.optional(),
   }),
   z.strictObject({
     type: z.literal('stored-refused'),

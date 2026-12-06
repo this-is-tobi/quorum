@@ -27,7 +27,7 @@ import type { Confidence, Finding, FindingDetails, IncompleteEntry, QuorumResult
 import { securityProfile } from '../profiles/security.ts'
 import { shapeMessages } from '../providers/messages.ts'
 import { DEFAULT_REPLY_TOKENS, TEMPLATE_TOKENS, textTokens, utf8Length } from '../providers/size.ts'
-import { chatReply, jsonReply } from './http.ts'
+import { chatReply, jsonReply, stubFetchWithReads } from './http.ts'
 
 /** Three patches: exec adds an exec(cmd) call at new line 2 of a.js, sql builds SQL text at new lines 2 and 3 of db.py, docs renames the README's title. */
 export const PATCHES = {
@@ -971,8 +971,7 @@ export function stubModels(models: Readonly<Record<string, StubbedModel>>): Retu
           findings: (fake.findings ?? []).filter(({ quote }) => asked.includes(quote)),
         }))
   })
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
+  return stubFetchWithReads(fetchMock)
 }
 
 /** The tokens the size guard counts for `request` on a server that takes the system text inline: its text, the template reserve and the default reply budget. */

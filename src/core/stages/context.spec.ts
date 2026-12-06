@@ -11,7 +11,7 @@ import { createHealth } from '../down.ts'
 import { OutputError, ProviderDownError, ProviderError } from '../errors.ts'
 import { createLanes } from '../lanes.ts'
 import { createLedger, DEFAULT_REVIEW_TIMEOUT_MS, LimitError } from '../limits.ts'
-import type { CompletionRequest, CompletionResponse, Provider, StoredCall, StreamSignal } from '../ports.ts'
+import type { CompletionRequest, CompletionResponse, Discovery, Provider, StoredCall, StreamSignal } from '../ports.ts'
 import { researchRequest } from '../prompts.ts'
 import type { QuorumEvent } from '../types.ts'
 import { providerFailure } from '../facts.ts'
@@ -73,7 +73,7 @@ function context(clock: FakeClock, controller = new AbortController(), concurren
 }
 
 /** A target whose provider's own id is not the id of its ref, which is the one an error and an event name. */
-function target(complete: Provider['complete'], facts: Partial<Pick<Target, 'timeoutMs' | 'stallTimeoutMs' | 'retries' | 'worstCase' | 'room' | 'window' | 'maxTokens' | 'thinking' | 'adapts' | 'streams' | 'slots'>> = {}): Target {
+function target(complete: Provider['complete'], facts: Partial<Pick<Target, 'timeoutMs' | 'stallTimeoutMs' | 'retries' | 'worstCase' | 'room' | 'window' | 'maxTokens' | 'thinking' | 'adapts' | 'streams' | 'slots' | 'loaded'>> = {}): Target {
   return {
     provider: { id: 'live-id', model: 'm', complete },
     ref: { id: 'p', model: 'm' },
@@ -318,6 +318,47 @@ describe('the window, the maxTokens and the thinking a provider states', () => {
   })
 })
 
+describe('the read of its server a provider states, and the window a review sends', () => {
+  const provider: Provider = {
+    id: 'p',
+    model: 'm',
+    complete: async () => ({ text: '{}', model: 'm' }),
+  }
+
+  it('reads discover as own data, a function', () => {
+    const discover = async (): Promise<Discovery> => ({ kind: 'read' })
+    expect(targetOf({ ...provider, discover }).discover).toBe(discover)
+    expect(targetOf(provider)).not.toHaveProperty('discover')
+    expect(targetOf({ ...provider, discover: 'yes' } as unknown as Provider)).not.toHaveProperty('discover')
+    const getter = { ...provider }
+    Object.defineProperty(getter, 'discover', {
+      enumerable: true,
+      get: () => discover,
+    })
+    expect(targetOf(getter)).not.toHaveProperty('discover')
+    expect(targetOf(Object.create({ discover }, {
+      id: { value: 'p' },
+      model: { value: 'm' },
+      complete: { value: provider.complete },
+    }) as Provider)).not.toHaveProperty('discover')
+    expect(targetOf(provider)).not.toHaveProperty('loaded')
+  })
+
+  it('sends the window a lowered target holds with the request, and no window with any other', async () => {
+    const seen: CompletionRequest[] = []
+    const record: Provider['complete'] = async (sent) => {
+      seen.push(sent)
+      return { text: '{}', model: 'm' }
+    }
+    const { ctx } = context(fakeClock())
+    await callProvider(ctx, requester, target(record, { window: 8192, loaded: 8192 }), () => request)
+    await callProvider(ctx, requester, target(record, { window: 8192 }), () => request)
+    expect(seen).toHaveLength(2)
+    expect(seen[0].window).toBe(8192)
+    expect(seen[1]).not.toHaveProperty('window')
+  })
+})
+
 describe('the limit and the window a reply-lacked event holds', () => {
   const lacking = (noAnswer: string, usage: { inputTokens: number, outputTokens: number }) => async (): Promise<CompletionResponse> => {
     throw new ProviderError({
@@ -379,6 +420,26 @@ describe('the limit and the window a reply-lacked event holds', () => {
         window: 16_384,
       },
     ])
+  })
+
+  it('says it was the window the server loaded that a reply ended at, for a target a read lowered, and only then', async () => {
+    const lowered = context(fakeClock())
+    await expect(callProvider(lowered.ctx, requester, target(lacking('window', { inputTokens: 6000, outputTokens: 500 }), { window: 8192, loaded: 8192 }), () => request)).rejects.toThrow('cut off')
+    expect(lackedEvents(lowered.events)).toEqual([
+      {
+        type: 'reply-lacked',
+        provider: 'p',
+        kind: 'truncated',
+        noAnswer: 'window',
+        outputTokens: 500,
+        inputTokens: 6000,
+        window: 8192,
+        loaded: true,
+      },
+    ])
+    const stated = context(fakeClock())
+    await expect(callProvider(stated.ctx, requester, target(lacking('window', { inputTokens: 6000, outputTokens: 500 }), { window: 8192 }), () => request)).rejects.toThrow('cut off')
+    expect(lackedEvents(stated.events)[0]).not.toHaveProperty('loaded')
   })
 })
 

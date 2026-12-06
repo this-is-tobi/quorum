@@ -176,6 +176,9 @@ export function attempt(ctx: RunContext, target: Target, request: CompletionRequ
     try {
       call = Promise.resolve(target.provider.complete({
         ...request,
+        ...target.loaded === undefined
+          ? {}
+          : { window: target.loaded },
         signal: controller.signal,
         ...watch === undefined
           ? {}

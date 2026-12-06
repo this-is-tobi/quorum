@@ -60,6 +60,10 @@ export interface Target {
   readonly streams: boolean
   /** How many calls the provider states its server serves at once, as own data, when it is a whole number of at least 1: its lane starts and stays there. */
   readonly slots: number | undefined
+  /** The read of the provider's server that the provider states, as own data, when it is a function: a review calls it once, at its start (`readServers`). */
+  readonly discover?: (signal: AbortSignal) => Promise<unknown>
+  /** The window the provider's server loaded, in tokens, when it is lower than the stated one: a review's copy of the target holds it as its `window`, and every request sent to the provider carries it. */
+  readonly loaded?: number
 }
 
 /** One lens of a compiled profile: its vote instructions, rendered once, and its own provider. */
@@ -208,11 +212,13 @@ export interface RunContext {
 /**
  * What a request was sent with, that a reply's counts are read against: the reply limit it was sent with, which
  * is undefined for a provider that states no `maxTokens` and a request that carries no budget, and its provider's
- * stated window, in tokens.
+ * stated window, in tokens, which is the window its server loaded when `loaded` is set: the request was sent at the
+ * lower window the review read there.
  */
 interface SentWith {
   readonly limit?: number
   readonly window?: number
+  readonly loaded?: true
 }
 
 /**
@@ -245,6 +251,9 @@ function lackedEvent(provider: string, error: unknown, sent: SentWith): { readon
       ...(sent.window === undefined
         ? {}
         : { window: sent.window }),
+      ...(sent.window === undefined || sent.loaded !== true
+        ? {}
+        : { loaded: true as const }),
     },
   }
 }
@@ -285,8 +294,8 @@ export interface Requester {
  * that is a function, else none, and so is the room it states: a getter is never run, and an inherited method
  * states nothing. Its window and its `maxTokens` are taken as own data when each is a whole number of tokens of at
  * least 1, else it states none, its thinking when it is `default`, `low` or `off`, else `default`, and its `adapts` as
- * a copy of the own data it holds when it passes its check, else none. It streams when its own data `streams` is `true`, and its `slots` are
- * the own data it states when that is a whole number of at least 1.
+ * a copy of the own data it holds when it passes its check, else none. It streams when its own data `streams` is `true`, its `slots` are
+ * the own data it states when that is a whole number of at least 1, and its `discover` is the own data it states when that is a function.
  */
 export function targetOf(provider: Provider): Target {
   const timeoutMs = ownData(provider, 'timeoutMs')
@@ -300,6 +309,7 @@ export function targetOf(provider: Provider): Target {
   const adapts = ownData(provider, 'adapts')
   const streams = ownData(provider, 'streams')
   const slots = ownData(provider, 'slots')
+  const discover = ownData(provider, 'discover')
   return {
     provider,
     ref: Object.freeze({ id: provider.id, model: provider.model }),
@@ -334,6 +344,9 @@ export function targetOf(provider: Provider): Target {
     slots: slotsProblem(slots) === undefined
       ? slots as number
       : undefined,
+    ...typeof discover === 'function'
+      ? { discover: discover as NonNullable<Target['discover']> }
+      : {},
   }
 }
 
@@ -630,6 +643,9 @@ export async function callProvider(ctx: RunContext, requester: Requester, target
         const lacked = lackedEvent(target.ref.id, error, {
           limit: replyLimit(request, target.maxTokens),
           window: target.window,
+          ...target.loaded === undefined
+            ? {}
+            : { loaded: true as const },
         })
         if (lacked !== undefined && !ctx.lacked.has(lacked.key)) {
           ctx.lacked.add(lacked.key)

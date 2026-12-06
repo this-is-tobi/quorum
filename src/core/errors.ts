@@ -179,8 +179,10 @@ export interface ReplyLack {
   readonly outputTokens?: number
   /** The input tokens the reply reported. */
   readonly inputTokens?: number
-  /** The window `contextTokens` states, in tokens, when known. */
+  /** The window `contextTokens` states, in tokens, when known: the one the server loaded when `loaded` is set. */
   readonly window?: number
+  /** Set when `window` is the window the server loaded, which lowered the one `contextTokens` states: the words name it so. */
+  readonly loaded?: true
 }
 
 const THINKING_FIX = 'the server may put its answer in its reasoning field: set thinking: off, or structuredOutput: prompt'
@@ -207,7 +209,9 @@ export function lackWords(kind: 'truncated' | 'no-answer', lack: ReplyLack): str
   }
   if (noAnswer === 'window') {
     return isWhole(window) && isWhole(outputTokens) && inputTokens !== undefined && Number.isSafeInteger(inputTokens) && inputTokens >= 0 && inputTokens + outputTokens < window
-      ? `a reply ended at the server's window after ${inputTokens} input and ${outputTokens} output tokens, below contextTokens ${window}: set contextTokens to at most ${inputTokens + outputTokens}`
+      ? `a reply ended at the server's window after ${inputTokens} input and ${outputTokens} output tokens, below ${lack.loaded === true
+        ? 'the server\'s loaded window'
+        : 'contextTokens'} ${window}: set contextTokens to at most ${inputTokens + outputTokens}`
       : 'a reply ended at the server\'s window, which is smaller than contextTokens: lower contextTokens'
   }
   if (isWhole(limit) && isWhole(outputTokens) && outputTokens < limit) {

@@ -102,6 +102,8 @@ export interface ReplyReading {
   readonly limit: number
   /** The model's context window, `contextTokens`: the number a window end's message names. */
   readonly window?: number
+  /** Set when `window` is the window the server loaded, which lowered `contextTokens` for this request: the message names it so. */
+  readonly loaded?: true
   /** Whether a cut-off whose output stays under the limit while its input and output reach `window` is a window end: `openai-compatible` and `ollama`, whose servers clamp the limit to what the window leaves. */
   readonly windowByCount?: boolean
   readonly usage?: Usage
@@ -119,7 +121,7 @@ export interface ReplyReading {
  * @throws ProviderError of kind `truncated` (`reply`, `thinking` or `window`) or `no-answer` (`thinking` or `empty`)
  */
 export function readAnswer(providerId: string, reading: ReplyReading): { readonly text: string, readonly reasoning: boolean } {
-  const { text, flaggedCutOff, windowEnded, reasoned, limit, window, windowByCount, usage } = reading
+  const { text, flaggedCutOff, windowEnded, reasoned, limit, window, loaded, windowByCount, usage } = reading
   const answer = text !== undefined && text.trim() !== ''
     ? text
     : undefined
@@ -132,6 +134,9 @@ export function readAnswer(providerId: string, reading: ReplyReading): { readonl
     outputTokens: usage?.outputTokens,
     inputTokens: usage?.inputTokens,
     window,
+    ...loaded === true
+      ? { loaded }
+      : {},
   }, usage)
   const reachedWindow = windowByCount === true && cutOff && !atLimit && usage !== undefined && window !== undefined && usage.inputTokens + usage.outputTokens >= window
   if (windowEnded || reachedWindow) throw fail('truncated', 'window')

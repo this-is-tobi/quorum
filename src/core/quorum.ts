@@ -1,7 +1,7 @@
 import { createAdaptations } from './adapt.ts'
 import { VERSION } from './version.ts'
 import { DEFAULT_MAX_FINDINGS, profileBudgets, roomIssues } from './budgets.ts'
-import type { ProfileBudgets } from './budgets.ts'
+import type { BudgetSettings, ProfileBudgets } from './budgets.ts'
 import { systemClock } from './clock.ts'
 import type { Clock } from './clock.ts'
 import { createClocks } from './clocks.ts'
@@ -22,6 +22,8 @@ import { ruleTextBytes } from './rules.ts'
 import { diffFlags, documentFlags, reportFlags, secretFlags } from './flags.ts'
 import { leftOutIssues, mergeLeftOut, sendIssues, sourceIssues, sourceOf } from './inputs.ts'
 import { createLanes, REVIEW_CEILING } from './lanes.ts'
+import { loadedRuns, readServers } from './servers.ts'
+import type { Loaded } from './servers.ts'
 import { createLedger, DEFAULT_MAX_REVIEW_TOKENS, DEFAULT_REVIEW_TIMEOUT_MS, INTERRUPT_GRACE_MS, isLimitName, LimitError, limitGaps, maxReviewTokensProblem } from './limits.ts'
 import { isRecord } from './output.ts'
 import { MAX_REPORTS } from './reports.ts'
@@ -30,7 +32,7 @@ import type { Packing, PartResult, UnreadPlace } from './parts.ts'
 import { reviewKindOf } from './related.ts'
 import { MAX_SERVED, settingsSchema } from './result-schema.ts'
 import { adaptsProblem, MAX_STATED_TIMEOUT_MS, retriesProblem, slotsProblem, streamsProblem, thinkingProblem, timeoutProblem, tokensProblem } from './ports.ts'
-import type { EventSink, ProfilePorts, Provider, QuorumPorts, ReplyStore } from './ports.ts'
+import type { Discovery, EventSink, ProfilePorts, Provider, QuorumPorts, ReplyStore } from './ports.ts'
 import { failOnOf, positiveIntegerProblem, profileIssues, profileWarnings, thresholdsFor } from './profile.ts'
 import { doNotReportInstructions, renderTemplate } from './prompts.ts'
 import { ownData } from './facts.ts'
@@ -401,7 +403,8 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * CI workflow's too when `context` holds a scanner report or a coverage report; and an added line that holds a
  * scanner's suppression marker raises a `suppression-added` flag among the diff's, after its file's other flags;
  * a path review, which reviews files and no change, raises neither of these two.
- * Everything it knows before a call is sent in this order: `run:start`, then a `left-out` event naming those files when it leaves one
+ * Everything it knows before a call is sent in this order: `run:start`, then an `adapted` event (the setting `window`) for each provider whose server loaded a
+ * lower window than it states, then a `window-unread` event for each provider that states a window and whose server could not be read, then a `left-out` event naming those files when it leaves one
  * out, then a `context` event holding `meta.context` when a profile has a document or the review reads a scanner or a coverage report, then the gaps' `incomplete` events (each profile's `binary`, `submodule` and `secret` gaps, then its
  * `too-large` gap, then its scanner reports' `report-unreadable` and `report-partial` gaps and its `issues-capped` gap, then, for a profile that reads test coverage, its coverage reports' `report-unreadable` and `report-partial` gaps), then the `flag` events of the advisory flags, the `secret-file` flags first and the
  * `scanner-config-edited` flags last, kept in `meta.flags`, none of which changes a verdict, then the stages. Each event is handed to the sink
@@ -438,6 +441,13 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * review rejects with a `ProviderDownError`, exit 3, only when no part of any profile was reviewed: with the
  * error of the first research provider, in profile order, that was found down, else of the first whose every
  * call failed for a reason of its own, though fewer than three did.
+ *
+ * A review reads the server of each provider that states how (`Provider.discover`), once per provider object, all at once, for at most 10 s
+ * on its clock, before its first event (a diff with nothing left to read reads none): the window a server loaded counts when it is lower than the provider's stated one (a read only lowers, and a
+ * read that fails changes nothing), so the reply budgets, the rooms, the plan and every request are sized at it; `Quorum.budgets` and `estimate` stay at
+ * the stated windows, and `meta.budgets` records the ones the review used. A profile whose room a lower window leaves under what a hunk may need is a
+ * `ConfigError`, before any event. The review's own stops are no failed read: the signal's abort rejects with its reason, and a deadline or an interrupt
+ * that came during the reads is recorded as it is before the stages.
  *
  * A provider that states it can (`Provider.adapts`, which the shipped adapters state unless an option sets the
  * setting or `extraBody` sets its control) has settings quorum moves by itself, once per review, so every
@@ -617,8 +627,9 @@ async function judge(compiled: Compiled, input: JudgeInput, options: ReviewOptio
 }
 
 /**
- * What a review or a judgment does once its input is checked: the signal's check, the deadline and the interrupt armed, then `reviewUntil`, and
- * both let go however it ends.
+ * What a review or a judgment does once its input is checked: the signal's check, the deadline and the interrupt armed, the servers of its
+ * providers read, once each and all at once, for at most `READ_TIMEOUT_MS`, and its runs and budgets computed again at the windows the reads
+ * found (a profile a lower window leaves no room is a `ConfigError`, before any event), then `reviewUntil`, and both let go however it ends.
  */
 async function reviewArmed(compiled: Compiled, reviewed: Reviewed, input: ReviewInput, options: ReviewOptions, judging?: Judging): Promise<QuorumResult> {
   options.signal?.throwIfAborted()
@@ -630,8 +641,29 @@ async function reviewArmed(compiled: Compiled, reviewed: Reviewed, input: Review
     expired.abort(new LimitError('review-deadline', `the review reached its deadline of ${reviewTimeoutMs} ms`))
   })
   const interrupt = armInterrupt(options.interrupt, clock)
+  // The budgets of the effective windows count what the review runs under, its own token cap before the quorum's, read now like the rest of the options.
+  const settings: BudgetSettings = { partTokens: compiled.partTokens, maxReviewTokens: options.maxReviewTokens ?? compiled.maxReviewTokens }
   try {
-    return await reviewUntil(compiled, reviewed, input, options, deadline, expired.signal, interrupt, judging)
+    // The review's own stops end the reads, and none of them is a gap: the caller's abort rejects here with its reason, as it does before the stages, and a deadline or an interrupt that came during the reads goes on to be recorded as it is before the stages.
+    const loading = async (read: boolean): Promise<Loaded> => {
+      const reads = read
+        ? await readServers(reviewed.runs, {
+            stop: AbortSignal.any([
+              ...options.signal === undefined
+                ? []
+                : [options.signal],
+              expired.signal,
+              interrupt.stop,
+            ]),
+            clock,
+          })
+        : new Map<Provider, Discovery>()
+      options.signal?.throwIfAborted()
+      const loaded = loadedRuns(reviewed.runs, reads, settings)
+      if (loaded.issues.length > 0) throw new ConfigError(loaded.issues)
+      return loaded
+    }
+    return await reviewUntil(compiled, reviewed, loading, input, options, deadline, expired.signal, interrupt, judging)
   } finally {
     cancel()
     interrupt.release()
@@ -752,7 +784,7 @@ function armInterrupt(source: AbortSignal | undefined, clock: Clock): Interrupt 
  * `expired`, the deadline's own signal, and the interrupt's joined to the review's into the `stop` and the `halt` the
  * call path reads.
  */
-async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: ReviewInput, options: ReviewOptions, deadline: RunContext['deadline'], expired: AbortSignal, interrupt: Interrupt, judging?: Judging): Promise<QuorumResult> {
+async function reviewUntil(compiled: Compiled, reviewed: Reviewed, loading: (read: boolean) => Promise<Loaded>, input: ReviewInput, options: ReviewOptions, deadline: RunContext['deadline'], expired: AbortSignal, interrupt: Interrupt, judging?: Judging): Promise<QuorumResult> {
   const internal = new AbortController()
   const signal = options.signal === undefined
     ? internal.signal
@@ -779,8 +811,6 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       ? []
       : reportFlags(input.diff, (input.context?.reports?.length ?? 0) > 0 || (input.context?.testCoverage?.length ?? 0) > 0),
   ]
-  // Each profile that lists rules sends those whose paths match a file of the filtered diff, once for the whole review.
-  const runs = reviewed.runs.map(run => withSent(run, filtered))
   // Each report's issues are placed against the filtered diff once, before any stage: what the panels judge, and what each report records and leaves as gaps, is known before a call is sent.
   const scanned = scanReports({
     reports: input.context?.reports ?? [],
@@ -800,13 +830,22 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       ...coverageRecs,
     ],
   }
+  // What the options say, read now like the input: the servers are read next, and the caller's later changes to its options reach no part of the review.
+  const { store, relatedCode: reader } = options
+  const maxReviewTokens = options.maxReviewTokens ?? compiled.maxReviewTokens
+  const findingsCap = options.findingsCap ?? compiled.findingsCap
+  const { diff } = input
+  // The servers' windows: the first await of the review, after every read of the caller's input, so the review runs on the copies it took. A review with nothing left to read runs no stage and sends no call, so it reads no server.
+  const loaded = await loading(sections !== undefined)
+  // Each profile that lists rules sends those whose paths match a file of the filtered diff, once for the whole review.
+  const runs = loaded.runs.map(run => withSent(run, filtered))
   // How each profile's research goes: none when no stage runs, and none for a judgment, which runs no research.
   const plans = sections === undefined || judging !== undefined
     ? []
     : runs.map(run => planResearch(run, scope.diff, filtered, {
         partTokens: compiled.partTokens,
         maxFindings: run.maxFindings,
-        replyTokens: compiled.budgets[run.id].research.replyTokens,
+        replyTokens: loaded.budgets[run.id].research.replyTokens,
         ...states === undefined
           ? {}
           : { coverage: states },
@@ -873,13 +912,12 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
   }
   const stop = AbortSignal.any([signal, expired, interrupt.stop])
   // A review given a reader of related code reads it for the findings of the profiles with a lens that asks, as `reviewIssues` checked the reader against the commit the source names.
-  const reader = options.relatedCode
   const related = reader === undefined
     ? undefined
     : relatedState({
         reader,
         source,
-        diff: input.diff,
+        diff,
         sections: sections ?? new Map(),
         leftOut,
         excluded: compiled.excluded,
@@ -895,7 +933,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       clock: compiled.clock,
       emit,
     }),
-    ledger: createLedger(options.maxReviewTokens ?? compiled.maxReviewTokens),
+    ledger: createLedger(maxReviewTokens),
     emit,
     signal,
     stop,
@@ -904,12 +942,12 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     health: createHealth(),
     lacked: new Set(),
     storedRefused: new Set(),
-    ...options.store === undefined
+    ...store === undefined
       ? {}
-      : { store: options.store },
+      : { store },
     adapt: createAdaptations(),
-    findingsCap: options.findingsCap ?? compiled.findingsCap,
-    budgets: compiled.budgets,
+    findingsCap,
+    budgets: loaded.budgets,
     concurrency: compiled.concurrency ?? REVIEW_CEILING,
     clocks: createClocks(),
     clock: compiled.clock,
@@ -931,6 +969,11 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
       ? {}
       : { relatedCode: relatedAtStart },
   })
+  for (const adaptation of loaded.adaptations) {
+    ctx.adapt.recorded(adaptation)
+    emit({ type: 'adapted', adaptation })
+  }
+  for (const gap of loaded.unread) emit({ type: 'window-unread', ...gap })
   if (leftOut.length > 0) emit({ type: 'left-out', files: leftOut })
   const rules = ruleCounts(runs)
   if (record.documents.length > 0 || record.reports.length > 0 || rules !== undefined) {
@@ -1016,7 +1059,8 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, input: Review
     adaptations: [
       ...ctx.adapt.record(),
     ],
-    ...options.store === undefined
+    budgets: structuredClone(loaded.budgets),
+    ...store === undefined
       ? {}
       : {
           reused: { ...tally.reused },

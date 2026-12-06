@@ -16,7 +16,7 @@ import { harness } from '../testing/cli.ts'
 import { fakeGit, treeReply } from '../testing/git.ts'
 import { fakeTerminal } from '../testing/terminal.ts'
 import type { GitCall, GitReply, TreeFile } from '../testing/git.ts'
-import { chatReply, jsonReply, sent, stubChat, stubFetch, stubOllamaChat, textReply } from '../testing/http.ts'
+import { chatReply, jsonReply, ollamaReply, sent, stubChat, stubFetch, stubOllamaChat, textReply } from '../testing/http.ts'
 import type { ViewFacts } from './view/model.ts'
 import { CSI, CURSOR_SHOW } from './view/terminal.ts'
 import { EXIT, interruptSignal, runCli } from './main.ts'
@@ -718,6 +718,36 @@ describe('runCli', () => {
     })
     expect(sent(fetchMock, 0).headers).not.toHaveProperty('authorization')
     expect(sent(fetchMock, 1).headers).toMatchObject({ authorization: 'Bearer sk-test' })
+  })
+
+  it('reads the window the zero-config Ollama server loaded, counts it when it is lower, says so, and sends it as num_ctx', async () => {
+    const fetchMock = vi.fn(async (url: unknown, _init?: unknown) => String(url).endsWith('/api/show')
+      ? jsonReply({
+          model_info: { 'general.architecture': 'llama', 'llama.context_length': 8192 },
+        })
+      : ollamaReply('{"findings":[]}'))
+    vi.stubGlobal('fetch', fetchMock)
+    const { io, stderr } = harness({ env: DEFAULT, stdin: DIFF })
+    expect(await runCli(io)).toBe(EXIT.ok)
+    expect(fetchMock.mock.calls.map(call => [call[0], (call[1] as { method: string }).method])).toEqual([
+      ['http://localhost:11434/api/show', 'POST'],
+      ['http://localhost:11434/api/chat', 'POST'],
+    ])
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body)).toEqual({ model: 'm' })
+    expect(JSON.parse((fetchMock.mock.calls[1][1] as { body: string }).body).options).toMatchObject({ num_ctx: 8192 })
+    expect(stderr()).toContain('default: the server loaded a window of 8192 tokens, less than contextTokens 131072: the review counts 8192; set contextTokens to it\n')
+  })
+
+  it('says the window of a zero-config Ollama server could not be read, and counts contextTokens', async () => {
+    const fetchMock = vi.fn(async (url: unknown, _init?: unknown) => String(url).endsWith('/api/show')
+      ? jsonReply({ error: 'model not found' }, 404)
+      : ollamaReply('{"findings":[]}'))
+    vi.stubGlobal('fetch', fetchMock)
+    const { io, stderr } = harness({ env: DEFAULT, stdin: DIFF })
+    expect(await runCli(io)).toBe(EXIT.ok)
+    expect(JSON.parse((fetchMock.mock.calls[1][1] as { body: string }).body).options).toMatchObject({ num_ctx: 131_072 })
+    expect(stderr()).toContain('default: the server\'s loaded window could not be read (http 404): the review counts contextTokens 131072; set loadedWindow: off to skip the read\n')
+    expect(stderr()).not.toContain('model not found')
   })
 
   it('sends the OpenAI-compatible request when a base URL is the only endpoint variable, as before', async () => {
