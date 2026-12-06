@@ -45,7 +45,7 @@ export function serverRoot(baseUrl: string): string {
 }
 
 /** The own property `key` of `value` when it is an object, else nothing: a reply is untrusted, and so is its prototype. */
-function member(value: unknown, key: string): unknown {
+export function member(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null && Object.hasOwn(value, key)
     ? (value as Record<string, unknown>)[key]
     : undefined

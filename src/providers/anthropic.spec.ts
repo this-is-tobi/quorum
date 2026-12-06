@@ -4,6 +4,7 @@ import type { CompletionRequest, StreamSignal } from '../core/ports.ts'
 import { jsonReply, sent, stubFetch, stubResponses, textReply } from '../testing/http.ts'
 import { anthropic, ANTHROPIC_ERROR_STATUSES, assembleAnthropic } from './anthropic.ts'
 import type { AnthropicOptions } from './anthropic.ts'
+import { presets } from './presets.ts'
 import { sseItems } from './stream.ts'
 import type { StreamItem } from './stream.ts'
 import { contextWindowFull, countedOut, empty, message, notFound, reasoningOnly, refusal, toolUse, truncated } from '../testing/fixtures/anthropic.ts'
@@ -1289,5 +1290,103 @@ describe('anthropic and the window a request carries', () => {
       { path: 'claude.server', message: 'must be left out: quorum reads no server of this protocol' },
     ]))
     expect(anthropic({ ...base, loadedWindow: 'off' })).not.toHaveProperty('discover')
+  })
+})
+
+describe('anthropic and the server\'s own count', () => {
+  const own = presets.anthropic.baseUrl!
+  const base: AnthropicOptions = {
+    id: 'claude',
+    baseUrl: own,
+    model: 'claude-opus-5-5',
+    contextTokens: 4096,
+    maxTokens: 1000,
+    apiKey: 'api-key',
+  }
+  const large = (bytes: number): CompletionRequest => ({
+    ...request,
+    messages: [
+      {
+        role: 'user',
+        content: 'a'.repeat(bytes),
+      },
+    ],
+  })
+  const counted = (tokens: number): Response => jsonReply({ input_tokens: tokens })
+
+  it('counts by itself at its preset\'s own origin, sends the request, and says counted auto', async () => {
+    const fetchMock = stubResponses(counted(1500), jsonReply(message))
+    const response = await anthropic(base).complete(large(6000))
+    expect(response.counted).toBe('auto')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const count = sent(fetchMock, 0)
+    expect(count.url).toBe(`${own}/v1/messages/count_tokens`)
+    expect(count.headers).toMatchObject({
+      authorization: 'Bearer api-key',
+      'anthropic-version': expect.any(String),
+    })
+    expect(count.body).toMatchObject({ model: 'claude-opus-5-5', system: 'instructions' })
+    expect(count.body).not.toHaveProperty('max_tokens')
+    expect(count.body).not.toHaveProperty('stream')
+    expect(count.body.messages).toEqual(sent(fetchMock, 1).body.messages)
+    expect(sent(fetchMock, 1).url).toBe(`${own}/v1/messages`)
+  })
+
+  it('sends on the bytes with no count and no counted when they fit', async () => {
+    const fetchMock = stubResponses(jsonReply(message))
+    expect(await anthropic(base).complete(large(1000))).not.toHaveProperty('counted')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses as the byte bound refuses when the count does not fit, fails or is not asked', async () => {
+    stubResponses(counted(3500))
+    await expect(anthropic(base).complete(large(6000))).rejects.toThrow('claude: may need 5012 tokens by the server\'s count, more than contextTokens (4096)')
+    stubResponses(jsonReply({ error: 'busy' }, 500))
+    await expect(anthropic(base).complete(large(6000))).rejects.toThrow(/; the server's count failed \(http 500\)$/)
+    const past = stubResponses(counted(1))
+    await expect(anthropic(base).complete(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(past).not.toHaveBeenCalled()
+  })
+
+  it('counts at another origin only with tokenCount server, and says counted set', async () => {
+    const other = { ...base, baseUrl: 'https://gateway.example.com' }
+    const silent = stubResponses(counted(1500))
+    const plain = anthropic(other)
+    await expect(plain.complete(large(6000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(silent).not.toHaveBeenCalled()
+    expect(plain).not.toHaveProperty('counts')
+
+    const fetchMock = stubResponses(counted(1500), jsonReply(message))
+    const response = await anthropic({ ...other, tokenCount: 'server' }).complete(large(6000))
+    expect(response.counted).toBe('set')
+    expect(sent(fetchMock, 0).url).toBe('https://gateway.example.com/v1/messages/count_tokens')
+  })
+
+  it('never counts with tokenCount bytes, even at its own origin', async () => {
+    const fetchMock = stubResponses(counted(1500))
+    const provider = anthropic({ ...base, tokenCount: 'bytes' })
+    await expect(provider.complete(large(6000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(provider).not.toHaveProperty('counts')
+  })
+
+  it('says counted set when tokenCount server is set at its own origin too', async () => {
+    stubResponses(counted(1500), jsonReply(message))
+    expect((await anthropic({ ...base, tokenCount: 'server' }).complete(large(6000))).counted).toBe('set')
+  })
+
+  it('refuses a tokenCount that is neither bytes nor server', () => {
+    expect(() => anthropic({ ...base, tokenCount: 'sometimes' as unknown as 'server' })).toThrow(new ConfigError([
+      { path: 'claude.tokenCount', message: 'must be bytes or server' },
+    ]))
+  })
+
+  it('states counts, which rejects a request past four times its window before any call', async () => {
+    const fetchMock = stubResponses(counted(99))
+    const provider = anthropic(base)
+    await expect(provider.counts?.(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    await expect(provider.counts?.(large(6000))).resolves.toBe(99)
+    expect(sent(fetchMock, 0).url).toBe(`${own}/v1/messages/count_tokens`)
   })
 })

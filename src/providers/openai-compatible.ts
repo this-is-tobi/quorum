@@ -3,10 +3,12 @@ import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } fr
 import { postStream, replyOf, snippet } from './http.ts'
 import type { PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, choiceIssues, discoverFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues } from './options.ts'
+import { countCall, countedFacts, countingOf, countsOf, fitOrCount } from './count.ts'
+import type { Counting } from './count.ts'
+import { accessOf, adaptsOf, attemptFacts, choiceIssues, discoverFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues, tokenCountIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { endedEarly, joinedText, MAX_MODEL_TEXT, readAnswer, replyFailure, STREAMED_REASONING, tokenUsage } from './reply.ts'
-import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
+import { needOf, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
 import type { ContextBudget } from './size.ts'
 import { answerTooLong, listField, malformedStream, MAX_ANSWER_CHARS, objectField, objectValue, streamedTokens, streamEnded, textField } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -78,6 +80,8 @@ const SERVERS = [
   'lmstudio',
   'unnamed',
 ]
+/** The servers whose count quorum asks: their own `input_tokens` and `/tokenize`. */
+const COUNTING_SERVERS: readonly string[] = ['llamacpp', 'vllm']
 /** The body field that sets the structured-output mode, which a 400 may name. */
 const FORMAT_FIELDS = ['response_format']
 /** The streaming fields a 400 may name: the options first, so a body that names them is no refusal of streaming itself. */
@@ -464,6 +468,9 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
           { path: `${id}.lowersThinkingTo`, message: 'must be off' },
         ],
     ...choiceIssues(id, 'server', server, SERVERS),
+    ...tokenCountIssues(id, options.tokenCount, COUNTING_SERVERS.includes(server as string)
+      ? undefined
+      : 'only the llamacpp and vllm presets have a token count quorum asks: use one of them, set bytes, or remove it'),
   ]
   const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/chat/completions', [
     ...fieldIssues,
@@ -476,6 +483,51 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
     format: [FORMAT_FIELDS],
     streams: true,
   })
+  const countServer = server === 'llamacpp' || server === 'vllm'
+    ? server
+    : undefined
+  const mode = countingOf(options.tokenCount, countServer !== undefined)
+  const counting: Counting | undefined = countServer === undefined || mode === undefined
+    ? undefined
+    : {
+        server: countServer,
+        access: accessOf(options, { headers, redact }),
+        mode,
+      }
+  // The request as it is sent, which the guard counts and `counts` asks the server to count.
+  // JSON.stringify drops the undefined fields: no response_format for `prompt`, no temperature for null, no stream for whole replies.
+  const prepare = (request: CompletionRequest) => {
+    const { system, messages } = shapeMessages(request, systemPrompt)
+    const budget = budgetOf(request)
+    const settings = requestSettings({ thinking, structuredOutput }, adapting.adapts, request)
+    const streams = streamOption !== false && settings.stream !== false
+    const body = mergeBody({
+      model,
+      messages: system === undefined
+        ? messages
+        : [
+            { role: 'system', content: system },
+            ...messages,
+          ],
+      response_format: responseFormat(settings.structuredOutput, request.output),
+      temperature: temperature ?? undefined,
+      reasoning_effort: reasoningEffort(settings.thinking),
+      [maxTokensField]: budget.replyTokens,
+      stream: streams
+        ? true
+        : undefined,
+      stream_options: streams && settings.stream !== 'bare'
+        ? { include_usage: true }
+        : undefined,
+    }, extraBody)
+    return {
+      budget,
+      settings,
+      streams,
+      body,
+      need: needOf({ system, messages }, request.output, budget),
+    }
+  }
 
   return {
     id,
@@ -486,43 +538,22 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
     ...statedReply(contextTokens, maxTokens, thinking),
     ...adapting,
     ...discoverFacts(server, options, { headers, redact }),
+    ...countsOf(id, counting, prepare),
     worstCase: request => worstCaseTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     room: request => roomTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     async complete(request) {
-      const { system, messages } = shapeMessages(request, systemPrompt)
-      const budget = budgetOf(request)
-      checkFits(id, { system, messages }, request.output, budget)
-      const settings = requestSettings({ thinking, structuredOutput }, adapting.adapts, request)
-      const streams = streamOption !== false && settings.stream !== false
+      const { budget, settings, streams, body, need } = prepare(request)
+      const sentOnCount = await fitOrCount(id, need, budget, countCall(counting, body, request.signal), request.signal)
       const streamWords: PostStreamOptions['streamWords'] = !streams
         ? undefined
         : settings.stream === 'bare'
           ? [STREAM_WORD]
           : [STREAM_OPTIONS_WORD, STREAM_WORD]
-      // JSON.stringify drops the undefined fields: no response_format for `prompt`, no temperature for null, no stream for whole replies.
       const sentReply = await postStream({
         providerId: id,
         url,
         headers,
-        body: mergeBody({
-          model,
-          messages: system === undefined
-            ? messages
-            : [
-                { role: 'system', content: system },
-                ...messages,
-              ],
-          response_format: responseFormat(settings.structuredOutput, request.output),
-          temperature: temperature ?? undefined,
-          reasoning_effort: reasoningEffort(settings.thinking),
-          [maxTokensField]: budget.replyTokens,
-          stream: streams
-            ? true
-            : undefined,
-          stream_options: streams && settings.stream !== 'bare'
-            ? { include_usage: true }
-            : undefined,
-        }, extraBody),
+        body,
         signal: request.signal,
         redact,
         format: 'sse',
@@ -535,7 +566,10 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
           ? {}
           : { formatFields: FORMAT_FIELDS },
       })
-      return replyOf(sentReply, streams, items => assembleOpenAi(items, id, request.onProgress), reply => readReply(reply, { id, model, budget }, redact))
+      return {
+        ...await replyOf(sentReply, streams, items => assembleOpenAi(items, id, request.onProgress), reply => readReply(reply, { id, model, budget }, redact)),
+        ...countedFacts(sentOnCount, counting),
+      }
     },
   }
 }

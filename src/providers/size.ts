@@ -1,9 +1,14 @@
 import { ProviderError } from '../core/errors.ts'
-import type { CompletionRequest } from '../core/ports.ts'
+import type { ChatMessage, CompletionRequest } from '../core/ports.ts'
 import { DEFAULT_REPLY_TOKENS, replyLimit, TEMPLATE_TOKENS, tokenBound } from '../core/tokens.ts'
-import type { ShapedMessages } from './messages.ts'
 
 export { DEFAULT_REPLY_TOKENS, TEMPLATE_TOKENS, utf8Length } from '../core/tokens.ts'
+
+/** What a request's text is counted from: the system text, when it stays apart, and the conversation an adapter sends. */
+export interface Shaped {
+  readonly system?: string | undefined
+  readonly messages: readonly ChatMessage[]
+}
 
 /** The model's context window, the tokens a reply may take of it, and the tokens kept for what is added around the messages. */
 export interface ContextBudget {
@@ -86,7 +91,7 @@ export function statedReply(contextTokens: number, maxTokens: number | undefined
  * prompt. The core counts a request's text with the same bound (`requestTokens`), so the worst case an adapter
  * states and the core's own count never drift.
  */
-export function textTokens(shaped: ShapedMessages, output: CompletionRequest['output']): number {
+export function textTokens(shaped: Shaped, output: CompletionRequest['output']): number {
   const texts = [
     shaped.system ?? '',
     ...shaped.messages.map(message => message.content),
@@ -101,16 +106,29 @@ export function textTokens(shaped: ShapedMessages, output: CompletionRequest['ou
  * the reply of every turn but the last is the input of the next, so the replies count `2 * turns - 1` times.
  * One turn is the text, the template reserve and the reply budget, which `checkFits` keeps within the context.
  */
-export function worstCaseTokens(shaped: ShapedMessages, output: CompletionRequest['output'], budget: ContextBudget, turns = 1): number {
+export function worstCaseTokens(shaped: Shaped, output: CompletionRequest['output'], budget: ContextBudget, turns = 1): number {
   const template = budget.templateTokens ?? TEMPLATE_TOKENS
   return turns * (textTokens(shaped, output) + template) + (2 * turns - 1) * budget.replyTokens
 }
 
 /** What a request needs of its context: the tokens of its text, the template reserve, the reply budget, and their sum. */
-function neededOf(shaped: ShapedMessages, output: CompletionRequest['output'], budget: ContextBudget): { readonly text: number, readonly template: number, readonly need: number } {
+export interface Need {
+  readonly text: number
+  readonly template: number
+  readonly reply: number
+  readonly need: number
+}
+
+/** What a request needs of its context, by the byte bound: `textTokens`, the budget's template reserve (`TEMPLATE_TOKENS` unless it names one) and its reply budget. */
+export function needOf(shaped: Shaped, output: CompletionRequest['output'], budget: ContextBudget): Need {
   const text = textTokens(shaped, output)
   const template = budget.templateTokens ?? TEMPLATE_TOKENS
-  return { text, template, need: text + template + budget.replyTokens }
+  return {
+    text,
+    template,
+    reply: budget.replyTokens,
+    need: text + template + budget.replyTokens,
+  }
 }
 
 /**
@@ -120,8 +138,39 @@ function neededOf(shaped: ShapedMessages, output: CompletionRequest['output'], b
  * count, so the guard and the room an adapter states never drift: a request at a room of 0 is sent, one at -1
  * is refused.
  */
-export function roomTokens(shaped: ShapedMessages, output: CompletionRequest['output'], budget: ContextBudget): number {
-  return budget.contextTokens - neededOf(shaped, output, budget).need
+export function roomTokens(shaped: Shaped, output: CompletionRequest['output'], budget: ContextBudget): number {
+  return budget.contextTokens - needOf(shaped, output, budget).need
+}
+
+/** What a refusal names the window as: `contextTokens`, or the window the server loaded where a request lowered it. */
+function windowWords(budget: ContextBudget): string {
+  return budget.loaded === true
+    ? 'the server\'s loaded window'
+    : 'contextTokens'
+}
+
+/**
+ * The refusal of a request that does not fit its window: a `too-large` `ProviderError`, which is not retryable, whose message holds
+ * the provider id and numbers, never the text. By the byte bound, `need.text` is the bound of its text; with `counted`, it is the
+ * server's count, which the message says; a count that failed adds the words of its `failure` (a code word and a status, never the
+ * server's text) to the byte bound's refusal.
+ */
+export function tooLargeError(providerId: string, need: Need, budget: ContextBudget, extra: { readonly counted?: true, readonly failure?: string } = {}): ProviderError {
+  const { text, template, reply } = need
+  const by = extra.counted === true
+    ? ' by the server\'s count'
+    : ''
+  const textWords = extra.counted === true
+    ? 'for its text'
+    : 'for its text at one token per byte'
+  const failed = extra.failure === undefined
+    ? ''
+    : `; the server's count failed (${extra.failure})`
+  return new ProviderError({
+    providerId,
+    kind: 'too-large',
+    message: `may need ${need.need} tokens${by}, more than ${windowWords(budget)} (${budget.contextTokens}): ${text} ${textWords}, ${template} for the chat template and ${reply} for the reply${failed}`,
+  })
 }
 
 /**
@@ -133,14 +182,7 @@ export function roomTokens(shaped: ShapedMessages, output: CompletionRequest['ou
  *
  * @throws ProviderError of kind `too-large`, which is not retryable
  */
-export function checkFits(providerId: string, shaped: ShapedMessages, output: CompletionRequest['output'], budget: ContextBudget): void {
-  const { text, template, need } = neededOf(shaped, output, budget)
-  if (need <= budget.contextTokens) return
-  throw new ProviderError({
-    providerId,
-    kind: 'too-large',
-    message: `may need ${need} tokens, more than ${budget.loaded === true
-      ? 'the server\'s loaded window'
-      : 'contextTokens'} (${budget.contextTokens}): ${text} for its text at one token per byte, ${template} for the chat template and ${budget.replyTokens} for the reply`,
-  })
+export function checkFits(providerId: string, shaped: Shaped, output: CompletionRequest['output'], budget: ContextBudget): void {
+  const need = needOf(shaped, output, budget)
+  if (need.need > budget.contextTokens) throw tooLargeError(providerId, need, budget)
 }

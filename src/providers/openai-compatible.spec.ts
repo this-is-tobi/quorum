@@ -3,7 +3,7 @@ import { ConfigError } from '../core/errors.ts'
 import { READ_GRACE_MS, READ_TIMEOUT_MS, readServer } from '../core/servers.ts'
 import type { CompletionRequest, StreamSignal } from '../core/ports.ts'
 import { fakeClock, settle } from '../testing/clock.ts'
-import { sent, stubFetch, stubResponses, textReply } from '../testing/http.ts'
+import { jsonReply, sent, stubFetch, stubResponses, textReply } from '../testing/http.ts'
 import { fakeServer } from '../testing/server.ts'
 import { chunkedBody, lostStream, openAiStream, sse } from '../testing/streams.ts'
 import { assembleOpenAi, openaiCompatible } from './openai-compatible.ts'
@@ -1712,5 +1712,136 @@ describe('openaiCompatible and the window its server loaded', () => {
     })
     await expect(tight.complete({ ...request, window: 100_000_000 })).resolves.toBeDefined()
     await expect(tight.complete({ ...request, window: 0 })).resolves.toBeDefined()
+  })
+})
+
+describe('openaiCompatible and the server\'s own count', () => {
+  const base: OpenAICompatibleOptions = {
+    id: 'local',
+    baseUrl: 'http://127.0.0.1:8080/v1',
+    model: 'local-model',
+    contextTokens: 4096,
+    maxTokens: 256,
+    apiKey: 'local-key',
+    server: 'llamacpp',
+  }
+  const large = (bytes: number): CompletionRequest => ({
+    ...request,
+    messages: [
+      {
+        role: 'user',
+        content: 'a'.repeat(bytes),
+      },
+    ],
+  })
+  const counted = (tokens: number): Response => jsonReply({ object: 'response.input_tokens', input_tokens: tokens })
+
+  it('counts on a llamacpp server where the bytes do not fit, sends the request, and says counted auto', async () => {
+    const fetchMock = stubResponses(counted(1500), jsonReply(ok))
+    const response = await openaiCompatible(base).complete(large(6000))
+    expect(response.counted).toBe('auto')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const count = sent(fetchMock, 0)
+    expect(count.url).toBe('http://127.0.0.1:8080/v1/chat/completions/input_tokens')
+    expect(count.headers).toMatchObject({ authorization: 'Bearer local-key' })
+    const completion = sent(fetchMock, 1)
+    expect(completion.url).toBe('http://127.0.0.1:8080/v1/chat/completions')
+    expect(count.body).toEqual(completion.body)
+    expect(completion.body).toMatchObject({ model: 'local-model', stream: true, max_tokens: 256 })
+  })
+
+  it('counts at the root of a vllm server\'s /tokenize, and says counted auto', async () => {
+    const fetchMock = stubResponses(jsonReply({ count: 1500, max_model_len: 4096, tokens: [] }), jsonReply(ok))
+    const response = await openaiCompatible({ ...base, server: 'vllm' }).complete(large(6000))
+    expect(response.counted).toBe('auto')
+    expect(sent(fetchMock, 0).url).toBe('http://127.0.0.1:8080/tokenize')
+    expect(sent(fetchMock, 0).body).toMatchObject({ model: 'local-model', add_generation_prompt: true })
+  })
+
+  it('sends on the bytes with no count and no counted when they fit', async () => {
+    const fetchMock = stubResponses(jsonReply(ok))
+    const response = await openaiCompatible(base).complete(large(1000))
+    expect(response).not.toHaveProperty('counted')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses as the byte bound refuses when the count does not fit or fails, and sends nothing', async () => {
+    const full = stubResponses(counted(3500))
+    await expect(openaiCompatible(base).complete(large(6000))).rejects.toMatchObject({
+      kind: 'too-large',
+      message: 'local: may need 4268 tokens by the server\'s count, more than contextTokens (4096): 3500 for its text, 512 for the chat template and 256 for the reply',
+    })
+    expect(full).toHaveBeenCalledTimes(1)
+    const failed = stubResponses(jsonReply({ error: 'busy' }, 500))
+    await expect(openaiCompatible(base).complete(large(6000))).rejects.toThrow(/\(4096\): \d+ for its text at one token per byte, .*; the server's count failed \(http 500\)$/)
+    expect(failed).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks no count past four times its window', async () => {
+    const fetchMock = stubResponses(counted(1))
+    await expect(openaiCompatible(base).complete(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('names the server\'s loaded window in the refusal of a count against a lowered window', async () => {
+    stubResponses(counted(2000))
+    await expect(openaiCompatible(base).complete({
+      ...large(3000),
+      window: 2048,
+    })).rejects.toThrow('by the server\'s count, more than the server\'s loaded window (2048)')
+  })
+
+  it('never counts with tokenCount bytes', async () => {
+    const fetchMock = stubResponses(counted(1500))
+    const provider = openaiCompatible({ ...base, tokenCount: 'bytes' })
+    await expect(provider.complete(large(6000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(provider).not.toHaveProperty('counts')
+  })
+
+  it('counts with tokenCount server on a llamacpp or vllm server, and says counted set', async () => {
+    const fetchMock = stubResponses(counted(1500), jsonReply(ok))
+    const response = await openaiCompatible({ ...base, tokenCount: 'server' }).complete(large(6000))
+    expect(response.counted).toBe('set')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['lmstudio', 'lmstudio'],
+    ['unnamed', 'unnamed'],
+    ['no server', undefined],
+  ] as const)('does not count on %s, and says why where tokenCount server asks it', async (_name, server) => {
+    const fetchMock = stubResponses(counted(1500))
+    const options: OpenAICompatibleOptions = {
+      ...base,
+      ...server === undefined
+        ? { server: undefined }
+        : { server },
+    }
+    const provider = openaiCompatible(options)
+    await expect(provider.complete(large(6000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(provider).not.toHaveProperty('counts')
+    expect(() => openaiCompatible({ ...options, tokenCount: 'server' })).toThrow(new ConfigError([
+      { path: 'local.tokenCount', message: 'is server, but only the llamacpp and vllm presets have a token count quorum asks: use one of them, set bytes, or remove it' },
+    ]))
+    expect(() => openaiCompatible({ ...options, tokenCount: 'bytes' })).not.toThrow()
+  })
+
+  it('refuses a tokenCount that is neither bytes nor server', () => {
+    expect(() => openaiCompatible({ ...base, tokenCount: 'sometimes' as unknown as 'server' })).toThrow(new ConfigError([
+      { path: 'local.tokenCount', message: 'must be bytes or server' },
+    ]))
+  })
+
+  it('states counts, which rejects a request past four times its window before any call', async () => {
+    const fetchMock = stubResponses(counted(99))
+    const provider = openaiCompatible(base)
+    await expect(provider.counts?.(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    await expect(provider.counts?.(large(6000))).resolves.toBe(99)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(sent(fetchMock, 0).url).toBe('http://127.0.0.1:8080/v1/chat/completions/input_tokens')
+    expect(openaiCompatible({ ...base, server: 'vllm' })).toHaveProperty('counts')
   })
 })

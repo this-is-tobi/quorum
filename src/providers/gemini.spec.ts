@@ -5,6 +5,7 @@ import type { CompletionRequest, StreamSignal } from '../core/ports.ts'
 import { jsonReply, sent, stubFetch, stubResponses, textReply } from '../testing/http.ts'
 import { assembleGemini, gemini } from './gemini.ts'
 import type { GeminiOptions } from './gemini.ts'
+import { presets } from './presets.ts'
 import { sseItems } from './stream.ts'
 import type { StreamItem } from './stream.ts'
 import { candidate, countedOut, empty, generateContentResponse, invalidKey, promptBlocked, reasoningOnly, thoughtsOnlyCutOff, truncated, withThoughts } from '../testing/fixtures/gemini.ts'
@@ -1439,5 +1440,105 @@ describe('gemini and the window a request carries', () => {
       { path: 'gemini.server', message: 'must be left out: quorum reads no server of this protocol' },
     ]))
     expect(gemini({ ...base, loadedWindow: 'off' })).not.toHaveProperty('discover')
+  })
+})
+
+describe('gemini and the server\'s own count', () => {
+  const own = presets.gemini.baseUrl!
+  const base: GeminiOptions = {
+    id: 'gemini',
+    baseUrl: own,
+    model: 'gemini-3.8-flash',
+    contextTokens: 4096,
+    maxTokens: 1000,
+    apiKey: 'api-key',
+  }
+  const large = (bytes: number): CompletionRequest => ({
+    ...request,
+    messages: [
+      {
+        role: 'user',
+        content: 'a'.repeat(bytes),
+      },
+    ],
+  })
+  const counted = (tokens: number): Response => jsonReply({ totalTokens: tokens })
+
+  it('counts by itself at its preset\'s own origin, sends the request, and says counted auto', async () => {
+    const fetchMock = stubResponses(counted(1500), jsonReply(generateContentResponse))
+    const response = await gemini(base).complete(large(6000))
+    expect(response.counted).toBe('auto')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const count = sent(fetchMock, 0)
+    expect(count.url).toBe(`${own}/v1beta/models/gemini-3.8-flash:countTokens`)
+    expect(count.headers).toMatchObject({ 'x-goog-api-key': 'api-key' })
+    expect(count.body).toEqual({
+      generateContentRequest: {
+        model: 'models/gemini-3.8-flash',
+        ...sent(fetchMock, 1).body,
+      },
+    })
+  })
+
+  it('names the model once when it is written with its models/ prefix', async () => {
+    const fetchMock = stubResponses(counted(1500), jsonReply(generateContentResponse))
+    await gemini({ ...base, model: 'models/gemini-3.8-flash' }).complete(large(6000))
+    expect(sent(fetchMock, 0).url).toBe(`${own}/v1beta/models/gemini-3.8-flash:countTokens`)
+    expect(sent(fetchMock, 0).body).toMatchObject({
+      generateContentRequest: { model: 'models/gemini-3.8-flash' },
+    })
+  })
+
+  it('sends on the bytes with no count and no counted when they fit', async () => {
+    const fetchMock = stubResponses(jsonReply(generateContentResponse))
+    expect(await gemini(base).complete(large(1000))).not.toHaveProperty('counted')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses as the byte bound refuses when the count does not fit, fails or is not asked', async () => {
+    stubResponses(counted(3500))
+    await expect(gemini(base).complete(large(6000))).rejects.toThrow('gemini: may need 5012 tokens by the server\'s count, more than contextTokens (4096)')
+    stubResponses(jsonReply({ error: 'busy' }, 500))
+    await expect(gemini(base).complete(large(6000))).rejects.toThrow(/; the server's count failed \(http 500\)$/)
+    const past = stubResponses(counted(1))
+    await expect(gemini(base).complete(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(past).not.toHaveBeenCalled()
+  })
+
+  it('counts at another origin only with tokenCount server, and says counted set', async () => {
+    const other = { ...base, baseUrl: 'https://gateway.example.com' }
+    const silent = stubResponses(counted(1500))
+    const plain = gemini(other)
+    await expect(plain.complete(large(6000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(silent).not.toHaveBeenCalled()
+    expect(plain).not.toHaveProperty('counts')
+
+    const fetchMock = stubResponses(counted(1500), jsonReply(generateContentResponse))
+    const response = await gemini({ ...other, tokenCount: 'server' }).complete(large(6000))
+    expect(response.counted).toBe('set')
+    expect(sent(fetchMock, 0).url).toBe('https://gateway.example.com/v1beta/models/gemini-3.8-flash:countTokens')
+  })
+
+  it('never counts with tokenCount bytes, even at its own origin', async () => {
+    const fetchMock = stubResponses(counted(1500))
+    const provider = gemini({ ...base, tokenCount: 'bytes' })
+    await expect(provider.complete(large(6000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(provider).not.toHaveProperty('counts')
+  })
+
+  it('refuses a tokenCount that is neither bytes nor server', () => {
+    expect(() => gemini({ ...base, tokenCount: 'sometimes' as unknown as 'server' })).toThrow(new ConfigError([
+      { path: 'gemini.tokenCount', message: 'must be bytes or server' },
+    ]))
+  })
+
+  it('states counts, which rejects a request past four times its window before any call', async () => {
+    const fetchMock = stubResponses(counted(99))
+    const provider = gemini(base)
+    await expect(provider.counts?.(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    await expect(provider.counts?.(large(6000))).resolves.toBe(99)
+    expect(sent(fetchMock, 0).url).toBe(`${own}/v1beta/models/gemini-3.8-flash:countTokens`)
   })
 })

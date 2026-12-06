@@ -1,13 +1,15 @@
 import { ProviderError } from '../core/errors.ts'
 import { DEFAULT_RETRIES } from '../core/ports.ts'
 import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } from '../core/ports.ts'
-import { postStream, replyOf, snippet, vendorExhausted } from './http.ts'
+import { httpOrigin, postStream, replyOf, snippet, vendorExhausted } from './http.ts'
 import type { PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues, unreadServerIssues } from './options.ts'
+import { countCall, countedFacts, countingOf, countsOf, fitOrCount, VENDOR_ORIGINS } from './count.ts'
+import type { Counting } from './count.ts'
+import { accessOf, adaptsOf, attemptFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues, tokenCountIssues, unreadServerIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { endedEarly, joinedText, MAX_MODEL_TEXT, readAnswer, replyFailure, tokenUsage } from './reply.ts'
-import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
+import { needOf, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
 import type { ContextBudget } from './size.ts'
 import { answerTooLong, MAX_ANSWER_CHARS, objectField, objectValue, streamedTokens, streamEnded, textField } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -347,12 +349,47 @@ export function anthropic(options: AnthropicOptions): Provider {
   const { id, model, auth = 'bearer' as Auth, temperature, maxTokens, contextTokens, systemPrompt = 'native', structuredOutput = 'prompt', thinking, retries = DEFAULT_RETRIES, stream: streamOption } = options
   const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/v1/messages', [
     ...unreadServerIssues(id, options.server),
+    ...tokenCountIssues(id, options.tokenCount),
     ...thinkingIssues(id, thinking, options.extraBody, THINKING),
   ])
   // The version goes last, so no header can replace it.
   const sent = { ...headers, 'anthropic-version': ANTHROPIC_VERSION }
   const budgetOf = (request: CompletionRequest): ContextBudget => requestBudget(contextTokens, maxTokens, request)
   const adapting = adaptsOf(options, { level: 'low', control: THINKING, streams: true })
+  // The count goes to the provider's own origin with the headers its requests have, the version too; it is automatic at the vendor's own origin alone.
+  const mode = countingOf(options.tokenCount, httpOrigin(options.baseUrl) === VENDOR_ORIGINS.anthropic)
+  const counting: Counting | undefined = mode === undefined
+    ? undefined
+    : {
+        server: 'anthropic',
+        access: accessOf(options, { headers: sent, redact }),
+        mode,
+      }
+  // The request as it is sent, which the guard counts and `counts` asks the server to count.
+  // JSON.stringify drops the undefined fields: no system inline, no temperature unless set, no output_config outside schema mode, no stream for whole replies.
+  const prepare = (request: CompletionRequest) => {
+    const { system, messages } = shapeMessages(request, systemPrompt)
+    const budget = budgetOf(request)
+    const settings = requestSettings({ thinking, structuredOutput }, adapting.adapts, request)
+    const streams = streamOption !== false && settings.stream !== false
+    const body = mergeBody({
+      model,
+      max_tokens: budget.replyTokens,
+      system,
+      messages,
+      temperature: temperature ?? undefined,
+      output_config: outputConfig(settings.structuredOutput, settings.thinking, request.output),
+      stream: streams
+        ? true
+        : undefined,
+    }, extraBody)
+    return {
+      budget,
+      streams,
+      body,
+      need: needOf({ system, messages }, request.output, budget),
+    }
+  }
 
   return {
     id,
@@ -362,30 +399,17 @@ export function anthropic(options: AnthropicOptions): Provider {
     ...streamFacts(streamOption),
     ...statedReply(contextTokens, maxTokens, thinking),
     ...adapting,
+    ...countsOf(id, counting, prepare),
     worstCase: request => worstCaseTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     room: request => roomTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     async complete(request) {
-      const { system, messages } = shapeMessages(request, systemPrompt)
-      const budget = budgetOf(request)
-      checkFits(id, { system, messages }, request.output, budget)
-      const settings = requestSettings({ thinking, structuredOutput }, adapting.adapts, request)
-      const streams = streamOption !== false && settings.stream !== false
-      // JSON.stringify drops the undefined fields: no system inline, no temperature unless set, no output_config outside schema mode, no stream for whole replies.
+      const { budget, streams, body, need } = prepare(request)
+      const sentOnCount = await fitOrCount(id, need, budget, countCall(counting, body, request.signal), request.signal)
       const sentReply = await postStream({
         providerId: id,
         url,
         headers: sent,
-        body: mergeBody({
-          model,
-          max_tokens: budget.replyTokens,
-          system,
-          messages,
-          temperature: temperature ?? undefined,
-          output_config: outputConfig(settings.structuredOutput, settings.thinking, request.output),
-          stream: streams
-            ? true
-            : undefined,
-        }, extraBody),
+        body,
         signal: request.signal,
         redact,
         format: 'sse',
@@ -394,7 +418,10 @@ export function anthropic(options: AnthropicOptions): Provider {
           ? { streamWords: STREAM_WORDS }
           : {},
       })
-      return replyOf(sentReply, streams, items => assembleAnthropic(items, id, request.onProgress, redact), reply => readReply(reply, { id, model, budget }, redact))
+      return {
+        ...await replyOf(sentReply, streams, items => assembleAnthropic(items, id, request.onProgress, redact), reply => readReply(reply, { id, model, budget }, redact)),
+        ...countedFacts(sentOnCount, counting),
+      }
     },
   }
 }
