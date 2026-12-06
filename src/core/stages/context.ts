@@ -380,7 +380,7 @@ function adaptsOf(stated: unknown): Adapts | undefined {
  * request and the provider as `this`: undefined for anything else. A result that is not a safe integer (a
  * promise included, whose rejection is marked handled) and a throw state nothing. It never throws.
  */
-function statedInteger(stating: (request: CompletionRequest) => unknown, provider: Provider, request: CompletionRequest): number | undefined {
+export function statedInteger(stating: (request: CompletionRequest) => unknown, provider: Provider, request: CompletionRequest): number | undefined {
   try {
     const stated: unknown = Reflect.apply(stating, provider, [request])
     if (typeof stated === 'number' && Number.isSafeInteger(stated)) return stated
