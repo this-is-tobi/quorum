@@ -1316,6 +1316,23 @@ describe('providerIdentity', () => {
     expect(same(of({ ...PROVIDER, loadedWindow: 'off' }), of({ ...PROVIDER, loadedWindow: 'off' }))).toBe(true)
   })
 
+  it('moves the fingerprint when a configuration sets tokenCount, and keeps the state identity', () => {
+    const counting = {
+      preset: 'llamacpp',
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      model: 'local-model',
+      contextTokens: 32768,
+    } as const
+    const base = identityOf(PROVIDER)
+    expect(identityOf({ ...PROVIDER, tokenCount: 'bytes' })).toBe(base)
+    expect(identityOf({ ...counting, tokenCount: 'server' })).toBe(identityOf(counting))
+    expect(base).not.toContain('tokenCount')
+    expect(same(of({ ...PROVIDER, tokenCount: 'bytes' }), of(PROVIDER))).toBe(false)
+    expect(same(of({ ...counting, tokenCount: 'server' }), of(counting))).toBe(false)
+    expect(same(of({ ...counting, tokenCount: 'server' }), of({ ...counting, tokenCount: 'bytes' }))).toBe(false)
+    expect(same(of({ ...counting, tokenCount: 'server' }), of({ ...counting, tokenCount: 'server' }))).toBe(true)
+  })
+
   it('leaves stream out of a provider\'s identity and keeps it in the fingerprint', () => {
     const base = identityOf(PROVIDER)
     for (const stream of [true, false]) {

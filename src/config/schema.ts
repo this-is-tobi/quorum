@@ -91,6 +91,7 @@ const providerShape = {
   stallTimeoutMs: z.int().min(MIN_TIMEOUT_MS).max(MAX_TIMEOUT_MS).optional().describe('How long a streamed attempt may show no progress before it fails as a timeout, in milliseconds; unset, it is learned from the provider\'s own streams in the review: 600000 until one answered, then three times its longest silence, at least 300000'),
   retries: z.int().min(0).max(MAX_RETRIES).optional().describe('How many times a call that failed in passing is tried again; 2 when unset'),
   loadedWindow: z.enum(['auto', 'off']).optional().describe('Whether a review reads the window the provider\'s server loaded, where its preset or protocol names a server that reports one, and counts the lesser of it and contextTokens: auto, the default, or off, which keeps contextTokens alone'),
+  tokenCount: z.enum(['bytes', 'server']).optional().describe('How a request the byte bound refuses is counted: unset, by the server where its count is authoritative (the llamacpp and vllm presets, and the anthropic and gemini protocols at their own origins); server, by the server wherever the protocol or preset has a count; bytes, never'),
   args: z.array(z.string()).optional().describe('On claude-code, extra claude flags, each with its value: --effort, --fallback-model, --max-budget-usd, or --betas with auth api-key'),
 }
 
@@ -343,8 +344,19 @@ export function statedDiscover(provider: unknown): Provider['discover'] {
     : undefined
 }
 
-/** A provider object as a snapshot: its fields as plain data, frozen, with no prototype. A `worstCase`, a `room` or a `discover` it states is kept as a field, and one it does not state leaves no field. */
-function snapshot({ worstCase, room, discover, ...fields }: { readonly id?: string, readonly model: unknown, readonly complete: Provider['complete'], readonly worstCase?: Provider['worstCase'], readonly room?: Provider['room'], readonly discover?: Provider['discover'] } & StatedFacts): Provider {
+/**
+ * The `counts` a provider states, as own data: a function, else undefined, as `statedDiscover` reads the discover. It is no fact of
+ * `FACTS` either, so the fingerprint and the printed config never see it.
+ */
+export function statedCounts(provider: unknown): Provider['counts'] {
+  const counts = ownData(provider, 'counts')
+  return typeof counts === 'function'
+    ? counts as Provider['counts']
+    : undefined
+}
+
+/** A provider object as a snapshot: its fields as plain data, frozen, with no prototype. A `worstCase`, a `room`, a `discover` or a `counts` it states is kept as a field, and one it does not state leaves no field. */
+function snapshot({ worstCase, room, discover, counts, ...fields }: { readonly id?: string, readonly model: unknown, readonly complete: Provider['complete'], readonly worstCase?: Provider['worstCase'], readonly room?: Provider['room'], readonly discover?: Provider['discover'], readonly counts?: Provider['counts'] } & StatedFacts): Provider {
   const made = Object.freeze(withoutPrototype<Provider>(Object.entries({
     ...fields,
     ...worstCase === undefined
@@ -356,6 +368,9 @@ function snapshot({ worstCase, room, discover, ...fields }: { readonly id?: stri
     ...discover === undefined
       ? {}
       : { discover },
+    ...counts === undefined
+      ? {}
+      : { counts },
   })))
   SNAPSHOTS.add(made)
   return made
@@ -371,7 +386,7 @@ function snapshot({ worstCase, room, discover, ...fields }: { readonly id?: stri
  * as own data too and kept as a function that calls it on the object, so the review's token cap counts
  * what the object says one call may cost; a value that is no function is an issue at its field. So is the
  * `room` it states, which the review reads to know how much one request of the object may hold, and the `discover` it states,
- * which the review runs to read the window its server loaded.
+ * which the review runs to read the window its server loaded, and the `counts` it states, which the review's guard asks for the server's own count.
  */
 const providerObject = z.custom<Provider>(value => typeof value === 'object' && value !== null).transform((object, ctx) => {
   const { model, complete } = object
@@ -383,6 +398,7 @@ const providerObject = z.custom<Provider>(value => typeof value === 'object' && 
   const worstCase = ownData(object, 'worstCase')
   const room = ownData(object, 'room')
   const discover = ownData(object, 'discover')
+  const counts = ownData(object, 'counts')
   const issues = [
     ...problems,
     ...worstCase === undefined || typeof worstCase === 'function'
@@ -399,6 +415,11 @@ const providerObject = z.custom<Provider>(value => typeof value === 'object' && 
       ? []
       : [
           { field: 'discover', message: 'must be a function' },
+        ],
+    ...counts === undefined || typeof counts === 'function'
+      ? []
+      : [
+          { field: 'counts', message: 'must be a function' },
         ],
   ]
   // `continue` keeps the union from setting this form aside as aborted: the object took its shape, so its issues are the ones reported.
@@ -431,13 +452,18 @@ const providerObject = z.custom<Provider>(value => typeof value === 'object' && 
           discover: (signal: AbortSignal) => Reflect.apply(discover, object, [signal]) as Promise<Discovery>,
         }
       : {},
+    ...typeof counts === 'function'
+      ? {
+          counts: (request: CompletionRequest) => Reflect.apply(counts, object, [request]) as Promise<number>,
+        }
+      : {},
   })
 })
 
 /**
  * `entry` named `id`, the config's key for it, when it is a snapshot the schema made of a provider object: a
  * copy that holds `id` as well, built from the snapshot's own data, the facts and the `worstCase`, the
- * `room` and the `discover` it states included. Anything else is returned as it is.
+ * `room`, the `discover` and the `counts` it states included. Anything else is returned as it is.
  */
 export function nameSnapshot(id: string, entry: unknown): unknown {
   if (typeof entry !== 'object' || entry === null || !SNAPSHOTS.has(entry)) return entry
@@ -450,6 +476,7 @@ export function nameSnapshot(id: string, entry: unknown): unknown {
     worstCase: statedWorstCase(entry),
     room: statedRoom(entry),
     discover: statedDiscover(entry),
+    counts: statedCounts(entry),
   })
 }
 

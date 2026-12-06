@@ -212,6 +212,14 @@
               "off"
             ]
           },
+          "tokenCount": {
+            "description": "How a request the byte bound refuses is counted: unset, by the server where its count is authoritative (the llamacpp and vllm presets, and the anthropic and gemini protocols at their own origins); server, by the server wherever the protocol or preset has a count; bytes, never",
+            "type": "string",
+            "enum": [
+              "bytes",
+              "server"
+            ]
+          },
           "args": {
             "description": "On claude-code, extra claude flags, each with its value: --effort, --fallback-model, --max-budget-usd, or --betas with auth api-key",
             "type": "array",

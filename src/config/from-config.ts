@@ -11,7 +11,7 @@ import { checkCodeValue } from './load.ts'
 import type { ResolvedProfile } from './profiles.ts'
 import { isResolvedConfig, resolveConfig } from './resolve.ts'
 import type { ResolvedConfig, ResolvedProvider } from './resolve.ts'
-import { configInputSchema, configPath, isProvider, statedDiscover, statedFacts, statedRoom, statedWorstCase } from './schema.ts'
+import { configInputSchema, configPath, isProvider, statedCounts, statedDiscover, statedFacts, statedRoom, statedWorstCase } from './schema.ts'
 import type { ConfigInput } from './schema.ts'
 
 /** A provider the config defines as data, built by the builder: its issues name the provider where the config defines it. */
@@ -29,7 +29,7 @@ function fromSpec(name: string, spec: Exclude<ResolvedProvider, Provider>, env: 
   }
 }
 
-/** A provider object of the config, which the check read once into a snapshot, under the name the config gives it, with the facts (`timeoutMs`, `retries`, `window`, `maxTokens` and `thinking`), the `worstCase`, the `room` and the `discover` the snapshot holds. */
+/** A provider object of the config, which the check read once into a snapshot, under the name the config gives it, with the facts (`timeoutMs`, `retries`, `window`, `maxTokens` and `thinking`), the `worstCase`, the `room`, the `discover` and the `counts` the snapshot holds. */
 function fromObject(name: string, snapshot: Provider): { readonly provider?: Provider, readonly issues: readonly ConfigIssue[] } {
   const { model, complete }: { model: unknown, complete: Provider['complete'] } = snapshot
   if (typeof model !== 'string') {
@@ -45,6 +45,7 @@ function fromObject(name: string, snapshot: Provider): { readonly provider?: Pro
   const worstCase = statedWorstCase(snapshot)
   const room = statedRoom(snapshot)
   const discover = statedDiscover(snapshot)
+  const counts = statedCounts(snapshot)
   return {
     provider: {
       id: name,
@@ -60,6 +61,9 @@ function fromObject(name: string, snapshot: Provider): { readonly provider?: Pro
       ...discover === undefined
         ? {}
         : { discover },
+      ...counts === undefined
+        ? {}
+        : { counts },
     },
     issues: [],
   }

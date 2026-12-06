@@ -2023,6 +2023,75 @@ describe('configCodeSchema', () => {
     expect(ran).toBe(false)
   })
 
+  it('keeps a provider object\'s counts as a function the snapshot calls on the object', async () => {
+    const snapshotOf = (object: unknown): Provider => parseConfig(configCodeSchema, {
+      providers: { mine: object },
+    }).providers?.mine as Provider
+    const seen: unknown[] = []
+    const stated = snapshotOf({
+      ...fakeProvider,
+      async counts(this: { model: string }, request: unknown) {
+        seen.push(request)
+        return this.model.length + 99
+      },
+    })
+    expect(Object.keys(stated)).toEqual(['model', 'complete', 'counts'])
+    const request = { instructions: 'i', blocks: [] } as never
+    expect(await stated.counts?.(request)).toBe(100)
+    expect(seen).toEqual([request])
+    expect(Object.keys(nameSnapshot('mine', stated) as object)).toEqual(['id', 'model', 'complete', 'counts'])
+    expect(issuesOf({
+      providers: {
+        mine: { ...fakeProvider, counts: 5 },
+      },
+    }, configCodeSchema)).toEqual([
+      at('providers.mine.counts', 'must be a function'),
+    ])
+    let ran = false
+    const read = snapshotOf({
+      ...fakeProvider,
+      get counts() {
+        ran = true
+        return async () => 1
+      },
+    })
+    expect(Object.keys(read)).toEqual(['model', 'complete'])
+    expect(ran).toBe(false)
+  })
+
+  it('accepts tokenCount bytes or server on a provider, and refuses another value', () => {
+    for (const tokenCount of ['bytes', 'server']) {
+      expect(parseConfig(configFileSchema, {
+        providers: {
+          p: { preset: 'llamacpp', tokenCount },
+        },
+      })).toEqual({
+        providers: {
+          p: { preset: 'llamacpp', tokenCount },
+        },
+      })
+      expect(parseConfig(configCodeSchema, {
+        providers: {
+          p: { preset: 'llamacpp', tokenCount },
+        },
+      }).providers?.p).toEqual({ preset: 'llamacpp', tokenCount })
+    }
+    for (const tokenCount of ['auto', true, 0, null]) {
+      expect(issuesOf({
+        providers: {
+          p: { tokenCount },
+        },
+      })).toHaveLength(1)
+    }
+    expect(issuesOf({
+      providers: {
+        p: { tokenCount: 'auto' },
+      },
+    })).toEqual([
+      at('providers.p.tokenCount', 'must be one of bytes or server'),
+    ])
+  })
+
   it('accepts loadedWindow auto or off on a provider, and refuses another value', () => {
     for (const loadedWindow of ['auto', 'off']) {
       expect(parseConfig(configFileSchema, {
@@ -2362,6 +2431,14 @@ describe('configJsonSchema', () => {
       type: 'string',
       enum: ['auto', 'off'],
       description: expect.stringContaining('the lesser of it and contextTokens'),
+    })
+  })
+
+  it('advertises tokenCount as bytes or server, described', () => {
+    expect(node('properties', 'providers', 'additionalProperties', 'properties', 'tokenCount')).toMatchObject({
+      type: 'string',
+      enum: ['bytes', 'server'],
+      description: expect.stringContaining('the byte bound refuses'),
     })
   })
 

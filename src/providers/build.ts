@@ -9,7 +9,7 @@ import { httpOrigin } from './http.ts'
 import { ollama } from './ollama.ts'
 import { openaiCompatible } from './openai-compatible.ts'
 import type { OpenAICompatibleOptions } from './openai-compatible.ts'
-import { isRecord, NOT_VISIBLE_ASCII, wordList } from './options.ts'
+import { isRecord, NOT_VISIBLE_ASCII, tokenCountIssues, wordList } from './options.ts'
 import type { Auth } from './options.ts'
 import { presetOf, presets, withoutPrototype } from './presets.ts'
 import type { Preset, Protocol } from './presets.ts'
@@ -128,6 +128,7 @@ const NOT_FOR_CLAUDE_CODE: ReadonlySet<string> = new Set([
   ...BUILDER_FIELDS,
   'env',
   'loadedWindow',
+  'tokenCount',
 ])
 
 /** The options of a `claude-code` adapter: the spec's own fields, and an environment from the context alone. */
@@ -197,6 +198,8 @@ export function buildProvider(spec: ProviderSpec, context: BuildContext = {}): P
       if (own[field] !== undefined) issues.push({ path: `${id}.${field}`, message: 'is only for the claude-code protocol' })
     }
   }
+  // The CLI has no token count, and no adapter of it to say so: a value is checked here, then dropped with the other options it takes none of.
+  if (cli) issues.push(...tokenCountIssues(id as string, own.tokenCount, 'the claude-code protocol has no token count: set bytes, or remove it'))
   const usableModel = typeof model === 'string' && model !== '' && !NOT_VISIBLE_ASCII.test(model)
   if (model === undefined) issues.push({ path: `${id}.model`, message: 'is required' })
   else if (!usableModel) issues.push({ path: `${id}.model`, message: 'must be a model id of visible ASCII characters, with no space' })
