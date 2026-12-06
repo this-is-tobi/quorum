@@ -1347,6 +1347,10 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
+            },
+            "loaded": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -1646,6 +1650,58 @@
           "required": [
             "type",
             "adaptation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "window-unread"
+            },
+            "provider": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "model"
+              ],
+              "additionalProperties": false
+            },
+            "window": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "failure": {
+              "type": "string",
+              "enum": [
+                "network",
+                "timeout",
+                "http",
+                "unreadable",
+                "not-loaded"
+              ]
+            },
+            "status": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            }
+          },
+          "required": [
+            "type",
+            "provider",
+            "window",
+            "failure"
           ],
           "additionalProperties": false
         },

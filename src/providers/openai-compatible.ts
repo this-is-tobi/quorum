@@ -209,6 +209,9 @@ function readReply(reply: unknown, { id, model, budget }: Pick<OpenAICompatibleO
     reasoned: showedReasoning(message, reply.usage),
     limit: budget.replyTokens,
     window: budget.contextTokens,
+    ...budget.loaded === true
+      ? { loaded: true as const }
+      : {},
     windowByCount: true,
     usage,
   })

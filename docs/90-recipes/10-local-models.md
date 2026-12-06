@@ -2,7 +2,7 @@
 
 Quorum reviews against a server on your own machine through the same wire protocols as against a hosted API. A local server needs three things right: the window it gives a request, who can reach it, and, for a thinking model, how much of that window the reasoning takes. This page covers Ollama, vLLM and llama.cpp, then what to look for in a model and what reasoning mode does to a request.
 
-One rule holds for all three: `contextTokens` must be at most the window the server gives **one request**. Quorum checks every request against the number you state and reads it from nowhere else, so a number above the real window lets a server that cuts a prompt in silence answer as if it had read all of it: [The context size](../20-using/20-configuration.md#the-context-size). [Finding the number](../20-using/20-configuration.md#finding-the-number) says where each server shows its window; this page says how to set it on the server, so that the number is true. What it says about each server was read from the server's source, at Ollama 0.40.16, vLLM 0.32.0 and llama.cpp's server at build b12177, and no server was run for it: check a flag against your version's `--help`.
+One rule holds for all three: `contextTokens` must be at most the window the server gives **one request**. Quorum checks every request against the number you state, or against the window the server reports when a preset names a server it can ask and that window is lower ([The window the server loaded](../20-using/20-configuration.md#the-window-the-server-loaded)); elsewhere it trusts the number and reads it from nowhere else, so a number above the real window lets a server that cuts a prompt in silence answer as if it had read all of it: [The context size](../20-using/20-configuration.md#the-context-size). [Finding the number](../20-using/20-configuration.md#finding-the-number) says where each server shows its window; this page says how to set it on the server, so that the number is true. What it says about each server was read from the server's source, at Ollama 0.40.16, vLLM 0.32.0 and llama.cpp's server at build b12177, and no server was run for it: check a flag against your version's `--help`.
 
 ## Ollama
 
@@ -101,6 +101,34 @@ A local server sends no rate-limit headers, so the lane of its provider stays at
 - **A reverse proxy in front of a server cuts a reply it sees no byte of** within its idle limit, whatever quorum's deadline is: nginx's `proxy_read_timeout` is 60 s by default. A stream keeps a slow local reply alive: `ollama` streams its reply as NDJSON, a line for each piece the model writes, and an `openaiCompatible` server such as vLLM or llama.cpp streams server-sent events, so the proxy sees bytes all the while. The proxy must pass them unbuffered, as [What a gateway must pass](../20-using/30-providers.md#what-a-gateway-must-pass) says, and a server behind one that buffers still needs its idle limit raised. A server that cannot stream is set to `stream: false`: [Streaming](../20-using/30-providers.md#streaming). For a thinking model, which can send nothing for minutes before its first token, raise the limit above the deadline, 600000 ms or more by the reply budget, unless the provider states one: [The deadline of an attempt](../20-using/30-providers.md#the-deadline-of-an-attempt).
 - **A slow model that streams needs no `timeoutMs`.** The deadline is 600000 ms an attempt at the default reply budget, more for a larger one, but it grows while the stream progresses, down to 2 tokens a second, so a model that streams slower than the derived deadline assumes is not cut while it streams: [The deadline of an attempt](../20-using/30-providers.md#the-deadline-of-an-attempt). Set `timeoutMs` only for a model that does not stream, for one slower than 2 tokens a second, or to pin a fixed ceiling at the summary's `slowest stream grew its deadline to <d>`, knowing that it turns the growth off, since a timeout is tried again once and the retry's tokens are spent again. Set it on the provider, or with `QUORUM_RESEARCH_TIMEOUT_MS` and `QUORUM_VOTER_TIMEOUT_MS`: [What a provider states](../20-using/30-providers.md#what-a-provider-states). The whole review ends at `reviewTimeoutMs`, 30 minutes by default, whatever `timeoutMs` says, so raise it too for a long run: [The review's deadline](../20-using/20-configuration.md#the-reviews-deadline).
 - **A server answers 503 while it loads a model**: llama.cpp until the model is ready, and Ollama when its queue is full. A call that fails in passing is tried again, twice by default, but the two retries wait seconds where a load takes minutes, so start a review once the server answers: [What is retried](../20-using/30-providers.md#what-is-retried).
+
+## The window the server loaded
+
+A server can load a model at less than the `contextTokens` you state, and quorum asks the server before a review's first request, once per provider and for at most 10 seconds, unless `loadedWindow: off` ([The window the server loaded](../20-using/20-configuration.md#the-window-the-server-loaded)). It counts the lesser of the two, and says so:
+
+```text
+local: the server loaded a window of 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it
+```
+
+What each server reports, and how to load a model at a window large enough:
+
+| Server | What it reports | To load a larger window |
+| --- | --- | --- |
+| llama.cpp | `n_ctx`, the window of one slot: the `-c` of `llama-server` divided by its `-np` slots | Raise `-c`, or lower `-np`: `-c 131072 -np 4` serves 32,768 tokens to each of 4 slots |
+| vLLM | `max_model_len` of the model | Raise `--max-model-len`, as far as the model and the GPU's memory allow |
+| LM Studio | The context length of the loaded instance of the model, the least of them when it holds several | Load the model again with a larger context length, in the load settings of the app or of `lms load` |
+| Ollama | The model's trained context, which is the most Ollama loads for the `num_ctx` quorum sends | Nothing to load: quorum sends `contextTokens` as `num_ctx`, so a lower report means the model's own limit is lower, and `contextTokens` has to follow it |
+
+A read that fails says so once, and the review counts `contextTokens`:
+
+- **`the server's loaded window could not be read (http 404)`**: the server or a gateway in front of it answers its own API with a refusal. `http 401` or `403` is a server that wants the provider's key, which a read sends as every request does. `network` is a server that is down, `timeout` one that did not answer in 10 seconds and `unreadable` an answer without a window. If the window is as stated, set `loadedWindow: off` to skip the read.
+- **`the model is not loaded on the server`**: LM Studio with the model unloaded, or a llama.cpp router with no instance of the model. Load it with a window of at least `contextTokens`: the line names it.
+
+A window the server loaded that leaves a profile less than 1,024 tokens of diff refuses the review at exit `2`, before any call, and names the loaded window first:
+
+```text
+Error: providers.local: the server loaded a window of 4096 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens
+```
 
 ## A window too small
 

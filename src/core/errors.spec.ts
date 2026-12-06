@@ -455,6 +455,18 @@ describe('what a reply lacked', () => {
       'a reply ended at the server\'s window after 30100 input and 2668 output tokens, below contextTokens 200000: set contextTokens to at most 32768',
     ],
     [
+      'the window the server loaded, below the one it states',
+      'truncated',
+      {
+        noAnswer: 'window',
+        inputTokens: 6100,
+        outputTokens: 2000,
+        window: 8192,
+        loaded: true,
+      },
+      'a reply ended at the server\'s window after 6100 input and 2000 output tokens, below the server\'s loaded window 8192: set contextTokens to at most 8100',
+    ],
+    [
       'the window, when its numbers reach contextTokens or are not all known',
       'truncated',
       {

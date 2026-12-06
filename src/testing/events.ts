@@ -1002,6 +1002,13 @@ export const EVENT_SAMPLES: { readonly [Type in QuorumEvent['type']]: Extract<Qu
       cause: 'cut-off-thinking',
     },
   },
+  'window-unread': {
+    type: 'window-unread',
+    provider: { id: 'local', model: 'local-model' },
+    window: 32_768,
+    failure: 'http',
+    status: 404,
+  },
   'stored-refused': {
     type: 'stored-refused',
     provider: 'local',

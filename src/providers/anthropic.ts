@@ -117,6 +117,9 @@ function readReply(reply: unknown, { id, model, budget }: Pick<AnthropicOptions,
     reasoned: showedThinking(reply),
     limit: budget.replyTokens,
     window: budget.contextTokens,
+    ...budget.loaded === true
+      ? { loaded: true as const }
+      : {},
     usage,
   })
 

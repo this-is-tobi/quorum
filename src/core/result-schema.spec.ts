@@ -2302,6 +2302,145 @@ describe('the schemas of a result', () => {
     }
   })
 
+  it('reads meta.budgets strictly in a full result, does not require it, and leaves it out of the public view', () => {
+    const budgets = {
+      security: {
+        research: {
+          provider: 'api',
+          window: 8192,
+          replyTokens: 2048,
+          findings: 3,
+          findingsWithoutThinking: 7,
+          maxFindings: 50,
+          rooms: { one: 3841, part: 3529 },
+          worstPart: { tokens: 8192, holds: 12 },
+        },
+        lenses: {
+          impact: {
+            provider: 'api',
+            window: 8192,
+            replyTokens: 1024,
+            room: 1658,
+          },
+          defenses: { provider: 'plain' },
+        },
+      },
+    }
+    const result = reportResult({
+      meta: {
+        ...reportResult().meta,
+        budgets,
+      },
+    })
+    const full = saved(result)
+    expect(resultSchema.parse(full)).toEqual(full)
+    expect(full.meta.budgets).toEqual(budgets)
+    // A result of 0.18.0 has none, and the key follows the adaptations.
+    const { budgets: _none, ...without } = full.meta
+    expect(resultSchema.safeParse({ ...full, meta: without }).success).toBe(true)
+    const keys = Object.keys(full.meta)
+    expect(keys.indexOf('budgets')).toBe(keys.indexOf('adaptations') + 1)
+    // The public view holds none, and a forged view that carries one is refused.
+    const view = saved(publicView(result))
+    expect(publicViewSchema.parse(view)).toEqual(view)
+    expect(view.meta).not.toHaveProperty('budgets')
+    expect(publicViewSchema.safeParse({
+      ...view,
+      meta: { ...view.meta, budgets },
+    }).success).toBe(false)
+    const research = budgets.security.research
+    for (const forged of [
+      {
+        security: {
+          ...budgets.security,
+          research: { ...research, window: 0 },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          research: { ...research, replyTokens: -1 },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          research: { ...research, findings: 1.5 },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          research: {
+            ...research,
+            rooms: { one: 1.5, part: 1 },
+          },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          research: {
+            ...research,
+            worstPart: { tokens: 1 },
+          },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          research: { ...research, extra: 1 },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          research: { provider: 'api' },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          lenses: {
+            impact: { provider: 'api', room: 1.5 },
+          },
+        },
+      },
+      {
+        security: {
+          ...budgets.security,
+          lenses: {
+            impact: { window: 8192 },
+          },
+        },
+      },
+      {
+        security: { research },
+      },
+      { security: 4 },
+    ] as Forged[]) {
+      expect(resultSchema.safeParse({
+        ...full,
+        meta: { ...full.meta, budgets: forged },
+      }).success, JSON.stringify(forged)).toBe(false)
+    }
+    // A room below 0 is a request whose other tokens pass the window: a whole number all the same.
+    expect(resultSchema.safeParse({
+      ...full,
+      meta: {
+        ...full.meta,
+        budgets: {
+          security: {
+            ...budgets.security,
+            lenses: {
+              impact: { provider: 'api', room: -40 },
+            },
+          },
+        },
+      },
+    }).success).toBe(true)
+  })
+
   it('reads reply-cut-off as a gap and a coverage reason, and meta.profiles.<id>.recovery strictly, in the public view too', () => {
     const base = reportResult()
     const recovery = {

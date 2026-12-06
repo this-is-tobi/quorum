@@ -669,6 +669,43 @@ describe('publicView', () => {
     expect(Object.keys(publicView(reportResult()).meta)).not.toContain('judged')
   })
 
+  it('withholds meta.budgets from the public view: the finding cap and the parts the token cap holds are what a flood aims at', () => {
+    const budgets = {
+      security: {
+        research: {
+          provider: 'api',
+          window: 8192,
+          replyTokens: 2048,
+          findings: 3,
+          findingsWithoutThinking: 7,
+          maxFindings: 50,
+          rooms: { one: 3841, part: 3529 },
+          worstPart: { tokens: 8192, holds: 12 },
+        },
+        lenses: {
+          impact: {
+            provider: 'api',
+            window: 8192,
+            replyTokens: 1024,
+            room: 1658,
+          },
+        },
+      },
+    }
+    const result = reportResult({
+      meta: {
+        ...reportMeta(),
+        budgets,
+      },
+    })
+    expect(result.meta.budgets).toEqual(budgets)
+    const view = publicView(result)
+    expect(Object.keys(view.meta)).not.toContain('budgets')
+    expect(inertJson(view)).not.toContain('"budgets"')
+    expect(inertJson(view)).not.toContain('"worstPart"')
+    expect(Object.keys(publicView(reportResult()).meta)).not.toContain('budgets')
+  })
+
   it('keeps meta.context in the public view, as a copy', () => {
     const documents = [
       {

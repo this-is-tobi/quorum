@@ -76,6 +76,7 @@ A failed vote counts as a reject. Its `failure` holds only what the code read, n
 | `flags` | flag[] | The advisory flags, the `secret-file` flags of the files left out first, in the order `leftOut` lists them, then those read from the diff, file by file in its order, then the `guideline-edited` flags, in the order of the review's documents, then the `scanner-config-edited` flags, in the diff's order: [A flag](#a-flag). Empty when nothing was flagged, a blank diff included |
 | `context` | object | The documents the review read as policy and sent, `documents`, one record for each, and the scanner reports it read, `reports`, one record for each: [The context](#the-context). Both lists are required, and empty when no profile has a document and no report was given, a blank diff included. A result of 0.15.0 has no `reports`, and `readResult` refuses it |
 | `adaptations` | entry[] | What the review moved by itself, in the order it happened: [The adaptations](#the-adaptations). Required, and empty when nothing moved, a blank diff included |
+| `budgets` | object | The reply budgets and rooms the review used for each profile, keyed by profile id, at the windows it counted: [The budgets a review used](#the-budgets-a-review-used). Optional in the schemas, so a result of 0.18.0 has none and `readResult` reads it. After `adaptations`, and the public view leaves it out |
 | `concurrency` | object | Only when the review made a call: what each provider's lane did, one entry per provider id, keyed by it: [The lanes](#the-lanes) |
 | `reused` | object | Only when the review was given a state directory (`--state`, or a `store` in the library), even when nothing was reused: `research`, the research calls, and `votes`, the votes, that the store answered instead of a provider, whole numbers of at least 0, counted from the `call` events that say `reused`: [Saved state](../20-using/20-configuration.md#saved-state). A call the store answered spends nothing and adds nothing to `usage` |
 | `judged` | object | Only in a result of `Quorum.judge`, which judges the findings it is given and runs no research: `findings`, how many it was given, a whole number of at least 0, each judged by its profile's panel, so it is the number of verdicts in `kept`, `discarded` and `unreviewed` of the full result. It comes after `concurrency` and `reused`, and the public view keeps it as it is, the count included: the view withholds a discarded given finding, as it withholds a finder's discarded finding ([The public view](#the-public-view)), so `findings` can be more than the verdicts the view lists. A review's result never holds it: [A judgment](./30-library-api.md#judge) |
@@ -438,12 +439,25 @@ Several records of one line merge, within a report and across reports, each line
 | Field | Type | Holds |
 | --- | --- | --- |
 | `provider` | string | The id of the provider whose setting moved |
-| `setting` | `"thinking"`, `"structuredOutput"`, `"stream"` or `"replyTokens"` | Which setting moved. A later release moves `"tokenCount"` and `"window"` too |
+| `setting` | `"thinking"`, `"structuredOutput"`, `"stream"`, `"replyTokens"` or `"window"` | Which setting moved. A later release moves `"tokenCount"` too |
 | `from` | string | What it was: `default`, or for a lowering the server refused, the level tried (`low` or `off`); `json` for the structured output; `stream` or `bare` for the stream; `derived` for the reply budget quorum derives |
-| `to` | string | What it became: the level `low` or `off`, or `prompt`; `bare`, a stream with no stream options, or `whole`, whole replies, for the stream; for a lowering the server refused, `default`, the server's own level; for `replyTokens` the tokens every later reply of the provider is held to, such as `14400` |
-| `cause` | string | Why, a code word: `cut-off-thinking` (a reply ran out of room while reasoning), `no-answer-thinking` (a reply held only reasoning), `empty-reply` (a reply in JSON mode was empty), `format-refused` (the server refused the request's JSON mode), `lowering-refused` (the server refused the lowered thinking), `stream-refused` (the server refused a stream's options, or streaming itself), `stream-answered-whole` (the server answered a streamed call whole), `cut-on-the-way` (the provider's calls are cut at a length, so its derived reply budget is held to what the cut lets through). A later release writes `byte-bound-refused` and `loaded-window` |
+| `to` | string | What it became: the level `low` or `off`, or `prompt`; `bare`, a stream with no stream options, or `whole`, whole replies, for the stream; for a lowering the server refused, `default`, the server's own level; for `replyTokens` the tokens every later reply of the provider is held to, such as `14400`; for `window` the window the server loaded, in tokens, such as `8192` |
+| `cause` | string | Why, a code word: `cut-off-thinking` (a reply ran out of room while reasoning), `no-answer-thinking` (a reply held only reasoning), `empty-reply` (a reply in JSON mode was empty), `format-refused` (the server refused the request's JSON mode), `lowering-refused` (the server refused the lowered thinking), `stream-refused` (the server refused a stream's options, or streaming itself), `stream-answered-whole` (the server answered a streamed call whole), `cut-on-the-way` (the provider's calls are cut at a length, so its derived reply budget is held to what the cut lets through), `loaded-window` (the server loaded a window lower than the provider states). A later release writes `byte-bound-refused` |
+
+A `window` entry has `from` the window the provider states and `to` the window its server loaded, as strings of tokens, and the cause `loaded-window`: `{ "provider": "local", "setting": "window", "from": "32768", "to": "8192", "cause": "loaded-window" }`. It comes first among the review's entries, right after `run:start`, once per provider object. A read that failed is no adaptation: it is a `window-unread` event ([Events](./30-library-api.md#events)), which `--progress json` carries and the result does not.
 
 Each entry is one `adapted` event, once per provider and setting in a review, and the move holds for the rest of that review alone: [What quorum adapts by itself](../20-using/20-configuration.md#what-quorum-adapts-by-itself). A setting you set, and a provider that does not state it may move, never appears. `readResult` refuses a result whose `adaptations` it cannot read, since the schema is strict and the lists of settings and causes are closed.
+
+### The budgets a review used
+
+`meta.budgets` is `Quorum.budgets`' shape, by profile id, computed once the servers were read: each provider's window is the lesser of the one it states and the one its server loaded, so a provider whose server loaded less shows the lower `window`, a reply budget (`replyTokens`) and rooms sized at it. A review whose providers were not read lower has the stated windows' figures.
+
+| Field | Holds |
+| --- | --- |
+| `research` | `provider`, the id; `window` and `replyTokens`, when the provider states a window or a `maxTokens`; `findings`, `findingsWithoutThinking` and `maxFindings`, the findings a request asks for; `rooms`, `{ one, part }`, the tokens of diff a one-request research and a part have, and `worstPart`, `{ tokens, holds }`, only for a provider that states a room |
+| `lenses` | Each lens's `provider`, `window`, `replyTokens` and `room`, keyed by lens id, a field left out when its provider states none |
+
+[Budgets](./30-library-api.md#budgets) says what each number is. Every field is a number or a provider's id. A `room` and the two `rooms` are whole numbers that can be below 0, for a request whose other tokens pass the window.
 
 ### The lanes
 
@@ -605,6 +619,7 @@ Each gap makes the review incomplete, as an unreviewed finding does: the CLI exi
 | `meta.profiles.<id>.research` | Absent: the counts measure how near research came to the finding cap, which a pull request's author can aim a flood of findings at |
 | `meta.context` | Kept whole, as it is: each document's hash, path, commit and counts, and each report's hash, commit, cleaned scanner name, code words and counts, never a text and never a report's file name |
 | `meta.adaptations` | Kept as it is: a provider's id and code words, nothing a server or a model wrote |
+| `meta.budgets` | Absent: it holds each profile's finding cap and, in `worstPart`, how many parts the token cap holds, which a flood of findings aims at |
 | `meta.reused` | Kept as it is, when the review has one: two counts |
 | `meta.judged` | Kept as it is, when the result is a judgment's: one count, after `concurrency` |
 | A verdict's `relatedCode` | Kept, copied: paths, lines, kinds, names and counts, never code. Last in the verdict |

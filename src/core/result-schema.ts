@@ -283,6 +283,30 @@ const concurrency = z.record(z.string(), z.strictObject({
   cuts: count,
   headers: z.boolean(),
 }))
+/** The window, reply budget and room of one provider a profile uses (`ProfileBudgets`): a room below 0 is a request whose other tokens pass the window. */
+const providerBudget = {
+  provider: z.string(),
+  window: z.int().min(1).optional(),
+  replyTokens: count.optional(),
+}
+/** What a review used for each profile's replies and rooms, at the windows it counted (`ProfileBudgets`, by profile id). */
+const budgets = z.record(z.string(), z.strictObject({
+  research: z.strictObject({
+    ...providerBudget,
+    findings: count,
+    findingsWithoutThinking: count,
+    maxFindings: count,
+    rooms: z.strictObject({
+      one: z.int(),
+      part: z.int(),
+    }).optional(),
+    worstPart: z.strictObject({ tokens: count, holds: count }).optional(),
+  }),
+  lenses: z.record(z.string(), z.strictObject({
+    ...providerBudget,
+    room: z.int().optional(),
+  })),
+}))
 /** How many findings `Quorum.judge` was given: only a judgment's result holds it. */
 const judged = z.strictObject({ findings: count })
 const coverageReason = z.enum([
@@ -867,6 +891,7 @@ export const resultSchema = z.strictObject({
     flags: z.array(flag),
     context: contextRecord,
     adaptations: z.array(adaptation),
+    budgets: budgets.optional(),
     reused: reused.optional(),
     concurrency: concurrency.optional(),
     judged: judged.optional(),

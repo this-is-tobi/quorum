@@ -37,15 +37,44 @@ export function ollamaReply(content: string): Response {
   })
 }
 
+/** The window a stubbed Ollama server reports for any model: far above every `contextTokens` a spec states, so a review counts the stated window. */
+const STUBBED_LOADED_WINDOW = 10_000_000
+
+/** The reply to a read of a server's own numbers that a review makes before its first request, or undefined for any other call: Ollama's show reports a large window, and its version is not found. */
+function serverRead(url: unknown, init: unknown): Response | undefined {
+  const target = typeof url === 'string' || url instanceof URL
+    ? new URL(url)
+    : undefined
+  if (target === undefined) return undefined
+  const method = typeof init === 'object' && init !== null && 'method' in init
+    ? init.method
+    : undefined
+  if (method === 'POST' && target.pathname.endsWith('/api/show')) {
+    return jsonReply({
+      model_info: { 'general.architecture': 'llama', 'llama.context_length': STUBBED_LOADED_WINDOW },
+    })
+  }
+  if (method === 'GET' && target.pathname.endsWith('/api/version')) return jsonReply({ error: 'not found' }, 404)
+  return undefined
+}
+
 /**
- * A stub put in place of the global `fetch`, answering call `i` with `reply(contents[i])`. A call past
+ * Puts `queue` in place of the global `fetch` for every call but the reads a review makes at its start (`serverRead`), which are answered at
+ * once and never reach `queue`: so a spec's queue holds the requests of the review alone, whatever provider the zero-config default reads.
+ */
+export function stubFetchWithReads(queue: ReturnType<typeof vi.fn>): ReturnType<typeof vi.fn> {
+  vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: unknown) => serverRead(url, init) ?? (queue as (...args: unknown[]) => unknown)(url, init)))
+  return queue
+}
+
+/**
+ * A stub put in place of the global `fetch`, answering call `i` of the review with `reply(contents[i])`. A call past
  * `contents` gets what the caller chains: `.mockRejectedValue(...)` or `.mockImplementation(...)`.
  */
 export function stubReplies(reply: (content: string) => Response, ...contents: string[]): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn()
   for (const content of contents) fetchMock.mockImplementationOnce(async () => reply(content))
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
+  return stubFetchWithReads(fetchMock)
 }
 
 /** `stubReplies` with `chatReply`: call `i` is answered with an OpenAI-compatible completion holding `contents[i]`. */
@@ -62,8 +91,7 @@ export function stubOllamaChat(...contents: string[]): ReturnType<typeof vi.fn> 
 export function stubResponses(...responses: Response[]): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn()
   for (const response of responses) fetchMock.mockImplementationOnce(async () => response)
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
+  return stubFetchWithReads(fetchMock)
 }
 
 /** What one call of a fetch stub sent, the first by default: the URL, the headers and the parsed body. */

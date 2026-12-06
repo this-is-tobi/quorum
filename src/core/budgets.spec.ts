@@ -224,6 +224,39 @@ describe('profileBudgets', () => {
     expect(roomIssues('security', profileBudgets(usual, target => target.window, settings), usual, usual.maxFindings)).toEqual([])
   })
 
+  it('names the window a server loaded, and says to load a larger one, for a target a read lowered, and keeps contextTokens for one it did not', () => {
+    // A window of 8192 stated and 4303 loaded: the same room as a stated 4303, so only the words differ.
+    const run = realRun({
+      ...guarded('local', 4303),
+      maxTokens: 2000,
+    }, guarded('big', 200_000))
+    const refusalOf = (research: ProfileRun['research']): string => {
+      const lowered = { ...run, research }
+      const [issue, ...rest] = roomIssues('security', profileBudgets(lowered, target => target.window, settings), lowered, lowered.maxFindings)
+      expect(rest).toEqual([])
+      return issue.message
+    }
+    const unlowered = refusalOf(run.research)
+    expect(unlowered).toBe('the research request on local leaves 0 tokens for the diff, less than the 1024 a hunk may need: contextTokens 4303 counts 1791 for the instructions, 512 for the chat template and 2000 for the reply: lower maxTokens, or state a larger window')
+    expect(refusalOf({ ...run.research, loaded: 4303 })).toBe('the research request on local leaves 0 tokens for the diff, less than the 1024 a hunk may need: the server\'s loaded window 4303 counts 1791 for the instructions, 512 for the chat template and 2000 for the reply: lower maxTokens, or load the model with a larger window')
+  })
+
+  it('names the loaded window and the way to raise it in a vote refusal of a lowered lens, and keeps contextTokens for another', () => {
+    const run = realRun(guarded('local', 200_000), guarded('small', 1000))
+    const [first, ...others] = run.lenses
+    const lowered = {
+      ...run,
+      lenses: [
+        { ...first, loaded: 1000 },
+        ...others,
+      ],
+    }
+    const messages = roomIssues('security', profileBudgets(lowered, target => target.window, settings), lowered, lowered.maxFindings).map(issue => issue.message)
+    expect(messages).toHaveLength(3)
+    expect(messages[0]).toMatch(/^the vote request on small for the longest finding leaves no tokens for the diff, its other tokens \d+ over the window, where a hunk may need 1024: the server's loaded window 1000 counts \d+ for the instructions and the finding, 512 for the chat template and \d+ for the reply: lower maxTokens, or load the model with a larger window$/)
+    for (const message of messages.slice(1)) expect(message).toMatch(/^the vote request on small for the longest finding .*: contextTokens 1000 counts .*: lower maxTokens, or state a larger window$/)
+  })
+
   it('says there are no tokens for the diff, and how far over the window the other tokens are, below a room of 0', () => {
     /** The refusal of a research request whose provider has `window` tokens, a reply of 2000 and 512 for the chat template. */
     const refused = (window: number): string => {

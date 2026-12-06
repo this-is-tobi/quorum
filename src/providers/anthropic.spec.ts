@@ -407,6 +407,24 @@ describe('anthropic', () => {
     })
   })
 
+  it('names the window the server loaded when a request carries a lower one, and contextTokens otherwise', async () => {
+    stubFetch({
+      ...message,
+      stop_reason: 'model_context_window_exceeded',
+      content: [],
+      usage: { input_tokens: 30_100, output_tokens: 2668 },
+    })
+    await expect(provider.complete({ ...request, window: 40_000 })).rejects.toMatchObject({
+      kind: 'truncated',
+      noAnswer: 'window',
+      message: 'claude: a reply ended at the server\'s window after 30100 input and 2668 output tokens, below the server\'s loaded window 40000: set contextTokens to at most 32768',
+    })
+    // A window the request carries that is not lower than contextTokens lowers nothing.
+    await expect(provider.complete({ ...request, window: 200_000 })).rejects.toMatchObject({
+      message: 'claude: a reply ended at the server\'s window after 30100 input and 2668 output tokens, below contextTokens 131072: set contextTokens to at most 32768',
+    })
+  })
+
   it('reads a max_tokens stop below the limit sent as a reply cut off, never as the window, though input and output reach contextTokens', async () => {
     stubFetch({
       ...message,

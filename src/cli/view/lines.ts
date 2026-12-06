@@ -9,6 +9,7 @@ import { CUT_ADVICE, downWords, lackWords } from '../../core/errors.ts'
 import type { PartOutcome } from '../../core/parts.ts'
 import { MAX_TIMEOUT_MS } from '../../core/ports.ts'
 import { inertLine } from '../../core/sanitize.ts'
+import type { WindowFailure } from '../../core/ports.ts'
 import type { Adaptation, CallFailure, LeftOutFile, QuorumEvent, RelatedStart, UnusableReply } from '../../core/types.ts'
 import { documentLine, durationText, flagWhere, leftOutEntry, listed, pathText, RELATED_BASIS_WORDS, relatedOffWords, reportWords, ruleCountWords, SHORT_COMMIT, tokenWords } from '../../report/lines.ts'
 import type { ReportView } from '../../report/view.ts'
@@ -93,6 +94,8 @@ function progressLine(event: QuorumEvent, prefixed: boolean, view: ReportView): 
       return `${event.provider}: ${lackWords(event.kind, event)}`
     case 'adapted':
       return adaptedWords(event.adaptation)
+    case 'window-unread':
+      return unreadWords(event)
     case 'cut':
       return cutWords(event, view)
     case 'concurrency':
@@ -296,6 +299,28 @@ function laneWords({ provider, limit, cause, from, failure }: Extract<QuorumEven
     : ` after ${kindWords(failure)}`}`
 }
 
+/** The head of the line of a window a server loaded below the one a provider states, which `quorum check` words by the same sentence: `<id>: the server loaded a window of <n> tokens, less than contextTokens <m>`. */
+export function loadedWindowHead(provider: string, loaded: number | string, stated: number | string): string {
+  return `${provider}: the server loaded a window of ${loaded} tokens, less than contextTokens ${stated}`
+}
+
+/** What a read that failed says of why, in words the code writes: `http <status>` for a refusal, else the failure's own code word. */
+export function unreadFailureWords(failure: Exclude<WindowFailure, 'not-loaded'>, status?: number): string {
+  return failure === 'http' && status !== undefined
+    ? `http ${status}`
+    : failure
+}
+
+/**
+ * The line of a read of a server's window that failed, for a provider that states one: the review counts what the provider states, and
+ * the line names the setting that skips the read. A model the server has not loaded names the window to load it with instead. It holds a
+ * provider's id, numbers and code words.
+ */
+function unreadWords({ provider, window, failure, status }: Extract<QuorumEvent, { type: 'window-unread' }>): string {
+  if (failure === 'not-loaded') return `${provider.id}: the model is not loaded on the server, so its window could not be read: the review counts contextTokens ${window}; load it with a window of at least ${window} tokens`
+  return `${provider.id}: the server's loaded window could not be read (${unreadFailureWords(failure, status)}): the review counts contextTokens ${window}; set loadedWindow: off to skip the read`
+}
+
 /** What each cause of a setting moved says, in words the code writes: the reason the review gives for it. */
 const ADAPTED_BECAUSE: Readonly<Partial<Record<Adaptation['cause'], string>>> = {
   'cut-off-thinking': 'a reply ran out of room while reasoning',
@@ -318,9 +343,14 @@ function streamWords(provider: string, to: string, cause: Adaptation['cause']): 
  * The line of a setting quorum moved by itself, which names the provider, the new setting, that it holds for the
  * rest of the review and how to choose it instead, or, for a lowering the server refused, that thinking stays as
  * the server sets it. It holds a provider's id and code words only. A move no release of the 3e kind writes (the server's
- * count, a loaded window) has no line yet.
+ * count) has no line yet.
  */
 function adaptedWords({ provider, setting, from, to, cause }: Adaptation): string | undefined {
+  if (setting === 'window') {
+    return cause === 'loaded-window'
+      ? `${loadedWindowHead(provider, to, from)}: the review counts ${to}; set contextTokens to it`
+      : undefined
+  }
   if (setting === 'stream') return streamWords(provider, to, cause)
   if (cause === 'lowering-refused') return `${provider}: the server refused thinking lowered to ${from}: thinking stays as the server sets it for the rest of the review; set thinking to choose it yourself`
   const because = ADAPTED_BECAUSE[cause]
