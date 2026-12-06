@@ -1654,9 +1654,10 @@ export type QuorumEvent
      * made. `cause` is `grown` (one more call, the headers holding it), `regrown` (back toward its start, after a cut, with no header),
      * `cut` (halved by a throttle signal, `from` the limit before it, `failure` the throttle), `paused` (new calls held `waitMs` for a
      * Retry-After, `failure` the throttle, the calls in flight going on), `paced` (a call waits `waitMs` for the headers' reset) and `slots` (the
-     * lane holds the slots the provider states, sent once when its lane begins). Every field is a provider's ref, a number or a code word.
+     * lane holds the slots the provider states or its server reports, sent once when its lane begins, `slots` the server's own number
+     * beside `limit`, the lane's, which is at most the review's ceiling). Every field is a provider's ref, a number or a code word.
      */
-    | { type: 'concurrency', provider: ProviderRef, limit: number, cause: 'grown' | 'cut' | 'paused' | 'paced' | 'regrown' | 'slots', from?: number, waitMs?: number, failure?: CallFailure }
+    | { type: 'concurrency', provider: ProviderRef, limit: number, cause: 'grown' | 'cut' | 'paused' | 'paced' | 'regrown' | 'slots', slots?: number, from?: number, waitMs?: number, failure?: CallFailure }
     /**
      * Quorum moved a setting of a provider by itself for the rest of the review, said once per provider and
      * setting: the same record `meta.adaptations` holds. Every field is a provider's id or a code word.

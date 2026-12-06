@@ -107,12 +107,13 @@ The `llamacpp` preset points at `http://127.0.0.1:9931/v1`, where `llama-server`
 
 ## How many calls at once
 
-A local server sends no rate-limit headers, so the lane of its provider stays at its start of 4 calls at once and never grows ([Lanes](../20-using/30-providers.md#lanes)). What the server takes at once is its own setting, and quorum cannot read it from Ollama, which has no endpoint for it, so set `concurrency` to it:
+A local server sends no rate-limit headers, so the lane of its provider stays at its start and never grows ([Lanes](../20-using/30-providers.md#lanes)). What the server takes at once is its own setting. quorum reads it from a llama.cpp or LM Studio server; for Ollama, which has no endpoint for it, you set `concurrency` to it:
 
 - **Ollama**: set `concurrency` to `OLLAMA_NUM_PARALLEL`, 1 by default. A review that sends four calls to a server that runs one waits in its queue, and a call that waits long enough is cut by its deadline and tried again.
-- **llama.cpp**: set `concurrency` to the `-np` you gave `llama-server`, the number of slots.
+- **llama.cpp**: nothing to set. The `llamacpp` preset reads the `-np` you gave `llama-server`, its slots, at the start of a review, and the provider's lane holds that many calls at once, at most 16. The line reads `local: the server serves 40 calls at once: its lane holds 16`, and `meta.concurrency.local.slots` holds the server's number.
+- **LM Studio**: nothing to set either, when one instance of the model is loaded. The `lmstudio` preset reads the parallel predictions that instance was loaded with, and the lane holds them, at most 16. With two instances loaded, the lane starts at 4 and you set `concurrency`. `loadedWindow: off` skips the read, and the lane starts at 4 again.
 
-`concurrency` is one limit for the whole review, shared by every provider, so a review of a local research model and a hosted panel holds the hosted calls to it too. When a local server is behind two providers, a research and a voter entry of one Ollama under two keys, each key has a lane of 4 and the server is sent 8 calls at once: set `concurrency` to the server's parallel requests, which counts both. A provider object of a library program may state `slots`, the number of calls its server serves, in place of a review-wide limit: its lane then starts and stays there, and the other providers keep their own lanes: [What a provider states](../20-using/30-providers.md#what-a-provider-states).
+`concurrency` is one limit for the whole review, shared by every provider, so a review of a local research model and a hosted panel holds the hosted calls to it too. When a local server is behind two providers, a research and a voter entry of one Ollama under two keys, each key has a lane of its own, of 4 or of the server's slots, and the server is sent the sum of both at once: set `concurrency` to the server's parallel requests, which counts both. A provider object of a library program may state `slots`, the number of calls its server serves, in place of a review-wide limit: its lane then starts and stays there, and the other providers keep their own lanes: [What a provider states](../20-using/30-providers.md#what-a-provider-states).
 
 ## Long replies and a loading model
 

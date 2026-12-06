@@ -142,24 +142,39 @@ export interface Loaded {
   readonly issues: readonly ConfigIssue[]
 }
 
+/** The slots of a target once `discovery` is read: the read's, or the lesser of the stated and the read's, and the stated when the read reports none. */
+function loadedSlots(stated: number | undefined, read: number | undefined): number | undefined {
+  if (read === undefined) return stated
+  return stated === undefined
+    ? read
+    : Math.min(stated, read)
+}
+
 /**
- * A copy of `target` at the window `discovery` reports when that is lower than the one the target states: its `window` and `loaded`
- * are the report's, and its `room` and `worstCase` are asked for requests that carry it. It keeps its provider, so the lanes and the
- * adaptations that key on the provider see one. The target itself for any other read, a higher or equal window, a target that states
- * no window and no read at all: a read only lowers.
+ * A copy of `target` at what `discovery` reports. A window lower than the one the target states is its `window` and `loaded`, and its
+ * `room` and `worstCase` are asked for requests that carry it. The slots the read reports are its `slots`, or the lesser of them and
+ * the ones it states. It keeps its provider, so the lanes and the adaptations that key on the provider see one. The target itself for
+ * any other read, a higher or equal window, slots that are not fewer, a target that states no window and no read at all: a read only
+ * lowers.
  */
 export function loadedTarget<T extends Target>(target: T, discovery: Discovery | undefined): T {
-  if (discovery?.kind !== 'read' || discovery.window === undefined || target.window === undefined || discovery.window >= target.window) return target
-  const loaded = discovery.window
+  if (discovery?.kind !== 'read') return target
+  const slots = loadedSlots(target.slots, discovery.slots)
+  const lowered = discovery.window !== undefined && target.window !== undefined && discovery.window < target.window
+    ? discovery.window
+    : undefined
+  if (lowered === undefined && slots === target.slots) return target
+  if (lowered === undefined) return { ...target, slots }
   const atLoaded = (stating: Target['room']): Target['room'] => stating === undefined
     ? undefined
     : request => Reflect.apply(stating, target.provider, [
-      { ...request, window: loaded },
+      { ...request, window: lowered },
     ])
   return {
     ...target,
-    window: loaded,
-    loaded,
+    slots,
+    window: lowered,
+    loaded: lowered,
     room: atLoaded(target.room),
     worstCase: atLoaded(target.worstCase),
   }

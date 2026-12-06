@@ -235,6 +235,7 @@ export const eventSchema = z.discriminatedUnion('type', [
       'regrown',
       'slots',
     ]),
+    slots: z.int().min(1).optional(),
     from: count.optional(),
     waitMs: count.optional(),
     failure: callFailure.optional(),

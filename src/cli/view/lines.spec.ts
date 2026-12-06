@@ -408,6 +408,13 @@ describe('renderEvent', () => {
         limit: 3,
         cause: 'slots',
       }, false, view)).toBe('api: the server serves 3 calls at once: its lane holds 3')
+      expect(renderEvent({
+        type: 'concurrency',
+        provider: { id: 'local', model: 'local-model' },
+        limit: 16,
+        cause: 'slots',
+        slots: 40,
+      }, false, view)).toBe('local: the server serves 40 calls at once: its lane holds 16')
     }
     // a lane belongs to no profile, so no prefix; its id is made inert
     expect(renderEvent({

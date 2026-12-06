@@ -52,7 +52,7 @@ export interface LaneCall {
   readonly sent: (count: { readonly reservation: number, readonly expected: number, readonly replyTokens?: number }) => LaneAttempt
 }
 
-/** What a lane reads of a provider: the object it is keyed by, the ref its events name, and the slots the provider states. */
+/** What a lane reads of a provider: the object it is keyed by, the ref its events name, and the slots the provider states or its server reports. */
 export interface LaneTarget {
   readonly provider: object
   readonly ref: Readonly<ProviderRef>
@@ -68,6 +68,8 @@ export interface ConcurrencyRecord {
   readonly cuts: number
   /** Whether the provider's replies carried rate-limit headers. */
   readonly headers: boolean
+  /** The slots the provider states or its server reports, the server's own number whatever the lane holds: for a lane held at them. */
+  readonly slots?: number
 }
 
 export interface Lanes {
@@ -129,8 +131,10 @@ interface Heard {
 interface Lane {
   readonly ref: Readonly<ProviderRef>
   readonly start: number
-  /** The most the lane grows to: the review's ceiling, or the slots the provider states. */
+  /** The most the lane grows to: the review's ceiling, or the slots the provider states or its server reports. */
   readonly ceiling: number
+  /** The provider's slots as it stated or its server reported them, whatever the lane holds. */
+  readonly slots: number | undefined
   limit: number
   lowest: number
   highest: number
@@ -182,7 +186,17 @@ function total(counts: Iterable<Count>, field: keyof Count): number {
   return sum
 }
 
-/** `id`'s entries, one for each provider object, merged by id: the widest range, every cut, and whether any carried headers. */
+/** The `slots` field of two merged records: the lesser of the two numbers, the one that states one, or none. */
+function fewest(left: number | undefined, right: number | undefined): { readonly slots?: number } {
+  const stated = [left, right].filter(slots => slots !== undefined)
+  return stated.length === 0
+    ? {}
+    : {
+        slots: Math.min(...stated),
+      }
+}
+
+/** `id`'s entries, one for each provider object, merged by id: the widest range, every cut, whether any carried headers, and the fewest slots. */
 function recordOf(entries: ReadonlyArray<readonly [string, ConcurrencyRecord]>): Record<string, ConcurrencyRecord> {
   const merged = new Map<string, ConcurrencyRecord>()
   for (const [id, record] of entries) {
@@ -196,6 +210,7 @@ function recordOf(entries: ReadonlyArray<readonly [string, ConcurrencyRecord]>):
           highest: Math.max(known.highest, record.highest),
           cuts: known.cuts + record.cuts,
           headers: known.headers || record.headers,
+          ...fewest(known.slots, record.slots),
         })
   }
   return Object.fromEntries(merged)
@@ -260,6 +275,9 @@ function adaptive({ clock, emit }: LanesOptions): Lanes {
       provider: lane.ref,
       limit: lane.limit,
       cause,
+      ...cause === 'slots' && lane.slots !== undefined
+        ? { slots: lane.slots }
+        : {},
       ...more.from === undefined
         ? {}
         : { from: more.from },
@@ -281,6 +299,7 @@ function adaptive({ clock, emit }: LanesOptions): Lanes {
     const lane: Lane = {
       ref: target.ref,
       start,
+      slots: target.slots,
       ceiling: target.slots === undefined
         ? REVIEW_CEILING
         : start,
@@ -541,6 +560,9 @@ function adaptive({ clock, emit }: LanesOptions): Lanes {
         highest: lane.highest,
         cuts: lane.cuts,
         headers: lane.headers,
+        ...lane.slots === undefined
+          ? {}
+          : { slots: lane.slots },
       },
     ])),
   }

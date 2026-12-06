@@ -983,11 +983,13 @@ export const EVENT_SAMPLES: { readonly [Type in QuorumEvent['type']]: Extract<Qu
     holds: 3000,
     lowered: true,
   },
+  // A field-coverage sample: it holds every field at once, so `slots: 40` on a `cause` of `cut` is not one a review sends, which sends `slots` with the cause `slots` alone.
   concurrency: {
     type: 'concurrency',
     provider: { id: 'local', model: 'local-model' },
     limit: 2,
     cause: 'cut',
+    slots: 40,
     from: 4,
     waitMs: 1000,
     failure: { kind: 'http', status: 429 },

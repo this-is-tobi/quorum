@@ -744,13 +744,16 @@ describe('summaryLines', () => {
       firstTokenMs,
       longestSilenceMs,
     })
-    const record = (limit: 'auto' | number, start: number, lowest: number, highest: number, cuts: number, headers: boolean): ConcurrencyRecord => ({
+    const record = (limit: 'auto' | number, start: number, lowest: number, highest: number, cuts: number, headers: boolean, slots?: number): ConcurrencyRecord => ({
       limit,
       start,
       lowest,
       highest,
       cuts,
       headers,
+      ...slots === undefined
+        ? {}
+        : { slots },
     })
     /** A review whose api answered streamed calls, one of them 3m10s to its first token. */
     const timed = (): ViewState => reviewed(answered(1, 'api', 190_000, 220_000), answered(2, 'api', 2000, 9000))
@@ -832,6 +835,19 @@ describe('summaryLines', () => {
       expect(callsOf({
         api: record('auto', 4, 4, 4, 0, true),
       }, reviewed())).toBe('calls: 44 research, 42 vote(s); api ran 4 at once')
+    })
+
+    it('gives no concurrency advice to a lane held at its server\'s slots', () => {
+      expect(callsOf({
+        api: record('auto', 16, 16, 16, 0, false, 40),
+      }, reviewed())).toBe('calls: 44 research, 42 vote(s); api ran 16 at once')
+      expect(callsOf({
+        api: record('auto', 2, 2, 2, 0, false, 2),
+      })).toBe('calls: 44 research, 42 vote(s); api ran 2 at once; its longest first token 3m10s, its longest silence 3m40s')
+      // a lane that states no slots keeps the advice
+      expect(callsOf({
+        api: record('auto', 4, 4, 4, 0, false),
+      }, reviewed())).toContain('set concurrency to run more')
     })
 
     it('says the calls at once as concurrency set them, for every provider together', () => {

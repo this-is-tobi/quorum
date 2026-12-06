@@ -461,16 +461,17 @@ Each entry is one `adapted` event, once per provider and setting in a review, an
 
 ### The lanes
 
-This fragment shows only the part of `meta` that holds the lanes. `meta.concurrency` has one entry per provider id that a request went to, in the order their lanes began: at each provider's first call, before any wait for a slot, and whether or not `--state` answered that call. Two provider objects of one id are merged: the widest range, every cut, and whether either sent headers. The public view keeps it.
+This fragment shows only the part of `meta` that holds the lanes. `meta.concurrency` has one entry per provider id that a request went to, in the order their lanes began: at each provider's first call, before any wait for a slot, and whether or not `--state` answered that call. Two provider objects of one id are merged: the widest range, every cut, whether either sent headers, and the fewest `slots`. The public view keeps it.
 
 | Field | Type | Holds |
 | --- | --- | --- |
 | `limit` | `"auto"` or number | `"auto"` when `concurrency` is unset, so the provider had a lane, else the number it was set to |
-| `start` | number | Where the lane started: 4, the `slots` the provider states when fewer, or the `concurrency` set |
+| `start` | number | Where the lane started: 4, the `slots` the provider states or its server reports when fewer (at most 16), or the `concurrency` set |
 | `lowest` | number | The lowest limit the lane had, at least 1 |
 | `highest` | number | The highest limit it had, at most 16 with lanes, else the `concurrency` set |
 | `cuts` | number | How many times a throttle halved it: 0 with `concurrency` set |
 | `headers` | boolean | Whether the provider's replies carried rate-limit headers a lane reads: [The rate-limit headers](../20-using/30-providers.md#the-rate-limit-headers). A lane with none never passed its start |
+| `slots` | number, optional | The slots the provider states or its server reports, whatever the lane holds: a server of 40 slots has a lane of at most 16 and `slots: 40`. Present only for a lane held at them, and never with `concurrency` set |
 
 ```json
 {
