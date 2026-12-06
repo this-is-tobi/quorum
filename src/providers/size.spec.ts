@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ProviderError } from '../core/errors.ts'
 import type { CompletionRequest } from '../core/ports.ts'
-import { checkFits, contextBudget, replyBudgetOf, requestBudget, roomTokens, textTokens, utf8Length, windowOf, worstCaseTokens } from './size.ts'
+import { checkFits, contextBudget, needOf, replyBudgetOf, requestBudget, roomTokens, textTokens, tooLargeError, utf8Length, windowOf, worstCaseTokens } from './size.ts'
 
 const output = {
   name: 'panel_vote',
@@ -295,6 +295,49 @@ describe('checkFits', () => {
 
   it('lets a request through at the bound', () => {
     expect(() => checkFits('p', shaped, output, { contextTokens: 645, replyTokens: 100 })).not.toThrow()
+  })
+})
+
+describe('needOf', () => {
+  it('gives checkFits\' own figures as a request\'s need', () => {
+    expect(needOf(shaped, output, contextBudget(100_000, 100))).toEqual({
+      text: 33,
+      template: 512,
+      reply: 100,
+      need: 645,
+    })
+    expect(needOf(shaped, output, contextBudget(100_000, 100, 4096))).toEqual({
+      text: 33,
+      template: 4096,
+      reply: 100,
+      need: 4229,
+    })
+    expect(() => checkFits('p', shaped, output, contextBudget(644, 100))).toThrow('p: may need 645 tokens, more than contextTokens (644): 33 for its text at one token per byte, 512 for the chat template and 100 for the reply')
+  })
+})
+
+describe('tooLargeError', () => {
+  const need = {
+    text: 8352,
+    template: 512,
+    reply: 256,
+    need: 9120,
+  }
+
+  it('words a count\'s refusal with the count in place of the bound, and names a loaded window as checkFits does', () => {
+    const error = tooLargeError('p', need, contextBudget(8192, 256), { counted: true })
+    expect(error).toBeInstanceOf(ProviderError)
+    expect(error.kind).toBe('too-large')
+    expect(error.message).toBe('p: may need 9120 tokens by the server\'s count, more than contextTokens (8192): 8352 for its text, 512 for the chat template and 256 for the reply')
+    expect(tooLargeError('p', need, {
+      ...contextBudget(8192, 256),
+      loaded: true,
+    }, { counted: true }).message).toContain('more than the server\'s loaded window (8192)')
+  })
+
+  it('adds the words of a count that failed to the byte bound\'s refusal', () => {
+    expect(tooLargeError('p', need, contextBudget(8192, 256), { failure: 'http 500' }).message)
+      .toBe('p: may need 9120 tokens, more than contextTokens (8192): 8352 for its text at one token per byte, 512 for the chat template and 256 for the reply; the server\'s count failed (http 500)')
   })
 })
 

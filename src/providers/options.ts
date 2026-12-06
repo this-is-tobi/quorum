@@ -112,6 +112,12 @@ export interface HttpProviderOptions {
    * `auto`, the default, or `off`, which keeps `contextTokens` alone and reads nothing. It matters only where `server` is set.
    */
   loadedWindow?: 'auto' | 'off'
+  /**
+   * How a request the byte bound refuses is counted: unset, by the server where its count is authoritative (the `llamacpp`
+   * and `vllm` servers, and the anthropic and gemini protocols at their own origins); `server`, by the server wherever the
+   * protocol or preset has a count, which an adapter without one refuses; `bytes`, never, which every adapter accepts.
+   */
+  tokenCount?: 'bytes' | 'server'
 }
 
 /** What an adapter declares of its protocol, which the shared checks hold the options to. */
@@ -348,6 +354,22 @@ export function unreadServerIssues(id: string, server: unknown): ConfigIssue[] {
       ]
 }
 
+/** What `tokenCount` may be. */
+export const TOKEN_COUNTS: readonly ('bytes' | 'server')[] = ['bytes', 'server']
+
+/**
+ * The issue of the option `tokenCount`, at `<id>.tokenCount`, when it is set and is neither `bytes` nor `server`, and, when
+ * `noCount` says why this adapter has no count (the words after `is server, but `), when it is `server`: it is refused, never
+ * left to be ignored. `bytes` is accepted everywhere, since it is what an adapter with no count does. No message repeats the value.
+ */
+export function tokenCountIssues(id: string, tokenCount: unknown, noCount?: string): ConfigIssue[] {
+  const unknown = choiceIssues(id, 'tokenCount', tokenCount, TOKEN_COUNTS)
+  if (unknown.length > 0 || tokenCount !== 'server' || noCount === undefined) return unknown
+  return [
+    { path: `${id}.tokenCount`, message: `is server, but ${noCount}` },
+  ]
+}
+
 /** Whether `value` is a whole number of tokens, at least 1 and safe to count with. */
 function isTokenCount(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 1
@@ -566,8 +588,16 @@ export function adaptsOf(options: Pick<HttpProviderOptions, 'thinking' | 'struct
  */
 export function discoverFacts(server: ServerKind | UnnamedServer | undefined, options: Pick<HttpProviderOptions, 'id' | 'baseUrl' | 'model' | 'query' | 'loadedWindow'>, prepared: Pick<PreparedHttp, 'headers' | 'redact'>): { readonly discover?: NonNullable<Provider['discover']> } {
   if (server === undefined || options.loadedWindow === 'off') return {}
+  const access = accessOf(options, prepared)
+  return {
+    discover: signal => readWindow(server, access, signal),
+  }
+}
+
+/** How a read or a count reaches the provider's own server: its id, base URL, model, query, and the headers and redactions its requests have. */
+export function accessOf(options: Pick<HttpProviderOptions, 'id' | 'baseUrl' | 'model' | 'query'>, prepared: Pick<PreparedHttp, 'headers' | 'redact'>): ServerAccess {
   const { id, baseUrl, model, query } = options
-  const access: ServerAccess = {
+  return {
     providerId: id,
     baseUrl,
     model,
@@ -578,9 +608,6 @@ export function discoverFacts(server: ServerKind | UnnamedServer | undefined, op
       : {
           query: { ...query },
         },
-  }
-  return {
-    discover: signal => readWindow(server, access, signal),
   }
 }
 

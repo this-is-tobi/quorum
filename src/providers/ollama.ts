@@ -5,7 +5,7 @@ import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } fr
 import { postStream, replyOf, snippet } from './http.ts'
 import type { PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, bodyKeyForm, choiceIssues, discoverFacts, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues } from './options.ts'
+import { adaptsOf, attemptFacts, bodyKeyForm, choiceIssues, discoverFacts, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues, tokenCountIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { MAX_MODEL_TEXT, readAnswer, replyFailure, STREAMED_REASONING, tokenUsage } from './reply.ts'
 import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
@@ -259,6 +259,7 @@ export function ollama(options: OllamaOptions): Provider {
   const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/api/chat', [
     ...numCtxIssues(id, options.extraBody),
     ...choiceIssues(id, 'server', server, SERVERS),
+    ...tokenCountIssues(id, options.tokenCount, 'the ollama protocol has no token count: set bytes, or remove it'),
     ...thinkingIssues(id, thinking, options.extraBody, THINKING),
   ])
   const budgetOf = (request: CompletionRequest): ContextBudget => requestBudget(contextTokens, maxTokens, request)

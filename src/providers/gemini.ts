@@ -2,13 +2,15 @@ import { issuePath, ProviderError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { DEFAULT_RETRIES } from '../core/ports.ts'
 import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } from '../core/ports.ts'
-import { endpointUrl, postStream, replyOf, snippet } from './http.ts'
+import { endpointUrl, httpOrigin, postStream, replyOf, snippet } from './http.ts'
 import type { ErrorHints, PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, bodyKeyForm, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues, unreadServerIssues } from './options.ts'
+import { countCall, countedFacts, countingOf, countsOf, fitOrCount, VENDOR_ORIGINS } from './count.ts'
+import type { Counting } from './count.ts'
+import { accessOf, adaptsOf, attemptFacts, bodyKeyForm, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues, tokenCountIssues, unreadServerIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { endedEarly, joinedText, MAX_MODEL_TEXT, readAnswer, replyFailure, tokenUsage } from './reply.ts'
-import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
+import { needOf, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
 import type { ContextBudget } from './size.ts'
 import { answerTooLong, listField, malformedStream, MAX_ANSWER_CHARS, objectField, objectValue, streamedTokens, streamEnded, textField } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -439,6 +441,7 @@ export function gemini(options: GeminiOptions): Provider {
       : []),
     ...generationConfigIssues(id, options.extraBody),
     ...unreadServerIssues(id, options.server),
+    ...tokenCountIssues(id, options.tokenCount),
     ...thinkingIssues(id, thinking, options.extraBody, THINKING),
   ]
   if (!MODEL_ID.test(modelId)) issues.push({ path: `${id}.model`, message: 'must be a Gemini model id, such as gemini-3.8-flash' })
@@ -454,6 +457,54 @@ export function gemini(options: GeminiOptions): Provider {
     streams: true,
   })
 
+  // The count goes to the provider's own origin with the headers its requests have; it is automatic at the vendor's own origin alone.
+  const mode = countingOf(options.tokenCount, httpOrigin(options.baseUrl) === VENDOR_ORIGINS.gemini)
+  const counting: Counting | undefined = mode === undefined
+    ? undefined
+    : {
+        server: 'gemini',
+        access: accessOf({ ...options, model: modelId }, { headers, redact }),
+        mode,
+      }
+  // The request as it is sent, which the guard counts and `counts` asks the server to count.
+  // JSON.stringify drops the undefined fields: no systemInstruction inline, no temperature unless set.
+  const prepare = (request: CompletionRequest) => {
+    const { system, messages } = shapeMessages(request, systemPrompt)
+    const budget = budgetOf(request)
+    const settings = requestSettings({ thinking, structuredOutput }, adapting.adapts, request)
+    const streams = streamOption !== false && settings.stream !== false
+    const body = mergeBody({
+      contents: messages.map(message => ({
+        role: message.role === 'assistant'
+          ? 'model'
+          : 'user',
+        parts: [
+          { text: message.content },
+        ],
+      })),
+      systemInstruction: system === undefined
+        ? undefined
+        : {
+            parts: [
+              { text: system },
+            ],
+          },
+      generationConfig: generationConfig({
+        temperature,
+        replyTokens: budget.replyTokens,
+        structuredOutput: settings.structuredOutput,
+        thinking: settings.thinking,
+      }, request.output),
+    }, extraBody)
+    return {
+      budget,
+      settings,
+      streams,
+      body,
+      need: needOf({ system, messages }, request.output, budget),
+    }
+  }
+
   return {
     id,
     model,
@@ -462,44 +513,19 @@ export function gemini(options: GeminiOptions): Provider {
     ...streamFacts(streamOption),
     ...statedReply(contextTokens, maxTokens, thinking),
     ...adapting,
+    ...countsOf(id, counting, prepare),
     worstCase: request => worstCaseTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     room: request => roomTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     async complete(request) {
-      const { system, messages } = shapeMessages(request, systemPrompt)
-      const budget = budgetOf(request)
-      checkFits(id, { system, messages }, request.output, budget)
-      const settings = requestSettings({ thinking, structuredOutput }, adapting.adapts, request)
-      const streams = streamOption !== false && settings.stream !== false
-      // JSON.stringify drops the undefined fields: no systemInstruction inline, no temperature unless set.
+      const { budget, settings, streams, body, need } = prepare(request)
+      const sentOnCount = await fitOrCount(id, need, budget, countCall(counting, body, request.signal), request.signal)
       const sentReply = await postStream({
         providerId: id,
         url: streams
           ? streamUrl
           : url,
         headers,
-        body: mergeBody({
-          contents: messages.map(message => ({
-            role: message.role === 'assistant'
-              ? 'model'
-              : 'user',
-            parts: [
-              { text: message.content },
-            ],
-          })),
-          systemInstruction: system === undefined
-            ? undefined
-            : {
-                parts: [
-                  { text: system },
-                ],
-              },
-          generationConfig: generationConfig({
-            temperature,
-            replyTokens: budget.replyTokens,
-            structuredOutput: settings.structuredOutput,
-            thinking: settings.thinking,
-          }, request.output),
-        }, extraBody),
+        body,
         signal: request.signal,
         redact,
         errorHints,
@@ -512,7 +538,10 @@ export function gemini(options: GeminiOptions): Provider {
           ? {}
           : { formatFields: FORMAT_FIELDS },
       })
-      return replyOf(sentReply, streams, items => assembleGemini(items, id, request.onProgress, redact), reply => readReply(reply, { id, model, budget }, redact))
+      return {
+        ...await replyOf(sentReply, streams, items => assembleGemini(items, id, request.onProgress, redact), reply => readReply(reply, { id, model, budget }, redact)),
+        ...countedFacts(sentOnCount, counting),
+      }
     },
   }
 }

@@ -867,3 +867,38 @@ describe('ollama and the window its server loaded', () => {
     ]))
   })
 })
+
+describe('ollama and the server\'s own count', () => {
+  const base: OllamaOptions = {
+    id: 'local',
+    baseUrl: 'http://127.0.0.1:11434',
+    model: 'local-model',
+    contextTokens: 4096,
+    maxTokens: 256,
+  }
+
+  it('refuses tokenCount server, which its protocol has no count for, and accepts bytes', () => {
+    expect(() => ollama({ ...base, tokenCount: 'server' })).toThrow(new ConfigError([
+      { path: 'local.tokenCount', message: 'is server, but the ollama protocol has no token count: set bytes, or remove it' },
+    ]))
+    expect(() => ollama({ ...base, tokenCount: 'sometimes' as unknown as 'server' })).toThrow(new ConfigError([
+      { path: 'local.tokenCount', message: 'must be bytes or server' },
+    ]))
+    expect(ollama({ ...base, tokenCount: 'bytes' })).not.toHaveProperty('counts')
+    expect(ollama(base)).not.toHaveProperty('counts')
+  })
+
+  it('refuses a request past its bound as before, and asks no count', async () => {
+    const fetchMock = stubFetch(chatResponse)
+    await expect(ollama(base).complete({
+      ...request,
+      messages: [
+        {
+          role: 'user',
+          content: 'a'.repeat(6000),
+        },
+      ],
+    })).rejects.toMatchObject({ kind: 'too-large' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})

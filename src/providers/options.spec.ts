@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
-import { adaptsOf, baseUrlIssues, choiceIssues, discoverFacts, httpOptionIssues, mergeBody, prepareHttp, requestHeaders, requestSettings, streamFacts, thinkingControl, thinkingIssues, unreadServerIssues } from './options.ts'
+import { adaptsOf, baseUrlIssues, choiceIssues, discoverFacts, httpOptionIssues, mergeBody, prepareHttp, requestHeaders, requestSettings, streamFacts, thinkingControl, thinkingIssues, tokenCountIssues, unreadServerIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions } from './options.ts'
 
 describe('baseUrlIssues', () => {
@@ -699,6 +699,30 @@ describe('unreadServerIssues', () => {
     expect(unreadServerIssues('p', 'zz-secret')).toEqual([
       { path: 'p.server', message: 'must be left out: quorum reads no server of this protocol' },
     ])
+  })
+})
+
+describe('tokenCountIssues', () => {
+  const none = 'the ollama protocol has no token count: set bytes, or remove it'
+
+  it('is empty for an unset value, bytes, and server where a count exists, and names the choices otherwise, never the value', () => {
+    expect(tokenCountIssues('p', undefined)).toEqual([])
+    expect(tokenCountIssues('p', 'bytes')).toEqual([])
+    expect(tokenCountIssues('p', 'server')).toEqual([])
+    expect(tokenCountIssues('p', 'zz-secret')).toEqual([
+      { path: 'p.tokenCount', message: 'must be bytes or server' },
+    ])
+    expect(tokenCountIssues('p', 'zz-secret', none)).toEqual([
+      { path: 'p.tokenCount', message: 'must be bytes or server' },
+    ])
+  })
+
+  it('refuses server where the protocol or preset has no count, with the words it is given, and accepts bytes there', () => {
+    expect(tokenCountIssues('p', 'server', none)).toEqual([
+      { path: 'p.tokenCount', message: 'is server, but the ollama protocol has no token count: set bytes, or remove it' },
+    ])
+    expect(tokenCountIssues('p', 'bytes', none)).toEqual([])
+    expect(tokenCountIssues('p', undefined, none)).toEqual([])
   })
 })
 

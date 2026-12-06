@@ -88,7 +88,19 @@ export interface CompletionResponse {
   whole?: true
   /** What the reply's rate-limit headers stated, when it sent any the adapter read. */
   rateLimit?: RateLimit
+  /**
+   * The request was sent on the server's own count of its tokens because the byte bound refused it: `auto` when quorum chose to count
+   * by itself, `set` when the provider's `tokenCount: server` asked for it. Absent when the byte bound held the request.
+   */
+  counted?: 'auto' | 'set'
 }
+
+/**
+ * How many times its window the byte bound of a request may be and still be asked of the server's own count: the bound is at
+ * least a request's tokens, and a request past this many windows has no count worth a call. The planner (core) and the adapters
+ * (providers) read this one number.
+ */
+export const COUNT_FACTOR = 4
 
 /** The deadline of an attempt when its provider states none: ten minutes. */
 export const DEFAULT_TIMEOUT_MS = 600_000
@@ -378,6 +390,14 @@ export interface Provider {
    * arrow-function field.
    */
   readonly discover?: (signal: AbortSignal) => Promise<Discovery>
+  /**
+   * The server's own count of the tokens `request` takes as this provider would send it. It rejects with a `too-large`
+   * `ProviderError`, before any call, for a request whose byte need is over `COUNT_FACTOR` times its window, and with the
+   * call's `ProviderError` when the server gives no count. State it only where the provider's server counts and its
+   * guard may ask it (a llama.cpp or vLLM server, Anthropic, Gemini); `quorum check` calls it, and the core reads only
+   * whether it is stated. It is read when the quorum is created, as an own data property, as `room` is.
+   */
+  readonly counts?: (request: CompletionRequest) => Promise<number>
   /**
    * Answer one request. It should honour `request.signal`, settling soon after the signal aborts:
    * the core settles the call at its deadline or at the review's abort without waiting for the
