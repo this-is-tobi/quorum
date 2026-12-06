@@ -38,6 +38,13 @@ export interface CompletionRequest {
   stream?: false | 'bare'
   /** Hears each sign of life of a streamed reply, as the adapter reads it: the headers, each data event and each keep-alive. */
   onProgress?: (signal: StreamSignal) => void
+  /**
+   * The window the core counts for this request when the provider's server loaded less than the one it states, a whole
+   * number of at least 1. An adapter that reads it sizes its guard, its room and its worst case at the lesser of it and
+   * its own window, so a request can lower an adapter's window and never raise it; absent, the adapter's own window
+   * is the one. Set by the core only.
+   */
+  window?: number
   /** The attempt's own signal: aborted with the review's, or at the attempt's deadline. */
   signal?: AbortSignal
 }
@@ -144,6 +151,89 @@ export function thinkingProblem(value: unknown): string | undefined {
   return value === 'default' || value === 'low' || value === 'off'
     ? undefined
     : 'must be default, low or off'
+}
+
+/** Why a read of a server's own numbers gave none: the request was lost, ran past its time, was refused with a status, held no number it could use, or named a model the server has not loaded. */
+export type WindowFailure = 'network' | 'timeout' | 'http' | 'unreadable' | 'not-loaded'
+
+/**
+ * What a provider's server said of itself before a review's first request: code words and numbers only, never the
+ * server's text. `read` holds what it reported, the window it loaded in tokens and the calls it serves at once, each
+ * a whole number of at least 1 and each only when reported (a `read` with neither found nothing to report); `unread`
+ * holds why it could not be read, and the status of the reply when it was a refused one, from 100 to 599; `refused`
+ * says the endpoint is one the review must not use.
+ */
+export type Discovery
+  = | { readonly kind: 'read', readonly window?: number, readonly slots?: number }
+    | { readonly kind: 'unread', readonly failure: WindowFailure, readonly status?: number }
+    | { readonly kind: 'refused', readonly reason: 'ollama-openai' }
+
+const WINDOW_FAILURES: ReadonlySet<unknown> = new Set<WindowFailure>([
+  'network',
+  'timeout',
+  'http',
+  'unreadable',
+  'not-loaded',
+])
+
+/** Stands for an own property that is a getter or an accessor, or that could not be read: it is never run, and never data. */
+const HIDDEN = Symbol('hidden')
+
+/** The own data property `name` of `value`: nothing when it is not set, `HIDDEN` when it is not plain data. Never runs a getter. */
+function ownData(value: object, name: string): unknown {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(value, name)
+    if (descriptor === undefined) return undefined
+    return Object.hasOwn(descriptor, 'value')
+      ? descriptor.value
+      : HIDDEN
+  } catch {
+    return HIDDEN
+  }
+}
+
+/**
+ * A discovery as the core reads what a provider's `discover` answered, as own data and never trusted: a `kind` of `read`,
+ * `unread` or `refused` with the fields of its form, a `window` and `slots` kept only when each passes `tokensProblem` and
+ * `slotsProblem`, a `status` only when it is a whole number from 100 to 599, a `failure` only of `WindowFailure`'s words.
+ * Any other value, a field that is a getter and a field that fails its check make `{ kind: 'unread', failure: 'unreadable' }`
+ * as a whole, so a getter never runs and no word of the provider's reaches a line.
+ */
+export function discoveryOf(value: unknown): Discovery {
+  const unreadable: Discovery = { kind: 'unread', failure: 'unreadable' }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return unreadable
+  const kind = ownData(value, 'kind')
+  if (kind === 'read') {
+    const window = ownData(value, 'window')
+    const slots = ownData(value, 'slots')
+    if (window === HIDDEN || slots === HIDDEN) return unreadable
+    if ((window !== undefined && tokensProblem(window) !== undefined) || (slots !== undefined && slotsProblem(slots) !== undefined)) return unreadable
+    return {
+      kind,
+      ...window === undefined
+        ? {}
+        : { window: window as number },
+      ...slots === undefined
+        ? {}
+        : { slots: slots as number },
+    }
+  }
+  if (kind === 'unread') {
+    const failure = ownData(value, 'failure')
+    const status = ownData(value, 'status')
+    if (!WINDOW_FAILURES.has(failure)) return unreadable
+    if (status !== undefined && !(typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599)) return unreadable
+    return {
+      kind,
+      failure: failure as WindowFailure,
+      ...status === undefined
+        ? {}
+        : { status },
+    }
+  }
+  return kind === 'refused' && ownData(value, 'reason') === 'ollama-openai'
+    ? { kind, reason: 'ollama-openai' }
+    : unreadable
 }
 
 /** What a provider lets the core change by itself for the rest of a review: the level a lowering sends, prompt mode, and the stream's two steps down. */
@@ -276,6 +366,18 @@ export interface Provider {
    * property, as `timeoutMs` is.
    */
   readonly slots?: number
+  /**
+   * What the provider's server says of itself, read before a review's first request, once per provider object per review: the
+   * window it loaded and the calls it serves at once. The core runs it with a signal that aborts at its own bound and at the
+   * review's end, and reads what it answers as own data (`discoveryOf`): anything but a `Discovery`, a throw and a
+   * rejection are `{ kind: 'unread', failure: 'unreadable' }`. A provider that states it must ask its own server only,
+   * with its own credentials and nothing of the review, follow no redirect, keep only a whole number of tokens, and
+   * return code words and numbers, never the server's text; it must never throw but settle soon after the signal aborts.
+   * A read only lowers the window the provider states and never raises it. It is read when the quorum is created, as an own
+   * data property, as `room` is: a getter is never run and an inherited method states nothing, so a class sets it as an
+   * arrow-function field.
+   */
+  readonly discover?: (signal: AbortSignal) => Promise<Discovery>
   /**
    * Answer one request. It should honour `request.signal`, settling soon after the signal aborts:
    * the core settles the call at its deadline or at the review's abort without waiting for the

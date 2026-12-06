@@ -15,7 +15,8 @@ const MAX_ERROR_BODY = 500
  */
 const MAX_ERROR_BYTES = 64 * 1024
 /** A reply body over this many bytes is refused: the core refuses reply text over 1,000,000 characters anyway. */
-const MAX_REPLY_BYTES = 16 * 1024 * 1024
+const MIB = 1024 * 1024
+const MAX_REPLY_BYTES = 16 * MIB
 
 /** The symbol under which Node keeps the dispatcher its `fetch` uses. */
 const NODE_GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.1')
@@ -97,6 +98,27 @@ export interface RequestOptions {
    * `stream_options` is `streamOptions` and not `stream`. The body is only matched, never copied.
    */
   streamWords?: ReadonlyArray<{ readonly word: string, readonly refused: 'streamOptions' | 'stream' }>
+}
+
+/** What a failed reply's error is built from: the provider's id, what it redacts and what its adapter reads of the body. */
+type FailureOptions = Pick<RequestOptions, 'providerId' | 'redact' | 'errorHints' | 'formatFields' | 'streamWords'>
+
+/** What a lost request or reply is named from: the provider's id, the URL's origin and the attempt's signal. */
+type LostOptions = Pick<RequestOptions, 'providerId' | 'url' | 'signal'>
+
+/** What `exchangeJson` sends: a GET or a POST, and the most bytes of reply it reads. */
+export interface ExchangeOptions {
+  readonly providerId: string
+  readonly url: string
+  readonly method: 'GET' | 'POST'
+  readonly headers?: Readonly<Record<string, string>>
+  /** The JSON body of a POST, sent with its content type. A GET sends none. */
+  readonly body?: unknown
+  readonly signal?: AbortSignal
+  /** Values redacted from any server text that echoes them: the key, the base URL's path and the header values. */
+  readonly redact?: readonly string[]
+  /** The most bytes of reply read, `MAX_REPLY_BYTES` when unset: a reply over it is an `invalid-response`. */
+  readonly maxBytes?: number
 }
 
 /** What `postStream` reads beside the request: the body's format, its last event's sentinel, and who hears its signs of life. */
@@ -458,7 +480,7 @@ function namesWord(text: string, word: string): boolean {
  * What a 400 or 422 whose body names a field the request sent refused: the first of the request's stream words, then its
  * structured-output fields, matched as whole words. The body is matched and never copied: the mark is a code word.
  */
-function refusalOf(options: RequestOptions, status: number, text: string): 'structuredOutput' | 'streamOptions' | 'stream' | undefined {
+function refusalOf(options: FailureOptions, status: number, text: string): 'structuredOutput' | 'streamOptions' | 'stream' | undefined {
   if (status !== 400 && status !== 422) return undefined
   const streamed = options.streamWords?.find(({ word }) => namesWord(text, word))
   if (streamed !== undefined) return streamed.refused
@@ -468,7 +490,7 @@ function refusalOf(options: RequestOptions, status: number, text: string): 'stru
 }
 
 /** A failed reply's error: its message quotes the body, and its hint and verdict are numbers and booleans, never text. */
-function httpFailure(options: RequestOptions, response: Response, text: string): ProviderError {
+function httpFailure(options: FailureOptions, response: Response, text: string): ProviderError {
   const { providerId, redact } = options
   const { status } = response
   const body = jsonOrUndefined(text)
@@ -515,7 +537,7 @@ function httpFailure(options: RequestOptions, response: Response, text: string):
 }
 
 /** The failure of a read or a request that fell through: `aborted` when the attempt's signal is aborted, else `network`, naming the origin and never the runtime's own text. */
-function lostOf(options: RequestOptions): (what: string, error: unknown) => ProviderError {
+function lostOf(options: LostOptions): (what: string, error: unknown) => ProviderError {
   const { providerId, url, signal } = options
   return (what, error) => signal?.aborted
     ? new ProviderError({ providerId, kind: 'aborted', message: 'request aborted' })
@@ -524,19 +546,24 @@ function lostOf(options: RequestOptions): (what: string, error: unknown) => Prov
 
 /**
  * Send the request, with no redirect followed and the runtimes' own timers off, and return the response. The reply may
- * be a failure: the caller reads its status. Only the request itself failing throws, as `aborted` or `network`.
+ * be a failure: the caller reads its status. Only the request itself failing throws, as `aborted` or `network`. The
+ * body is sent as JSON with its content type when there is one, and a request with none sends neither.
  */
-async function post(options: RequestOptions): Promise<Response> {
+async function send(options: LostOptions & { readonly headers?: Readonly<Record<string, string>>, readonly body?: unknown }, method: 'GET' | 'POST'): Promise<Response> {
   const { url, headers, body, signal } = options
   // Outside the try: a body that cannot be serialized is a programming error, not a network failure to retry.
-  const payload = JSON.stringify(body)
+  const payload = body === undefined
+    ? undefined
+    : JSON.stringify(body)
   try {
     // `timeout: false` turns Bun's idle timer off. Node reads `dispatcher` when its fetch reads the
     // init, which is the first moment its global dispatcher is certain to exist, so it is a getter.
     // undici types the option as its whole `Dispatcher` class, which the delegate is not.
     const init = {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
+      method,
+      headers: payload === undefined
+        ? { ...headers }
+        : { 'content-type': 'application/json', ...headers },
       body: payload,
       redirect: 'manual',
       signal,
@@ -551,21 +578,45 @@ async function post(options: RequestOptions): Promise<Response> {
   }
 }
 
-/** The body of a response as JSON, read under the 16 MiB cap: an `invalid-response` when it is over it or is none. */
-async function readWhole<T>(options: RequestOptions, response: Response): Promise<T> {
+/** POST a JSON body: `send` as a POST. */
+async function post(options: RequestOptions): Promise<Response> {
+  return send(options, 'POST')
+}
+
+/** A byte cap as a message words it: whole MiB as `16 MiB`, any other as `16 bytes`. */
+function capWords(max: number): string {
+  return max % MIB === 0
+    ? `${max / MIB} MiB`
+    : `${max} bytes`
+}
+
+/** The body of a response as JSON, read under the cap `max`: an `invalid-response` when it is over it or is none. */
+async function readWhole<T>(options: LostOptions, response: Response, max: number = MAX_REPLY_BYTES): Promise<T> {
   const fail = (message: string): ProviderError => new ProviderError({ providerId: options.providerId, kind: 'invalid-response', message })
   let reply: { text: string, complete: boolean }
   try {
-    reply = await readCapped(response, MAX_REPLY_BYTES)
+    reply = await readCapped(response, max)
   } catch (error) {
     throw lostOf(options)('reading the reply from', error)
   }
-  if (!reply.complete) throw fail('reply body is over 16 MiB')
+  if (!reply.complete) throw fail(`reply body is over ${capWords(max)}`)
   try {
     return JSON.parse(reply.text) as T
   } catch {
     throw fail('response body is not JSON')
   }
+}
+
+/**
+ * One GET or POST whose reply is read as JSON: the path `postStream` sends through, with no redirect followed, the runtimes'
+ * timers off and the key redacted from a failure's text, but no stream. A status that is not a success is a `ProviderError`
+ * of `httpFailure`'s, a body over `maxBytes` (16 MiB unless stated) or one that is no JSON is an `invalid-response`, and a
+ * request or a read that is lost is `aborted` or `network`, never with the runtime's own text.
+ */
+export async function exchangeJson(options: ExchangeOptions): Promise<unknown> {
+  const response = await send(options, options.method)
+  if (!response.ok) throw httpFailure(options, response, await readErrorText(response))
+  return readWhole<unknown>(options, response, options.maxBytes)
 }
 
 /** The media type of a content type header, as a reader compares it: the text before any `;`, trimmed and in lower case. */
