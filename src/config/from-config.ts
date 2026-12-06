@@ -70,7 +70,7 @@ function fromObject(name: string, snapshot: Provider): { readonly provider?: Pro
 }
 
 /** Each provider of a resolved config as a `Provider`, by name, or every issue of the providers that cannot be built. `env` is what a `claude-code` provider's CLI inherits. */
-function buildProviders(providers: ResolvedConfig['providers'], env: Env): ReadonlyMap<string, Provider> {
+export function buildProviders(providers: ResolvedConfig['providers'], env: Env): ReadonlyMap<string, Provider> {
   const built = new Map<string, Provider>()
   const issues: ConfigIssue[] = []
   for (const [name, entry] of Object.entries(providers)) {

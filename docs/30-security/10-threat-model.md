@@ -256,6 +256,16 @@ A request the byte bound refuses may be counted by the provider's server, where 
 - **The byte bound is its fallback, and nothing fails open.** A count that fails, is no whole number of tokens or does not fit is the byte bound's `too-large` refusal, with a code word for the failure and never a word of the server's. A review's stop during a count is the stop, never a gap.
 - **What remains.** A server that lies about its own count already controls the review: it reads the whole request and writes the reply, so a low count gains it nothing it did not hold. Anthropic's count is an estimate, and the chat template's reserve is kept as the margin for it.
 
+### `quorum check`
+
+`quorum check` sends each provider of a config a few requests, and it is bounded as the other channels are:
+
+- **Fixed text only.** Every request is one of three texts written in the code, with the system text: no diff, finding, document, setting or file of a repository goes in it, and it reads no repository. A test reads each body the server received.
+- **Its own origin and its own auth.** A request, the read of the window and the count go to the provider's own origin with the provider's own headers and key, follow no redirect, and the check's own requests are never retried; the config's warnings, such as a key sent over plain http, are written first.
+- **At most four chat requests, and a cap.** Each provider gets four chat requests at most, one count and one read. The cap of 20000 tokens bounds what the check sends: each request's reservation is checked against it before the request is sent. A reply is bounded by its deadline, the provider's `timeoutMs` or five minutes, not by the cap, so a server that ignores the reply limit can return a long reply until that deadline. The count and the read each run under 10 seconds.
+- **Code words only.** What a request showed is a code word or a number (`http 404`, `network`, a count of tokens), never a word of a reply, an error or a server, and each line goes through the inert writer, so a server cannot put text in a log through it.
+- **Settings are printed, never written.** The fragment goes to stdout, holds only a setting a request confirmed, and no file is written: whoever pastes it into a config reads it first.
+
 ### The size guard
 
 A model that reads less than the whole diff can miss what an attacker put in the part it did not read, and quorum cannot see what a model read. So it bounds what it sends, and refuses what may not fit:

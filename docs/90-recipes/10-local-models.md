@@ -105,6 +105,10 @@ The `llamacpp` preset points at `http://127.0.0.1:9931/v1`, where `llama-server`
 - **Leave `--context-shift` off**, its default (`LLAMA_ARG_CONTEXT_SHIFT` sets it too). On, a reply that fills its slot makes llama-server drop the start of the prompt and keep writing, and the reply still ends as an ordinary stop, so nothing shows that the model lost part of the diff. Every adapter already sends a reply limit, which the guard keeps room for: the request's reply budget, a quarter of the window at most, or 16000 tokens for a request that carries none, and never more than `maxTokens` when that is set ([The reply's limit](../20-using/30-providers.md#the-replys-limit)). Set `maxTokens` to at most the room the model's slot leaves, so the reply stops before the slot is full.
 - **`--api-key`, `LLAMA_API_KEY` or `--api-key-file` sets the key**, which the server reads from `Authorization` or `X-Api-Key`. Quorum sends `Authorization: Bearer <key>`. `llama-server` listens on the loopback by default.
 
+## Checking a server first
+
+`quorum check` tests each provider a profile uses with a few small requests of fixed text before a review spends on it, and prints the settings it confirmed as YAML to paste into the config: `structuredOutput: prompt` for a server that refuses the JSON mode, `thinking: off` for a model that reasons past its reply, and `contextTokens` for a window the server loaded below the one stated. It also says whether the server holds a reply limit, reports its window and slots, and counts a request as the byte bound does. Run it once after starting a server and after changing a model: [quorum check](../20-using/10-cli.md#quorum-check).
+
 ## How many calls at once
 
 A local server sends no rate-limit headers, so the lane of its provider stays at its start and never grows ([Lanes](../20-using/30-providers.md#lanes)). What the server takes at once is its own setting. quorum reads it from a llama.cpp or LM Studio server; for Ollama, which has no endpoint for it, you set `concurrency` to it:
