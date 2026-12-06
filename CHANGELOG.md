@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.19.0](https://github.com/this-is-tobi/quorum/compare/v0.18.0...v0.19.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* a provider of protocol openai-compatible with no preset whose server answers as Ollama is refused with exit 2. Use preset: ollama, with the server's base URL and no /v1, or set loadedWindow: off on that provider once OLLAMA_CONTEXT_LENGTH is at least contextTokens.
+* a review reads the window a llama.cpp, vLLM, LM Studio or Ollama server loaded, so a server that loaded less than contextTokens can now refuse a profile with exit 2 before any call where an earlier release sent requests past it. Load the model with a larger window, or set loadedWindow: off to count contextTokens alone.
+
+### Features
+
+* add loadedWindow, and have each local preset's provider state its window read ([5f161e0](https://github.com/this-is-tobi/quorum/commit/5f161e0661a4bdd157ecec953f6993ddd231e59d))
+* add quorum check, which tests each provider and prints the settings that fix it ([0b0b94b](https://github.com/this-is-tobi/quorum/commit/0b0b94b7850e2e57c2498892efde3793233592bb))
+* add the core of quorum check: a few fixed requests per provider, and what they show ([d6e8d2b](https://github.com/this-is-tobi/quorum/commit/d6e8d2b33e2de188c2107ad3d844f8abf24b95ac))
+* add tokenCount to choose between the byte bound and the server's own count ([03c2592](https://github.com/this-is-tobi/quorum/commit/03c25924f9da2a2b11c220142630c7f62fe04cc1))
+* ask a llama.cpp, vLLM, Anthropic or Gemini server to count a request the bytes refuse ([f9a6a4b](https://github.com/this-is-tobi/quorum/commit/f9a6a4b896206ad7c8d5ad728644bbdb4b32270f))
+* count the lesser of contextTokens and the window the server loaded in each review ([e8147d7](https://github.com/this-is-tobi/quorum/commit/e8147d763dae6e7bab844d7dcf0ea578566af284))
+* read the window and slots a local server reports through its own API ([356d2a6](https://github.com/this-is-tobi/quorum/commit/356d2a66b39a0d54ef17b8e64b0afc8670e9021f))
+* send a hunk the byte room cannot hold alone to a counting provider, and show the move ([869afbc](https://github.com/this-is-tobi/quorum/commit/869afbc96444d853500631bddbb5cc33530c48c1))
+* take a server's slots from its read, and say what its provider's lane holds ([52b2116](https://github.com/this-is-tobi/quorum/commit/52b2116d4f77d9acd6c75c19bb009cf068dc1912))
+
+
+### Bug Fixes
+
+* refuse an OpenAI-compatible provider whose server answers as Ollama, before any call ([13be74b](https://github.com/this-is-tobi/quorum/commit/13be74bddf045ab767d39d8f06623b1aaa733c35))
+
+
+### Dependencies
+
+* **deps:** update gcr.io/distroless/cc-debian13:nonroot docker digest to 46bae19 ([f096e16](https://github.com/this-is-tobi/quorum/commit/f096e16b6ef3b5b2042c7f575dc71f505f52b36b))
+
 ## [0.18.0](https://github.com/this-is-tobi/quorum/compare/v0.17.0...v0.18.0) (2026-12-01)
 
 
