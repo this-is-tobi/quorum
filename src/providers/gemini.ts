@@ -5,10 +5,10 @@ import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } fr
 import { endpointUrl, postStream, replyOf, snippet } from './http.ts'
 import type { ErrorHints, PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, bodyKeyForm, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues } from './options.ts'
+import { adaptsOf, attemptFacts, bodyKeyForm, isRecord, mergeBody, prepareHttp, requestSettings, spellingIssues, streamFacts, thinkingIssues, unreadServerIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { endedEarly, joinedText, MAX_MODEL_TEXT, readAnswer, replyFailure, tokenUsage } from './reply.ts'
-import { checkFits, contextBudget, replyBudgetOf, roomTokens, statedReply, worstCaseTokens } from './size.ts'
+import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
 import type { ContextBudget } from './size.ts'
 import { answerTooLong, listField, malformedStream, MAX_ANSWER_CHARS, objectField, objectValue, streamedTokens, streamEnded, textField } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -408,7 +408,7 @@ export async function assembleGemini(items: AsyncIterable<StreamItem>, providerI
  * the request's reply budget at most `maxTokens`, else `maxTokens`, else 16000 (`replyBudgetOf`), as
  * `generationConfig.maxOutputTokens`, so the server bounds a reply's length. It states its worst case from the
  * count its size guard keeps: the text it sends, the template reserve and that budget, and the room its guard
- * leaves from the same count: `contextTokens` less those three. It also states its window, its `maxTokens` when
+ * leaves from the same count: `contextTokens`, or the lower window a request carries (`requestBudget`), less those three. It also states its window, its `maxTokens` when
  * set, and its thinking: the option's level, else `default`, which it sends as `thinkingConfig.thinkingLevel`. Unless
  * the options set `thinking`, or `extraBody` sets `thinkingConfig`, it states that the core may lower thinking to `low`,
  * and honours the request's `thinking`; unless the options set `structuredOutput`, or `extraBody` sets the mode, it
@@ -438,6 +438,7 @@ export function gemini(options: GeminiOptions): Provider {
         ]
       : []),
     ...generationConfigIssues(id, options.extraBody),
+    ...unreadServerIssues(id, options.server),
     ...thinkingIssues(id, thinking, options.extraBody, THINKING),
   ]
   if (!MODEL_ID.test(modelId)) issues.push({ path: `${id}.model`, message: 'must be a Gemini model id, such as gemini-3.8-flash' })
@@ -445,7 +446,7 @@ export function gemini(options: GeminiOptions): Provider {
   const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, `/v1beta/models/${modelId}:${WHOLE_METHOD}`, issues)
   // The stream's URL is the same with its method and `alt=sse`, written after the options' own query, which holds no `alt`.
   const streamUrl = endpointUrl(options.baseUrl, `/v1beta/models/${modelId}:${STREAM_METHOD}`, { ...query, alt: 'sse' })
-  const budgetOf = (request: CompletionRequest): ContextBudget => contextBudget(contextTokens, replyBudgetOf(request, maxTokens))
+  const budgetOf = (request: CompletionRequest): ContextBudget => requestBudget(contextTokens, maxTokens, request)
   const adapting = adaptsOf(options, {
     level: 'low',
     control: THINKING,

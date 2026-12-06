@@ -324,6 +324,24 @@ A preset is a row of data for a vendor's or a server's endpoint: the protocol it
 - **`ollama-cloud`** is Ollama's cloud, `https://ollama.com`, reached through the same native `/api/chat` as a local server, with a key.
 - **`azure-openai` has no base URL**: set your resource's v1 endpoint, `https://<resource>.openai.azure.com/openai/v1`, and name your deployment as the model. Without a base URL it is a configuration error.
 
+### The window a server loaded
+
+A local server serves the window it was started with, which can be less than the `contextTokens` a provider states. With `loadedWindow` unset or `auto`, a provider whose preset or protocol names a server that reports its window states a read of it, and a review makes that read once per provider before its first request. The review then counts the lesser of the window the server reports and `contextTokens`; a read only lowers, and a window above `contextTokens` changes nothing. [The window the server loaded](./20-configuration.md#the-window-the-server-loaded) says what a person sees.
+
+| Provider | The read | What is kept |
+| --- | --- | --- |
+| `llamacpp` preset | `GET <root>/props?model=<model>` | `default_generation_settings.n_ctx` as the window, where `0` is a router with no instance loaded; `total_slots` as the slots |
+| `vllm` preset | `GET <baseUrl>/models` | The `max_model_len` of the entry whose `id` is the model; no entry is not loaded |
+| `lmstudio` preset | `GET <root>/api/v1/models` | The least `config.context_length` among the loaded instances of the model; `config.parallel` as the slots when exactly one instance matches |
+| `ollama` preset, or the `ollama` protocol with no preset | `POST <baseUrl>/api/show`, with the model's id alone | The trained context length, `<architecture>.context_length` in `model_info`, which is the most Ollama loads for the `num_ctx` quorum sends |
+| `ollama-cloud`, every hosted preset, `anthropic`, `gemini`, `claude-code`, and a provider object that states none | None | None |
+
+- **The root** is the base URL less its trailing slashes and then one trailing `/v1` segment, so `http://127.0.0.1:8080/v1/` reads under `http://127.0.0.1:8080`. `vllm` reads under its base URL, since its models list sits there.
+- **The read goes to the provider's own origin** with its own `headers`, key and `query`, follows no redirect and carries nothing of the review: a GET with no body, or Ollama's show with the model's id, which every request carries. The reply is capped at 1 MiB and read as numbers only: a word of the server's never reaches a line.
+- **A failed read keeps `contextTokens`.** A server that is down, slow, refuses the read, answers something else or has no model loaded leaves the window as stated, and the review says so by a code word and a status, never by the server's text.
+- **Never by probing.** A preset names the server, because an answer that looks like llama.cpp's proves nothing through a gateway: `ollama-cloud` reads nothing, since a hosted server's show is not the generating runner's.
+- **`loadedWindow: off`** states no read: nothing is read, and `contextTokens` is the window.
+
 ### The model ids a preset refuses
 
 A model id can bring tools of its own, which no body check sees. A preset lists the ids of its vendor that run a tool on the server by themselves, as patterns where `*` stands for any text, possibly empty, and every other character for itself. A provider built from the preset refuses a model that a pattern matches whole, in any letter case: `<id>.model: runs tools on the server by itself, which quorum never allows`. The patterns also apply to a provider whose base URL has a preset's origin (its scheme, host and port), whether or not it names a preset: a provider with only a protocol, pointed at Groq's endpoint, is held to Groq's patterns, and so is one built from another preset and pointed there. The host is read in lower case, a default port is dropped and so is one trailing dot, so `HTTPS://API.GROQ.COM:443/v9` and `https://api.groq.com./openai/v1` have Groq's origin; another port is another origin.
@@ -340,7 +358,7 @@ The other presets know no such id: on `azure-openai` the model is a deployment n
 
 ### Presets as data
 
-`presets` is exported read-only: the table, each row, its `auth` and its `toolModels` are frozen, so a change throws a `TypeError` in strict-mode code, as every ES module is; elsewhere the write is ignored, and the values never change either way, so no program can alter the defaults another provider reads. A row has the fields `protocol`, `baseUrl`, `auth`, `apiKeyEnv`, `structuredOutput`, `temperature`, `maxTokensField` and `toolModels`, and `apiKeyEnv` is the "Key variable" column. `Preset` types a row, `PresetName` names one and `Protocol` names the four wire protocols. `fromConfig` builds each provider a config defines from its preset or its protocol, through the checks below and the model-id refusals: [`loadConfig` and `fromConfig`](../95-reference/30-library-api.md#loadconfig-and-fromconfig). The CLI builds its providers through `fromConfig`, so its refusals are the same. A program that passes a preset's values to an adapter itself gets only the adapter's checks. Those already refuse, in every adapter, the body fields that offer a tool; the reply check of `openaiCompatible` is the one that covers a tool a model id brings, [`openaiCompatible`](#openaicompatible), and it has limits. It runs after the server ran the tool: it keeps a review from being built on the tool's output, but what the tool sent has already left, and a search query can quote the diff. Groq reports `executed_tools` whatever the model does, while a `url_citation` appears only when the reply cites a source, so a search model that cites nothing can pass. So choose a model that runs no tool.
+`presets` is exported read-only: the table, each row, its `auth` and its `toolModels` are frozen, so a change throws a `TypeError` in strict-mode code, as every ES module is; elsewhere the write is ignored, and the values never change either way, so no program can alter the defaults another provider reads. A row has the fields `protocol`, `baseUrl`, `auth`, `apiKeyEnv`, `structuredOutput`, `temperature`, `maxTokensField`, `server` and `toolModels`, and `apiKeyEnv` is the "Key variable" column. `Preset` types a row, `PresetName` names one and `Protocol` names the four wire protocols. `fromConfig` builds each provider a config defines from its preset or its protocol, through the checks below and the model-id refusals: [`loadConfig` and `fromConfig`](../95-reference/30-library-api.md#loadconfig-and-fromconfig). The CLI builds its providers through `fromConfig`, so its refusals are the same. A program that passes a preset's values to an adapter itself gets only the adapter's checks. Those already refuse, in every adapter, the body fields that offer a tool; the reply check of `openaiCompatible` is the one that covers a tool a model id brings, [`openaiCompatible`](#openaicompatible), and it has limits. It runs after the server ran the tool: it keeps a review from being built on the tool's output, but what the tool sent has already left, and a search query can quote the diff. Groq reports `executed_tools` whatever the model does, while a `url_citation` appears only when the reply cites a source, so a search model that cites nothing can pass. So choose a model that runs no tool.
 
 A provider built from a preset or a protocol is checked first for the problems below, then with its adapter's own checks, [Configuration errors](#configuration-errors), and every problem comes in one `ConfigError`, these first. While the protocol, the base URL or the model is unusable, these come alone. The builder reads a spec's fields once each, and only its own: a field that only a prototype holds, such as one planted on `Object.prototype`, is unset, and a getter is called once, so the checks and the adapter see the same value. The `auth` object goes to the adapter as a copy of its own fields too. That is the builder's own read: the schema that checks a config before the builder has a limit of its own, [`loadConfig` and `fromConfig`](../95-reference/30-library-api.md#loadconfig-and-fromconfig). No message repeats a value:
 
@@ -381,6 +399,8 @@ These are the options of the four HTTP adapters. `claudeCode` takes `id`, `model
 | `timeoutMs` | `number` | [Derived from the reply budget](#the-deadline-of-an-attempt) | The deadline of one attempt, in milliseconds, from 1000 to 86400000: [The deadline of an attempt](#the-deadline-of-an-attempt) |
 | `stallTimeoutMs` | `number` | Learned | How long a streamed attempt may show no progress, in milliseconds, from 1000 to 86400000: [The stall window](#the-stall-window) |
 | `retries` | `number` | `2` | How many times a call that failed in passing is tried again, from 0 to 5: [What is retried](#what-is-retried) |
+| `loadedWindow` | `'auto' \| 'off'` | `'auto'` | Whether a review reads the window the provider's server loaded and counts the lesser of it and `contextTokens`, where the preset or the protocol names a server that reports one; `off` keeps `contextTokens` alone and reads nothing: [The window a server loaded](#the-window-a-server-loaded) |
+| `server` | `'llamacpp' \| 'vllm' \| 'lmstudio' \| 'ollama'` | The builder's | The server whose own API a read of the loaded window goes to. The builder sets it from the preset, or from the `ollama` protocol with no preset, and no spec sets it; an adapter refuses a server it does not read: `<id>.server: must be llamacpp, vllm or lmstudio` (`openaiCompatible`), `must be ollama` (`ollama`) |
 | `systemPrompt` | `'native' \| 'inline'` | `'native'` | `native` sends the system text in the protocol's own place; `inline` puts it at the head of the first user message, joined by a blank line, for a chat template that rejects a system role |
 | `structuredOutput` | `'prompt' \| 'json' \| 'schema'` | The adapter's | How the reply's shape reaches the endpoint: [Structured output](#structured-output) |
 | `thinking` | `'low' \| 'off'` | The server's own | How much the model thinks, sent as the protocol's own control: [Thinking](#thinking) |
@@ -388,7 +408,7 @@ These are the options of the four HTTP adapters. `claudeCode` takes `id`, `model
 
 `systemPrompt: 'inline'` sends the instructions in the same user message as the fenced data, so they lose the role that sets them apart from it: a weaker separation than the one [Prompts](./60-prompts.md#the-layout-of-a-request) describes. When the conversation does not start with a user message, `inline` sends the system text as a user message of its own.
 
-`HttpProviderOptions` types every option here. `OpenAICompatibleOptions` adds `maxTokensField`, and `AnthropicOptions`, `GeminiOptions` and `OllamaOptions` are `HttpProviderOptions` as it is.
+`HttpProviderOptions` types every option here, `loadedWindow` and `server` included. `OpenAICompatibleOptions` adds `maxTokensField`, and `AnthropicOptions`, `GeminiOptions` and `OllamaOptions` are `HttpProviderOptions` as it is.
 
 ### The key header
 
@@ -481,7 +501,9 @@ The core counts a request's text with the same bound, so the worst case a provid
 
 The room a provider states is this bound read the other way, `contextTokens − (text + 512 + reply)`, with the request's own reply budget, from the same count, so the two never drift: [What a provider states](#what-a-provider-states).
 
-A request over the bound is not sent. The call fails with a `ProviderError` of kind `too-large`, which is not retryable, and its message holds the provider id and numbers only, never the text or the URL: `<id>: may need <n> tokens, more than contextTokens (<c>): <t> for its text at one token per byte, 512 for the chat template and <r> for the reply`. The review records it as a gap: [`ProviderError`](#providererror).
+A request may carry a lower window than `contextTokens`: the core sets it when a read found that the server loaded less ([The window a server loaded](#the-window-a-server-loaded)). Every HTTP adapter then counts the lesser of the two, which it takes only when it is a whole number from 1 to less than `contextTokens`, so a request lowers the window and never raises it. The guard, the room, the worst case and the reading of a reply that a full window ended all use it, and `ollama` sends it as `options.num_ctx`.
+
+A request over the bound is not sent. The call fails with a `ProviderError` of kind `too-large`, which is not retryable, and its message holds the provider id and numbers only, never the text or the URL: `<id>: may need <n> tokens, more than contextTokens (<c>): <t> for its text at one token per byte, 512 for the chat template and <r> for the reply`, which names `the server's loaded window (<c>)` in place of `contextTokens (<c>)` for a request that carries a lower one. The review records it as a gap: [`ProviderError`](#providererror).
 
 A provider with no `contextTokens` is refused when the adapter is called, before any request, whether or not a profile uses it: `<id>.contextTokens: is required: the model's context window in tokens, which quorum checks every request against`. No adapter is exempt, the hosted APIs that refuse an oversized prompt themselves included: that refusal is a `research-failed` gap, exit `4`, or exit `3` when no research request of any profile answered, and on a vote it is a failed vote with no `request-too-large` gap, which only a refusal quorum makes itself records. The CLI's resolution names where to set one instead: [Configuration](./20-configuration.md#the-context-size).
 
@@ -592,6 +614,8 @@ Each adapter checks its options when it is called, before any request, and throw
 | `<id>.timeoutMs` | `must be a whole number of milliseconds from 1000 to 86400000` |
 | `<id>.retries` | `must be a whole number from 0 to 5` |
 | `<id>.stallTimeoutMs` | `must be a whole number of milliseconds from 1000 to 86400000` |
+| `<id>.loadedWindow` | `must be auto or off` |
+| `<id>.server` | `must be llamacpp, vllm or lmstudio` (`openai-compatible`) or `must be ollama` (`ollama`) |
 | `<id>.maxTokensField` | `must be max_tokens or max_completion_tokens` |
 | `<id>.query.<name>` | `would carry a key in the URL: set apiKey instead` |
 | `<id>.query.alt` | `is set by the adapter and cannot be replaced` |

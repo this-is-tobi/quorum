@@ -4,7 +4,7 @@ import { ConfigError, isSafeSegment, issuePath } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import { MAX_PATTERNS, patternProblem, TOO_MANY_PATTERNS } from '../core/exclude.ts'
 import { MIN_PART_TOKENS } from '../core/parts.ts'
-import type { Adapts, CompletionRequest, CompletionResponse, JsonSchema, Provider } from '../core/ports.ts'
+import type { Adapts, CompletionRequest, CompletionResponse, Discovery, JsonSchema, Provider } from '../core/ports.ts'
 import { adaptsProblem, MAX_RETRIES, MAX_STATED_TIMEOUT_MS, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS, retriesProblem, slotsProblem, streamsProblem, thinkingProblem, timeoutProblem, tokensProblem } from '../core/ports.ts'
 import { FAIL_ON_LEVELS } from '../core/profile.ts'
 import { ownData } from '../core/facts.ts'
@@ -90,6 +90,7 @@ const providerShape = {
   timeoutMs: z.int().min(MIN_TIMEOUT_MS).max(MAX_TIMEOUT_MS).optional().describe('The deadline of one attempt of a call, in milliseconds; unset, it grows with the reply budget, from 600000 up to a day. On claude-code, Claude Code\'s wait for each attempt\'s response headers, and the whole run\'s deadline is timeoutMs times retries plus one (600000 when unset)'),
   stallTimeoutMs: z.int().min(MIN_TIMEOUT_MS).max(MAX_TIMEOUT_MS).optional().describe('How long a streamed attempt may show no progress before it fails as a timeout, in milliseconds; unset, it is learned from the provider\'s own streams in the review: 600000 until one answered, then three times its longest silence, at least 300000'),
   retries: z.int().min(0).max(MAX_RETRIES).optional().describe('How many times a call that failed in passing is tried again; 2 when unset'),
+  loadedWindow: z.enum(['auto', 'off']).optional().describe('Whether a review reads the window the provider\'s server loaded, where its preset or protocol names a server that reports one, and counts the lesser of it and contextTokens: auto, the default, or off, which keeps contextTokens alone'),
   args: z.array(z.string()).optional().describe('On claude-code, extra claude flags, each with its value: --effort, --fallback-model, --max-budget-usd, or --betas with auth api-key'),
 }
 
@@ -331,8 +332,19 @@ export function statedRoom(provider: unknown): Provider['room'] {
     : undefined
 }
 
-/** A provider object as a snapshot: its fields as plain data, frozen, with no prototype. A `worstCase` or a `room` it states is kept as a field, and one it does not state leaves no field. */
-function snapshot({ worstCase, room, ...fields }: { readonly id?: string, readonly model: unknown, readonly complete: Provider['complete'], readonly worstCase?: Provider['worstCase'], readonly room?: Provider['room'] } & StatedFacts): Provider {
+/**
+ * The `discover` a provider states, as own data: a function, else undefined, as `statedRoom` reads the room. It is no fact of
+ * `FACTS` either, so the fingerprint and the printed config never see it.
+ */
+export function statedDiscover(provider: unknown): Provider['discover'] {
+  const discover = ownData(provider, 'discover')
+  return typeof discover === 'function'
+    ? discover as Provider['discover']
+    : undefined
+}
+
+/** A provider object as a snapshot: its fields as plain data, frozen, with no prototype. A `worstCase`, a `room` or a `discover` it states is kept as a field, and one it does not state leaves no field. */
+function snapshot({ worstCase, room, discover, ...fields }: { readonly id?: string, readonly model: unknown, readonly complete: Provider['complete'], readonly worstCase?: Provider['worstCase'], readonly room?: Provider['room'], readonly discover?: Provider['discover'] } & StatedFacts): Provider {
   const made = Object.freeze(withoutPrototype<Provider>(Object.entries({
     ...fields,
     ...worstCase === undefined
@@ -341,6 +353,9 @@ function snapshot({ worstCase, room, ...fields }: { readonly id?: string, readon
     ...room === undefined
       ? {}
       : { room },
+    ...discover === undefined
+      ? {}
+      : { discover },
   })))
   SNAPSHOTS.add(made)
   return made
@@ -355,7 +370,8 @@ function snapshot({ worstCase, room, ...fields }: { readonly id?: string, readon
  * for them; the snapshot keeps each that is in range, and a value out of range is an issue at its field. The `worstCase` it states is read
  * as own data too and kept as a function that calls it on the object, so the review's token cap counts
  * what the object says one call may cost; a value that is no function is an issue at its field. So is the
- * `room` it states, which the review reads to know how much one request of the object may hold.
+ * `room` it states, which the review reads to know how much one request of the object may hold, and the `discover` it states,
+ * which the review runs to read the window its server loaded.
  */
 const providerObject = z.custom<Provider>(value => typeof value === 'object' && value !== null).transform((object, ctx) => {
   const { model, complete } = object
@@ -366,6 +382,7 @@ const providerObject = z.custom<Provider>(value => typeof value === 'object' && 
   const { stated, problems } = statedFacts(object)
   const worstCase = ownData(object, 'worstCase')
   const room = ownData(object, 'room')
+  const discover = ownData(object, 'discover')
   const issues = [
     ...problems,
     ...worstCase === undefined || typeof worstCase === 'function'
@@ -377,6 +394,11 @@ const providerObject = z.custom<Provider>(value => typeof value === 'object' && 
       ? []
       : [
           { field: 'room', message: 'must be a function' },
+        ],
+    ...discover === undefined || typeof discover === 'function'
+      ? []
+      : [
+          { field: 'discover', message: 'must be a function' },
         ],
   ]
   // `continue` keeps the union from setting this form aside as aborted: the object took its shape, so its issues are the ones reported.
@@ -404,13 +426,18 @@ const providerObject = z.custom<Provider>(value => typeof value === 'object' && 
           room: (request: CompletionRequest) => Reflect.apply(room, object, [request]) as number,
         }
       : {},
+    ...typeof discover === 'function'
+      ? {
+          discover: (signal: AbortSignal) => Reflect.apply(discover, object, [signal]) as Promise<Discovery>,
+        }
+      : {},
   })
 })
 
 /**
  * `entry` named `id`, the config's key for it, when it is a snapshot the schema made of a provider object: a
- * copy that holds `id` as well, built from the snapshot's own data, the facts and the `worstCase` and the
- * `room` it states included. Anything else is returned as it is.
+ * copy that holds `id` as well, built from the snapshot's own data, the facts and the `worstCase`, the
+ * `room` and the `discover` it states included. Anything else is returned as it is.
  */
 export function nameSnapshot(id: string, entry: unknown): unknown {
   if (typeof entry !== 'object' || entry === null || !SNAPSHOTS.has(entry)) return entry
@@ -422,6 +449,7 @@ export function nameSnapshot(id: string, entry: unknown): unknown {
     ...statedFacts(entry).stated,
     worstCase: statedWorstCase(entry),
     room: statedRoom(entry),
+    discover: statedDiscover(entry),
   })
 }
 

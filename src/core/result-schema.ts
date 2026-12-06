@@ -694,6 +694,7 @@ const PROVIDER_FIELDS: Readonly<Record<string, z.ZodType>> = {
   timeoutMs: z.number(),
   stallTimeoutMs: z.number(),
   retries: z.number(),
+  loadedWindow: z.enum(['auto', 'off']),
 }
 
 /**

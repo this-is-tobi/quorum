@@ -1239,3 +1239,37 @@ describe('anthropic streams with a field of the wrong type', () => {
     })
   })
 })
+
+describe('anthropic and the window a request carries', () => {
+  const base: AnthropicOptions = {
+    id: 'claude',
+    baseUrl: 'https://api.anthropic.com',
+    model: 'claude-opus-5-5',
+    contextTokens: 32768,
+    maxTokens: 100,
+  }
+
+  it('honours a request\'s lower window, and states no read', async () => {
+    const provider = anthropic({ ...base, loadedWindow: 'auto' })
+    const plain = anthropic({ ...base, contextTokens: 8192 })
+    const lowered = { ...request, window: 8192 }
+    expect(provider.room?.(lowered)).toBe(plain.room?.(request))
+    expect(provider.worstCase?.(lowered)).toBe(plain.worstCase?.(request))
+    expect(provider.room?.({ ...request, window: 65536 })).toBe(provider.room?.(request))
+    expect(provider).not.toHaveProperty('discover')
+    expect(anthropic({ ...base, loadedWindow: 'off' })).not.toHaveProperty('discover')
+
+    stubFetch(message)
+    await expect(provider.complete({ ...request, window: 600 })).rejects.toMatchObject({
+      kind: 'too-large',
+      message: expect.stringContaining('more than the server\'s loaded window (600)'),
+    })
+  })
+
+  it.each(['llamacpp', 'ollama'] as const)('refuses a server option, %s, which it does not read, before any request', (server) => {
+    expect(() => anthropic({ ...base, server })).toThrow(new ConfigError([
+      { path: 'claude.server', message: 'must be left out: quorum reads no server of this protocol' },
+    ]))
+    expect(anthropic({ ...base, loadedWindow: 'off' })).not.toHaveProperty('discover')
+  })
+})

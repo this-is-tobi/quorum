@@ -2874,7 +2874,10 @@ describe('settingsSchema', () => {
       timeoutMs: 60_000,
       stallTimeoutMs: 120_000,
       retries: 2,
+      loadedWindow: 'off',
     }))).toBe(true)
+    expect(accepts(provider({ loadedWindow: 'auto' }))).toBe(true)
+    expect(accepts(provider({ loadedWindow: 'sometimes' }))).toBe(false)
     expect(accepts(provider({ auth: 'bearer' }))).toBe(true)
     expect(accepts(forged({
       providers: {

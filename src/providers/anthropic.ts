@@ -4,10 +4,10 @@ import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } fr
 import { postStream, replyOf, snippet, vendorExhausted } from './http.ts'
 import type { PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues } from './options.ts'
+import { adaptsOf, attemptFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues, unreadServerIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { endedEarly, joinedText, MAX_MODEL_TEXT, readAnswer, replyFailure, tokenUsage } from './reply.ts'
-import { checkFits, contextBudget, replyBudgetOf, roomTokens, statedReply, worstCaseTokens } from './size.ts'
+import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
 import type { ContextBudget } from './size.ts'
 import { answerTooLong, MAX_ANSWER_CHARS, objectField, objectValue, streamedTokens, streamEnded, textField } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -326,8 +326,8 @@ function outputConfig(structuredOutput: StructuredOutput, thinking: Thinking | u
  * a request that may not fit `contextTokens`. It always sends a token limit, since the Messages API
  * requires one: the request's reply budget at most `maxTokens`, else `maxTokens`, else 16000
  * (`replyBudgetOf`). It states its worst case from the count its size guard keeps: the text it sends, the
- * template reserve and that budget, and the room its guard leaves from the same count: `contextTokens` less
- * those three. It also states its window, its `maxTokens` when set, and its thinking: `low` when the option sets it,
+ * template reserve and that budget, and the room its guard leaves from the same count: `contextTokens`, or the lower
+ * window a request carries (`requestBudget`), less those three. It also states its window, its `maxTokens` when set, and its thinking: `low` when the option sets it,
  * which it sends as `output_config.effort`, else `default`; `off` is refused. Unless the options set `thinking`, or
  * `extraBody` sets `output_config.effort`, it states that the core may lower thinking to `low`, and honours the
  * request's `thinking`. Its structured output is `prompt` by default, which never moves, so it states no `prompt`.
@@ -342,10 +342,13 @@ function outputConfig(structuredOutput: StructuredOutput, thinking: Thinking | u
  */
 export function anthropic(options: AnthropicOptions): Provider {
   const { id, model, auth = 'bearer' as Auth, temperature, maxTokens, contextTokens, systemPrompt = 'native', structuredOutput = 'prompt', thinking, retries = DEFAULT_RETRIES, stream: streamOption } = options
-  const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/v1/messages', thinkingIssues(id, thinking, options.extraBody, THINKING))
+  const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/v1/messages', [
+    ...unreadServerIssues(id, options.server),
+    ...thinkingIssues(id, thinking, options.extraBody, THINKING),
+  ])
   // The version goes last, so no header can replace it.
   const sent = { ...headers, 'anthropic-version': ANTHROPIC_VERSION }
-  const budgetOf = (request: CompletionRequest): ContextBudget => contextBudget(contextTokens, replyBudgetOf(request, maxTokens))
+  const budgetOf = (request: CompletionRequest): ContextBudget => requestBudget(contextTokens, maxTokens, request)
   const adapting = adaptsOf(options, { level: 'low', control: THINKING, streams: true })
 
   return {

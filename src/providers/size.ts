@@ -11,6 +11,8 @@ export interface ContextBudget {
   readonly replyTokens: number
   /** The reserve for what the server or CLI adds around the messages; `TEMPLATE_TOKENS` when absent. */
   readonly templateTokens?: number
+  /** Set when `contextTokens` is the window the server loaded, which a request lowered below the adapter's own: the guard's refusal names it so. */
+  readonly loaded?: true
 }
 
 /**
@@ -20,6 +22,31 @@ export interface ContextBudget {
  */
 export function contextBudget(contextTokens: number, replyTokens: number, templateTokens = TEMPLATE_TOKENS): ContextBudget {
   return { contextTokens, replyTokens, templateTokens }
+}
+
+/**
+ * The window an adapter counts a request against: the request's `window` when it is a whole number from 1 to less than
+ * `contextTokens`, else `contextTokens`. A request lowers an adapter's window and never raises it, and a value that is
+ * no whole number of tokens (0, a fraction, text) is ignored.
+ */
+export function windowOf(contextTokens: number, window: unknown): number {
+  return typeof window === 'number' && Number.isSafeInteger(window) && window >= 1 && window < contextTokens
+    ? window
+    : contextTokens
+}
+
+/**
+ * The budget of `request` for an HTTP adapter: its reply budget (`replyBudgetOf`) against the lesser of
+ * `contextTokens` and the window the request carries (`windowOf`), with `loaded` set when the request lowered it.
+ */
+export function requestBudget(contextTokens: number, maxTokens: number | undefined, request: CompletionRequest): ContextBudget {
+  const window = windowOf(contextTokens, request.window)
+  return {
+    ...contextBudget(window, replyBudgetOf(request, maxTokens)),
+    ...window < contextTokens
+      ? { loaded: true as const }
+      : {},
+  }
 }
 
 /**
@@ -112,6 +139,8 @@ export function checkFits(providerId: string, shaped: ShapedMessages, output: Co
   throw new ProviderError({
     providerId,
     kind: 'too-large',
-    message: `may need ${need} tokens, more than contextTokens (${budget.contextTokens}): ${text} for its text at one token per byte, ${template} for the chat template and ${budget.replyTokens} for the reply`,
+    message: `may need ${need} tokens, more than ${budget.loaded === true
+      ? 'the server\'s loaded window'
+      : 'contextTokens'} (${budget.contextTokens}): ${text} for its text at one token per byte, ${template} for the chat template and ${budget.replyTokens} for the reply`,
   })
 }

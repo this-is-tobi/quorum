@@ -3,10 +3,10 @@ import type { CompletionRequest, CompletionResponse, Provider, StreamSignal } fr
 import { postStream, replyOf, snippet } from './http.ts'
 import type { PostStreamOptions } from './http.ts'
 import { shapeMessages } from './messages.ts'
-import { adaptsOf, attemptFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues } from './options.ts'
+import { adaptsOf, attemptFacts, choiceIssues, discoverFacts, isRecord, mergeBody, prepareHttp, requestSettings, streamFacts, thinkingIssues } from './options.ts'
 import type { AdapterRules, Auth, HttpProviderOptions, StructuredOutput, Thinking, ThinkingControl } from './options.ts'
 import { endedEarly, joinedText, MAX_MODEL_TEXT, readAnswer, replyFailure, STREAMED_REASONING, tokenUsage } from './reply.ts'
-import { checkFits, contextBudget, replyBudgetOf, roomTokens, statedReply, worstCaseTokens } from './size.ts'
+import { checkFits, requestBudget, roomTokens, statedReply, worstCaseTokens } from './size.ts'
 import type { ContextBudget } from './size.ts'
 import { answerTooLong, listField, malformedStream, MAX_ANSWER_CHARS, objectField, objectValue, streamedTokens, streamEnded, textField } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -71,6 +71,8 @@ const THINKING: ThinkingControl = {
   path: ['reasoning_effort'],
 }
 const MAX_TOKENS_FIELDS: ReadonlySet<unknown> = new Set(['max_tokens', 'max_completion_tokens'])
+/** The servers this adapter reads the window of: the presets' that name one. */
+const SERVERS = ['llamacpp', 'vllm', 'lmstudio']
 /** The body field that sets the structured-output mode, which a 400 may name. */
 const FORMAT_FIELDS = ['response_format']
 /** The streaming fields a 400 may name: the options first, so a body that names them is no refusal of streaming itself. */
@@ -432,10 +434,15 @@ export async function assembleOpenAi(items: AsyncIterable<StreamItem>, providerI
  * that names `stream_options` is marked `refused` as `streamOptions`, and one that names `stream`, as `stream`. A server
  * that answers a streamed request whole gives a reply marked `whole`.
  *
+ * It sizes its guard, its room, its worst case and its reading of a window cut-off at the lesser of `contextTokens` and
+ * the window a request carries (`requestBudget`), so a request lowers the window and never raises it. When the options name
+ * a `server` (`llamacpp`, `vllm` or `lmstudio`, which the builder takes from the preset) and `loadedWindow` is not `off`, it states
+ * `discover`, the read of that server's own API for the window it loaded.
+ *
  * @throws ConfigError with every problem of the options, before any request
  */
 export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
-  const { id, model, auth = 'bearer' as Auth, temperature = 0, maxTokens, contextTokens, maxTokensField = 'max_tokens', thinking, systemPrompt = 'native', structuredOutput = 'json', retries = DEFAULT_RETRIES, lowersThinkingTo, stream: streamOption } = options
+  const { id, model, auth = 'bearer' as Auth, temperature = 0, maxTokens, contextTokens, maxTokensField = 'max_tokens', thinking, systemPrompt = 'native', structuredOutput = 'json', retries = DEFAULT_RETRIES, lowersThinkingTo, server, stream: streamOption } = options
   const fieldIssues = [
     ...MAX_TOKENS_FIELDS.has(maxTokensField)
       ? []
@@ -447,12 +454,13 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
       : [
           { path: `${id}.lowersThinkingTo`, message: 'must be off' },
         ],
+    ...choiceIssues(id, 'server', server, SERVERS),
   ]
   const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/chat/completions', [
     ...fieldIssues,
     ...thinkingIssues(id, thinking, options.extraBody, THINKING),
   ])
-  const budgetOf = (request: CompletionRequest): ContextBudget => contextBudget(contextTokens, replyBudgetOf(request, maxTokens))
+  const budgetOf = (request: CompletionRequest): ContextBudget => requestBudget(contextTokens, maxTokens, request)
   const adapting = adaptsOf(options, {
     level: lowersThinkingTo ?? 'low',
     control: THINKING,
@@ -468,6 +476,7 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
     ...streamFacts(streamOption),
     ...statedReply(contextTokens, maxTokens, thinking),
     ...adapting,
+    ...discoverFacts(server, options, { headers, redact }),
     worstCase: request => worstCaseTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     room: request => roomTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     async complete(request) {

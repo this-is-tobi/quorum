@@ -816,3 +816,54 @@ describe('ollama streams with a field of the wrong type', () => {
     })
   })
 })
+
+describe('ollama and the window its server loaded', () => {
+  const base: OllamaOptions = {
+    id: 'local',
+    baseUrl: 'http://127.0.0.1:11434',
+    model: 'local-model',
+    contextTokens: 32768,
+    maxTokens: 900,
+  }
+  const abort = new AbortController().signal
+  const shown = {
+    model_info: { 'general.architecture': 'llama', 'llama.context_length': 8192 },
+  }
+
+  it('sends num_ctx at a request\'s lower window, and contextTokens otherwise', async () => {
+    const fetchMock = stubFetch(chatResponse)
+    const provider = ollama(base)
+    await provider.complete({ ...request, window: 8192 })
+    expect(runtime(sent(fetchMock).body).num_ctx).toBe(8192)
+    await provider.complete(request)
+    expect(runtime(sent(fetchMock, 1).body).num_ctx).toBe(32768)
+    await provider.complete({ ...request, window: 65536 })
+    expect(runtime(sent(fetchMock, 2).body).num_ctx).toBe(32768)
+
+    const plain = ollama({ ...base, contextTokens: 8192 })
+    expect(provider.room?.({ ...request, window: 8192 })).toBe(plain.room?.(request))
+    expect(provider.worstCase?.({ ...request, window: 8192 })).toBe(plain.worstCase?.(request))
+    await expect(ollama({ ...base, contextTokens: 100_000 }).complete({ ...request, window: 600 })).rejects.toMatchObject({
+      kind: 'too-large',
+      message: expect.stringContaining('more than the server\'s loaded window (600)'),
+    })
+  })
+
+  it('states a read for the ollama server only', async () => {
+    const fetchMock = stubFetch(shown)
+    expect(await ollama({ ...base, server: 'ollama', apiKey: 'local-key' }).discover?.(abort)).toEqual({ kind: 'read', window: 8192 })
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:11434/api/show')
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ model: 'local-model' })
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ authorization: 'Bearer local-key' })
+
+    expect(ollama(base)).not.toHaveProperty('discover')
+    expect(ollama({ ...base, server: 'ollama', loadedWindow: 'off' })).not.toHaveProperty('discover')
+    expect(() => ollama({ ...base, server: 'llamacpp' })).toThrow(new ConfigError([
+      { path: 'local.server', message: 'must be ollama' },
+    ]))
+    expect(() => ollama({ ...base, loadedWindow: 'never' as unknown as 'off' })).toThrow(new ConfigError([
+      { path: 'local.loadedWindow', message: 'must be auto or off' },
+    ]))
+  })
+})

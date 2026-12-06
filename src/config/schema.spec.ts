@@ -692,6 +692,13 @@ describe('configFileSchema', () => {
       ],
     ],
     [
+      'loadedWindow',
+      provider({ loadedWindow: 'sometimes' }),
+      [
+        at('providers.p.loadedWindow', 'must be one of auto or off'),
+      ],
+    ],
+    [
       'temperature',
       provider({ temperature: '0' }),
       [
@@ -1980,6 +1987,75 @@ describe('configCodeSchema', () => {
     expect(ran).toBe(false)
   })
 
+  it('keeps a provider object\'s stated discover in its snapshot, calling it on the object, and refuses one that is no function', async () => {
+    const snapshotOf = (object: unknown): Provider => parseConfig(configCodeSchema, {
+      providers: { mine: object },
+    }).providers?.mine as Provider
+    const signal = new AbortController().signal
+    const seen: AbortSignal[] = []
+    const stated = snapshotOf({
+      ...fakeProvider,
+      async discover(this: { model: string }, aborts: AbortSignal) {
+        seen.push(aborts)
+        return { kind: 'read' as const, window: this.model.length + 99 }
+      },
+    })
+    expect(Object.keys(stated)).toEqual(['model', 'complete', 'discover'])
+    expect(await stated.discover?.(signal)).toEqual({ kind: 'read', window: 100 })
+    expect(seen).toEqual([signal])
+    expect(Object.keys(nameSnapshot('mine', stated) as object)).toEqual(['id', 'model', 'complete', 'discover'])
+    expect(issuesOf({
+      providers: {
+        mine: { ...fakeProvider, discover: 5 },
+      },
+    }, configCodeSchema)).toEqual([
+      at('providers.mine.discover', 'must be a function'),
+    ])
+    let ran = false
+    const read = snapshotOf({
+      ...fakeProvider,
+      get discover() {
+        ran = true
+        return async () => ({ kind: 'read' as const })
+      },
+    })
+    expect(Object.keys(read)).toEqual(['model', 'complete'])
+    expect(ran).toBe(false)
+  })
+
+  it('accepts loadedWindow auto or off on a provider, and refuses another value', () => {
+    for (const loadedWindow of ['auto', 'off']) {
+      expect(parseConfig(configFileSchema, {
+        providers: {
+          p: { preset: 'llamacpp', loadedWindow },
+        },
+      })).toEqual({
+        providers: {
+          p: { preset: 'llamacpp', loadedWindow },
+        },
+      })
+      expect(parseConfig(configCodeSchema, {
+        providers: {
+          p: { preset: 'llamacpp', loadedWindow },
+        },
+      }).providers?.p).toEqual({ preset: 'llamacpp', loadedWindow })
+    }
+    for (const loadedWindow of ['on', true, 0, null]) {
+      expect(issuesOf({
+        providers: {
+          p: { loadedWindow },
+        },
+      })).toHaveLength(1)
+    }
+    expect(issuesOf({
+      providers: {
+        p: { loadedWindow: 'on' },
+      },
+    })).toEqual([
+      at('providers.p.loadedWindow', 'must be one of auto or off'),
+    ])
+  })
+
   it('reads a provider object whose stated timeoutMs is refused once, never offering it to the settings form', () => {
     const reads = { model: 0, retries: 0, preset: 0 }
     const object = {
@@ -2278,6 +2354,14 @@ describe('configJsonSchema', () => {
       type: 'string',
       enum: ['off', 'low'],
       description: 'The model\'s thinking: off or low; unset, the server\'s default, which quorum lowers by itself when a reply runs out of room while reasoning',
+    })
+  })
+
+  it('advertises loadedWindow as auto or off, described', () => {
+    expect(node('properties', 'providers', 'additionalProperties', 'properties', 'loadedWindow')).toMatchObject({
+      type: 'string',
+      enum: ['auto', 'off'],
+      description: expect.stringContaining('the lesser of it and contextTokens'),
     })
   })
 

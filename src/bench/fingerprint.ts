@@ -77,8 +77,8 @@ function providerForm(provider: ResolvedProvider): Record<string, unknown> {
 /**
  * The fields of a provider's form that are no part of its identity: how long a call waits, how long a stream may show no
  * progress, how often it is tried again and whether its replies stream, which the provider states as `streams` too, and how many calls
- * its server serves at once, which it states as `slots`, each decides whether a reply arrives, never what it says, so a call stored under
- * one setting is reused under another.
+ * its server serves at once, which it states as `slots`, and whether a review reads the window its server loaded, `loadedWindow`, each decides
+ * whether or how big a request is sent, or whether a reply arrives, never what it says, so a call stored under one setting is reused under another.
  */
 const OUT_OF_IDENTITY = new Set([
   'timeoutMs',
@@ -87,11 +87,12 @@ const OUT_OF_IDENTITY = new Set([
   'stream',
   'streams',
   'slots',
+  'loadedWindow',
 ])
 
 /**
  * A provider's identity, as the saved state keys its entries by: the form `providerForm` gives it, less `timeoutMs`,
- * `stallTimeoutMs`, `retries`, `stream`, `streams` and `slots` (a call stored under one deadline is reused under another; every other field still moves it), as JSON with the keys
+ * `stallTimeoutMs`, `retries`, `stream`, `streams`, `slots` and `loadedWindow` (a call stored under one deadline is reused under another; every other field still moves it), as JSON with the keys
  * of every object sorted, so the same provider written in another order is one. The bench's fingerprint keeps them all.
  * It can hold a secret: only ever hash it.
  */

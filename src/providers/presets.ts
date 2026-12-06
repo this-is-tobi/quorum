@@ -1,4 +1,5 @@
 import type { Auth, StructuredOutput } from './options.ts'
+import type { ServerKind } from './window.ts'
 
 /** The wire protocols of the HTTP adapters. */
 export type Protocol = 'openai-compatible' | 'anthropic' | 'gemini' | 'ollama'
@@ -24,6 +25,13 @@ export interface Preset {
    * Absent, a lowering sends `low`.
    */
   readonly lowersThinkingTo?: 'off'
+  /**
+   * The server a provider of this preset talks to, when quorum can read the window it loaded from that server's own API
+   * (`providers/window.ts`): the local servers' presets only. The builder hands it to the adapter from the preset alone, as it
+   * hands `lowersThinkingTo`, so no spec sets it. Absent, nothing is read: the hosted presets, and `ollama-cloud`, whose show
+   * is not the generating runner's.
+   */
+  readonly server?: ServerKind
   /** Model ids that run tools on the server by themselves, as patterns where `*` stands for any text, matched in any letter case. */
   readonly toolModels: readonly string[]
 }
@@ -52,6 +60,7 @@ export const presets: Readonly<Record<PresetName, Preset>> = deepFreeze<Record<P
     auth: 'bearer',
     structuredOutput: 'json',
     temperature: 0,
+    server: 'ollama',
     toolModels: [],
   },
   'ollama-cloud': {
@@ -70,6 +79,7 @@ export const presets: Readonly<Record<PresetName, Preset>> = deepFreeze<Record<P
     structuredOutput: 'schema',
     temperature: 0,
     maxTokensField: 'max_tokens',
+    server: 'lmstudio',
     toolModels: [],
   },
   llamacpp: {
@@ -80,6 +90,7 @@ export const presets: Readonly<Record<PresetName, Preset>> = deepFreeze<Record<P
     temperature: 0,
     maxTokensField: 'max_tokens',
     lowersThinkingTo: 'off',
+    server: 'llamacpp',
     toolModels: [],
   },
   vllm: {
@@ -90,6 +101,7 @@ export const presets: Readonly<Record<PresetName, Preset>> = deepFreeze<Record<P
     temperature: 0,
     maxTokensField: 'max_tokens',
     lowersThinkingTo: 'off',
+    server: 'vllm',
     toolModels: [],
   },
   // The search models search the web before every answer; the computer-use models drive a browser.

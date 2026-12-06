@@ -705,6 +705,12 @@ describe('printConfig', () => {
     expect(printed({ ...SPEC, contextTokens: 65536 })).toContain('    model: m\n    contextTokens: 65536\n')
   })
 
+  it('prints loadedWindow after the retries when it is set, and nothing when it is unset', () => {
+    expect(printed({ ...SPEC, retries: 0, loadedWindow: 'off' })).toContain('    retries: 0\n    loadedWindow: "off"\n')
+    expect(printed({ ...SPEC, loadedWindow: 'auto' })).toContain('\n    loadedWindow: auto\n')
+    expect(printed(SPEC)).not.toContain('loadedWindow')
+  })
+
   it('prints thinking when set', () => {
     expect(printed({ ...SPEC, maxTokens: 900, thinking: 'low' })).toContain('    maxTokens: 900\n    thinking: low\n')
     expect(printed({ ...SPEC, thinking: 'off' })).toContain('\n    thinking: "off"\n')

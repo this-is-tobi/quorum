@@ -310,6 +310,7 @@ export function providerView(spec: ProviderSpec, sink: ProviderSink): ProviderSe
     timeoutMs: own(spec, 'timeoutMs'),
     stallTimeoutMs: own(spec, 'stallTimeoutMs'),
     retries: own(spec, 'retries'),
+    loadedWindow: own(spec, 'loadedWindow'),
   })
 }
 

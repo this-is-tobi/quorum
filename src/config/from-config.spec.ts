@@ -4,6 +4,7 @@ import { ConfigError, ProviderError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import type { CompletionRequest, CompletionResponse } from '../core/ports.ts'
 import { researchRequest } from '../core/prompts.ts'
+import { createQuorum } from '../core/quorum.ts'
 import { requestTokens } from '../core/tokens.ts'
 import type { Quorum, QuorumEvent, ReviewDocument, ScannerIssue } from '../core/types.ts'
 import { securityProfile } from '../profiles/security.ts'
@@ -12,6 +13,15 @@ import { chatReply, ollamaReply, sent } from '../testing/http.ts'
 import { fromConfig } from './from-config.ts'
 import { resolveConfig } from './resolve.ts'
 import type { ConfigInput } from './schema.ts'
+
+// The real quorum, under a spy that records the providers the config hands it.
+vi.mock('../core/quorum.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/quorum.ts')>()
+  return {
+    ...actual,
+    createQuorum: vi.fn(actual.createQuorum),
+  }
+})
 
 const SECRET = 'sk-planted-secret'
 const diff = [
@@ -623,6 +633,51 @@ describe('fromConfig', () => {
     } finally {
       random.mockRestore()
     }
+  })
+
+  it('hands a code config\'s provider object\'s stated discover to the quorum, which calls it on the object', async () => {
+    const complete = vi.fn<(request: CompletionRequest) => Promise<CompletionResponse>>()
+    const signal = new AbortController().signal
+    const mine = {
+      model: 'm',
+      complete,
+      window: 8192,
+      async discover(this: { window: number }, aborts: AbortSignal) {
+        return aborts === signal
+          ? { kind: 'read' as const, window: this.window }
+          : { kind: 'unread' as const, failure: 'network' as const }
+      },
+    }
+    await fromConfig({
+      providers: { mine },
+    }, { env: {} })
+    const handed = vi.mocked(createQuorum).mock.lastCall?.[1].profiles.security.research
+    expect(await handed?.discover?.(signal)).toEqual({ kind: 'read', window: 8192 })
+    await fromConfig({
+      providers: {
+        plain: { model: 'm', complete },
+      },
+    }, { env: {} })
+    expect(vi.mocked(createQuorum).mock.lastCall?.[1].profiles.security.research).not.toHaveProperty('discover')
+  })
+
+  it('hands a provider the config defines as data its read, unless loadedWindow is off', async () => {
+    const config = (loadedWindow?: 'off'): ConfigInput => ({
+      providers: {
+        mine: {
+          preset: 'llamacpp',
+          model: 'm',
+          contextTokens: 32768,
+          ...loadedWindow === undefined
+            ? {}
+            : { loadedWindow },
+        },
+      },
+    })
+    await fromConfig(config(), { env: {} })
+    expect(vi.mocked(createQuorum).mock.lastCall?.[1].profiles.security.research).toHaveProperty('discover')
+    await fromConfig(config('off'), { env: {} })
+    expect(vi.mocked(createQuorum).mock.lastCall?.[1].profiles.security.research).not.toHaveProperty('discover')
   })
 
   it('hands the review\'s limits to the quorum it builds', async () => {

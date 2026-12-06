@@ -29,7 +29,7 @@ export interface BuildContext {
 }
 
 /** A provider described as data: a preset, or a protocol, and the options of that protocol's adapter. */
-export interface ProviderSpec extends Omit<OpenAICompatibleOptions, 'baseUrl' | 'contextTokens' | 'auth' | 'lowersThinkingTo'> {
+export interface ProviderSpec extends Omit<OpenAICompatibleOptions, 'baseUrl' | 'contextTokens' | 'auth' | 'lowersThinkingTo' | 'server'> {
   preset?: string
   protocol?: string
   /** Required when the preset has no default, or without a preset; not an option of `claude-code`. */
@@ -107,12 +107,13 @@ function ownRecord(value: unknown): unknown {
 /** The fields of a spec as the builder reads them: whatever a caller or a config put in each. */
 type Fields = Readonly<Partial<Record<keyof ProviderSpec, unknown>>>
 
-/** The fields that make the builder's own decisions: the adapter is handed the others, `maxTokensField` and `lowersThinkingTo` (the preset's, never the spec's) only when it takes them. */
+/** The fields that make the builder's own decisions: the adapter is handed the others, `maxTokensField` and `lowersThinkingTo` (the preset's, never the spec's) and `server` (the preset's, or the ollama protocol's own, never the spec's) only when it takes them. */
 const BUILDER_FIELDS: ReadonlySet<string> = new Set([
   'preset',
   'protocol',
   'maxTokensField',
   'lowersThinkingTo',
+  'server',
 ])
 /** The fields of the `claude-code` adapter alone. */
 const CLAUDE_CODE_FIELDS = ['args', 'command'] as const
@@ -122,9 +123,16 @@ const NOT_FOR_HTTP: ReadonlySet<string> = new Set([
   ...CLAUDE_CODE_FIELDS,
 ])
 
+/** The HTTP options the `claude-code` adapter is never handed: it has no server to read. */
+const NOT_FOR_CLAUDE_CODE: ReadonlySet<string> = new Set([
+  ...BUILDER_FIELDS,
+  'env',
+  'loadedWindow',
+])
+
 /** The options of a `claude-code` adapter: the spec's own fields, and an environment from the context alone. */
 function claudeCodeFields(entries: Array<[string, unknown]>, env: BuildContext['env']): Array<[string, unknown]> {
-  const fields = entries.filter(([key]) => !BUILDER_FIELDS.has(key) && key !== 'env')
+  const fields = entries.filter(([key]) => !NOT_FOR_CLAUDE_CODE.has(key))
   if (env !== undefined) fields.push(['env', env])
   return fields
 }
@@ -140,7 +148,8 @@ function makeAdapter(protocol: ProviderProtocol, fields: ReadonlyArray<readonly 
  * and, for `openai-compatible`, `maxTokensField`, and any of them set on the spec wins. A preset's `structuredOutput`
  * is handed over only when it is not `json`: a `json` preset is the adapter's own automatic start, which it may
  * move to prompt mode, while a `prompt` or `schema` preset's mode is explicit and never moves. The preset's
- * `lowersThinkingTo` is the level an automatic lowering of thinking sends on `openai-compatible`; no spec sets it. The `claude-code`
+ * `lowersThinkingTo` is the level an automatic lowering of thinking sends on `openai-compatible`; no spec sets it. The preset's
+ * `server` is the one whose own API an adapter reads the window it loaded from, and the `ollama` protocol with no preset names `ollama`; no spec sets it either. The `claude-code`
  * protocol has no base URL and no preset: its own fields reach its adapter as they are, and `args` and
  * `command` are refused on every other protocol. The model must be a visible ASCII id, and is refused when
  * a pattern of its preset, or of any preset whose base URL has the spec's origin, says the model runs tools
@@ -223,6 +232,17 @@ export function buildProvider(spec: ProviderSpec, context: BuildContext = {}): P
     ], [
       'lowersThinkingTo',
       preset?.lowersThinkingTo,
+    ], [
+      'server',
+      preset?.server,
+    ])
+  } else if (protocol === 'ollama') {
+    // A self-hosted Ollama when no preset says otherwise: `ollama-cloud` names no server, since a hosted server's show is not the generating runner's.
+    fields.push([
+      'server',
+      preset === undefined
+        ? 'ollama'
+        : preset.server,
     ])
   }
   let adapterIssues: readonly ConfigIssue[] = []
