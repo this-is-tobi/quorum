@@ -222,6 +222,62 @@ describe('packParts', () => {
     expect(problems(sections, packing)).toEqual([])
   })
 
+  it('puts a unit over the room and within the count room alone in a part, and sets aside one past it', () => {
+    const h = headerOf('f.js')
+    const big = hunkOf(900, 'a')
+    const huge = hunkOf(1800, 'b')
+    const small = hunkOf(2, 'c')
+    const sections = diffSections([h, small, big, huge].join('\n'))
+    const bigTokens = t(h) + 1 + t(big)
+    const hugeTokens = t(h) + 1 + t(huge)
+    expect(bigTokens).toBeGreaterThan(2000)
+    expect(bigTokens).toBeLessThan(8000)
+    expect(hugeTokens).toBeGreaterThan(8000)
+    const budget = { partTokens: 1000, room: 2000 }
+    const without = packParts(sections, budget)
+    expect(without.tooLarge).toEqual([
+      { section: 0, hunk: 1 },
+      { section: 0, hunk: 2 },
+    ])
+    const counted = packParts(sections, { ...budget, countRoom: 8000 })
+    expect(counted.parts.map(part => part.slices)).toEqual([
+      [
+        { section: 0, from: 0, to: 1 },
+      ],
+      [
+        { section: 0, from: 1, to: 2 },
+      ],
+    ])
+    expect(counted.parts[1].tokens).toBe(bigTokens)
+    expect(counted.tooLarge).toEqual([
+      { section: 0, hunk: 2 },
+    ])
+    expect(problems(sections, counted)).toEqual([])
+    expect(counted.parts[0]).toEqual(without.parts[0])
+  })
+
+  it('splits the parts beside a counted unit there, in the diff\'s order', () => {
+    const h = headerOf('f.js')
+    const before = hunkOf(2, 'a')
+    const big = hunkOf(900, 'b')
+    const after = hunkOf(2, 'c')
+    const sections = diffSections([h, before, big, after].join('\n'))
+    const packing = packParts(sections, { partTokens: 1000, room: 2000, countRoom: 8000 })
+    expect(packing.parts.map(part => part.slices)).toEqual([
+      [
+        { section: 0, from: 0, to: 1 },
+      ],
+      [
+        { section: 0, from: 1, to: 2 },
+      ],
+      [
+        { section: 0, from: 2, to: 3 },
+      ],
+    ])
+    expect(packing.tooLarge).toEqual([])
+    expect(problems(sections, packing)).toEqual([])
+  })
+
   it('opens a new slice after a hunk set aside, so no slice joins hunks a gap separates', () => {
     const h = headerOf('f.js')
     const [u0, u1, u2] = [

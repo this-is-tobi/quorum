@@ -327,6 +327,7 @@ const ADAPTED_BECAUSE: Readonly<Partial<Record<Adaptation['cause'], string>>> = 
   'no-answer-thinking': 'a reply held only reasoning',
   'empty-reply': 'a reply in JSON mode was empty',
   'format-refused': 'the server refused the request\'s JSON mode',
+  'byte-bound-refused': 'the byte bound refused a request the server\'s own count could hold',
 }
 
 /** The line of a stream that stepped down: to a stream with no options, or to whole replies, by a refusal or by an answer. */
@@ -342,8 +343,7 @@ function streamWords(provider: string, to: string, cause: Adaptation['cause']): 
 /**
  * The line of a setting quorum moved by itself, which names the provider, the new setting, that it holds for the
  * rest of the review and how to choose it instead, or, for a lowering the server refused, that thinking stays as
- * the server sets it. It holds a provider's id and code words only. A move no release of the 3e kind writes (the server's
- * count) has no line yet.
+ * the server sets it. It holds a provider's id and code words only.
  */
 function adaptedWords({ provider, setting, from, to, cause }: Adaptation): string | undefined {
   if (setting === 'window') {
@@ -355,6 +355,7 @@ function adaptedWords({ provider, setting, from, to, cause }: Adaptation): strin
   if (cause === 'lowering-refused') return `${provider}: the server refused thinking lowered to ${from}: thinking stays as the server sets it for the rest of the review; set thinking to choose it yourself`
   const because = ADAPTED_BECAUSE[cause]
   if (because === undefined) return undefined
+  if (setting === 'tokenCount') return `${provider}: tokenCount moved to ${to} for the rest of the review: ${because}; set tokenCount to choose it yourself`
   return setting === 'thinking'
     ? `${provider}: thinking lowered to ${to} for the rest of the review: ${because}; set thinking to choose it yourself`
     : `${provider}: structuredOutput moved to ${to} for the rest of the review: ${because}; set structuredOutput to choose it yourself`

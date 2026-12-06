@@ -5,7 +5,7 @@ import { partText } from '../parts.ts'
 import type { CompletionRequest, Provider } from '../ports.ts'
 import { researchRequest } from '../prompts.ts'
 import { mergeCoverage, testCoverageBlock } from '../test-coverage.ts'
-import { requestTokens } from '../tokens.ts'
+import { requestTokens, tokenBound } from '../tokens.ts'
 import type { CoverageReport } from '../types.ts'
 import { targetOf } from './context.ts'
 import type { ProfileRun } from './context.ts'
@@ -1159,5 +1159,142 @@ describe('planResearch with test coverage', () => {
     expect(unread).not.toHaveProperty('testCoverage')
     expect(provider.rooms).toEqual(asked)
     expect(provider.rooms.every(block => block === undefined)).toBe(true)
+  })
+})
+
+describe('planResearch for a provider that counts', () => {
+  const INSTRUCTIONS = 'Review this diff.'
+  const WINDOW = 2000
+  const ROOM = 2000
+  /** A file whose one hunk adds `rows` lines. */
+  const file = (name: string, rows: number): string => [
+    `diff --git a/${name} b/${name}`,
+    '--- /dev/null',
+    `+++ b/${name}`,
+    `@@ -0,0 +1,${rows} @@`,
+    ...Array.from({ length: rows }, (_, row) => `+let v${row} = ${row}`),
+  ].join('\n')
+  const within = file('within.js', 430)
+  const past = file('past.js', 540)
+  const changed = [within, past].join('\n')
+  const sections = diffSections(changed)
+  const base = requestTokens(researchRequest(INSTRUCTIONS, ''))
+
+  /** A provider whose request leaves `room` tokens for the diff when it holds none and whose window is `window`; it counts when `counting` is set. */
+  function providerOf(counting: boolean, window = WINDOW, room = ROOM): Provider {
+    return {
+      id: 'research',
+      model: 'local-model',
+      window,
+      room: (request: CompletionRequest): number => base + room - requestTokens(request),
+      ...counting
+        ? {
+            counts: () => Promise.resolve(1),
+          }
+        : {},
+      complete: () => Promise.reject(new Error('the plan sends no request')),
+    }
+  }
+  const runOf = (provider: Provider): ProfileRun => ({
+    id: 'naming',
+    research: {
+      instructions: INSTRUCTIONS,
+      ...targetOf(provider),
+    },
+    lenses: [],
+    thresholds: { high: 1, medium: null, low: null },
+    failOn: 'none',
+    gating: false,
+    texts: {
+      prompt: INSTRUCTIONS,
+      guidelines: [],
+      doNotReport: [],
+      rules: [],
+      records: [],
+    },
+    rules: [],
+    requireRule: false,
+    maxFindings: 50,
+    ownMaxFindings: false,
+    changedLinesOnly: false,
+    testCoverage: false,
+  })
+  const settings = { partTokens: 1000, maxFindings: 50 }
+
+  it('plans a counting provider\'s count room at the room and three windows more', () => {
+    // The units bracket the count room: 3 windows past the room hold the first, 4 would hold the second.
+    const [first, second] = sections.map(({ text }) => tokenBound(text))
+    expect(first).toBeGreaterThan(ROOM + 2 * WINDOW)
+    expect(first).toBeLessThan(ROOM + 3 * WINDOW - 100)
+    expect(second).toBeGreaterThan(ROOM + 3 * WINDOW)
+    expect(second).toBeLessThan(ROOM + 4 * WINDOW - 100)
+    const plan = planResearch(runOf(providerOf(true)), changed, sections, settings)
+    expect(plan.packing?.parts.map(part => part.slices)).toEqual([
+      [
+        { section: 0, from: 0, to: 1 },
+      ],
+    ])
+    expect(plan.packing?.tooLarge).toEqual([
+      { section: 1, hunk: 0 },
+    ])
+  })
+
+  it('plans a provider that counts nothing as before', () => {
+    const plan = planResearch(runOf(providerOf(false)), changed, sections, settings)
+    expect(plan.packing?.parts).toEqual([])
+    expect(plan.packing?.tooLarge).toEqual([
+      { section: 0, hunk: 0 },
+      { section: 1, hunk: 0 },
+    ])
+  })
+
+  it('plans a unit between the named and the unnamed room as a provider that counts nothing does', () => {
+    // Forty small files whose names crowd the list, and a hunk the names leave out but the unnamed re-pack holds: no count is asked.
+    const smalls = Array.from({ length: 40 }, (_, at) => file(`src/some/rather/deeply/nested/directory/module-number-${at}.js`, 3))
+    const crowded = [
+      ...smalls,
+      file('big.js', 230),
+    ].join('\n')
+    const crowdedSections = diffSections(crowded)
+    const plain = planResearch(runOf(providerOf(false, 8000, 4000)), crowded, crowdedSections, settings)
+    const counting = planResearch(runOf(providerOf(true, 8000, 4000)), crowded, crowdedSections, settings)
+    expect(plain.packing?.tooLarge).toEqual([])
+    expect(plain.listed?.files).toEqual([])
+    expect(counting).toEqual(plain)
+  })
+
+  it('plans a diff the one request holds as that request, whether the provider counts or not', () => {
+    // The unit is past the room of a part, which carries the parts block, and within the one request's room.
+    const single = file('single.js', 132)
+    const singleSections = diffSections(single)
+    expect(tokenBound(single)).toBeGreaterThan(settings.partTokens)
+    expect(tokenBound(single)).toBeLessThanOrEqual(ROOM)
+    const plain = planResearch(runOf(providerOf(false)), single, singleSections, settings)
+    const counting = planResearch(runOf(providerOf(true)), single, singleSections, settings)
+    expect(plain).toEqual({ sections: singleSections })
+    expect(counting).toEqual(plain)
+  })
+
+  it('plans a counted part at the unnamed room when the plan kept no names', () => {
+    // The unnamed re-pack leaves one unit out where the names left two, so it is kept; the unit past its room goes alone into a counted part.
+    const smalls = Array.from({ length: 40 }, (_, at) => file(`src/some/rather/deeply/nested/directory/module-number-${at}.js`, 3))
+    const crowded = [
+      ...smalls,
+      file('fits.js', 230),
+      file('past.js', 300),
+    ].join('\n')
+    const crowdedSections = diffSections(crowded)
+    const plain = planResearch(runOf(providerOf(false, 8000, 4000)), crowded, crowdedSections, settings)
+    const counting = planResearch(runOf(providerOf(true, 8000, 4000)), crowded, crowdedSections, settings)
+    expect(plain.listed?.files).toEqual([])
+    expect(plain.packing?.tooLarge).toEqual([
+      { section: 41, hunk: 0 },
+    ])
+    expect(counting.listed).toEqual(plain.listed)
+    expect(counting.packing?.tooLarge).toEqual([])
+    expect(counting.packing?.parts.at(-1)?.slices).toEqual([
+      { section: 41, from: 0, to: 1 },
+    ])
+    expect(counting.packing?.parts.at(-1)?.tokens).toBeGreaterThan(4000)
   })
 })

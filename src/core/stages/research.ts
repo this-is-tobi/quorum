@@ -9,6 +9,7 @@ import { entryPlace, readEntries, researchEntries } from '../output.ts'
 import { cutSection, listedFiles, packParts, partText } from '../parts.ts'
 import type { Cut, Packing, PartOutcome, PartResult, Slice, UnreadPlace } from '../parts.ts'
 import type { CompletionRequest } from '../ports.ts'
+import { COUNT_FACTOR } from '../ports.ts'
 import { researchRequest } from '../prompts.ts'
 import type { Ask, PartOf } from '../prompts.ts'
 import { halves, unitsOf } from '../recovery.ts'
@@ -245,6 +246,7 @@ export function planResearch(run: ProfileRun, diff: string, sections: readonly D
   const room = roomNamed(listed)
   if (room === undefined || room < 0) return whole
   let packing = packParts(sections, { partTokens, room })
+  let kept = room
   if (packing.tooLarge.length > 0 && listed.files.length > 0) {
     // The names a request lists take room a hunk may need: pack again with none listed, and keep that when it leaves fewer units out.
     const unnamed = { files: [], unlisted: listed.files.length + listed.unlisted }
@@ -252,12 +254,17 @@ export function planResearch(run: ProfileRun, diff: string, sections: readonly D
     const again = unnamedRoom !== undefined && unnamedRoom >= 0
       ? packParts(sections, { partTokens, room: unnamedRoom })
       : undefined
-    if (again !== undefined && again.tooLarge.length < packing.tooLarge.length) {
+    if (again !== undefined && unnamedRoom !== undefined && again.tooLarge.length < packing.tooLarge.length) {
       packing = again
       listed = unnamed
+      kept = unnamedRoom
     }
   }
   if (packing.tooLarge.length > 0 && tokens <= one) return whole
+  // A provider that counts and states its window is sent a unit that plan still sets aside, up to four windows, alone: its server counts the part.
+  if (packing.tooLarge.length > 0 && run.research.counts === true && run.research.window !== undefined) {
+    packing = packParts(sections, { partTokens, room: kept, countRoom: kept + (COUNT_FACTOR - 1) * run.research.window })
+  }
   return { ...whole, packing, listed }
 }
 

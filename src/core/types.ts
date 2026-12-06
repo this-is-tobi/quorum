@@ -957,8 +957,9 @@ export type ReviewSource
  * `bare`, a stream with no stream options, when the server refused them, and from `stream` or `bare` to `whole`, whole
  * replies, when the server refused streaming (`stream-refused`) or answered a streamed call whole
  * (`stream-answered-whole`); `replyTokens` moves from `derived`, a reply budget the core derives from the provider's facts, to the
- * tokens a learned cut on the way lets through, which every later reply of the provider is held to (`cut-on-the-way`). The causes `byte-bound-refused`
- * and `loaded-window` belong to the settings `tokenCount` and `window`, which a later release moves.
+ * tokens a learned cut on the way lets through, which every later reply of the provider is held to (`cut-on-the-way`). `tokenCount` moves from `bytes` to `server`
+ * when the byte bound refused a request the server's own count could hold (`byte-bound-refused`), and `window` moves down to
+ * the window the server loaded (`loaded-window`).
  */
 export interface Adaptation {
   provider: string
