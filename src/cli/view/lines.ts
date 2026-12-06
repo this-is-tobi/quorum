@@ -286,11 +286,11 @@ function cutWords({ provider, afterMs, holds, lowered, fits }: Extract<QuorumEve
 
 /**
  * The line of a lane's cut, `<id>: <n> call(s) at once for now, cut from <from> after <failure>`, or of the slots its provider
- * states, which the lane holds to. A growth, a pause and a pacing wait have no line: the block shows them. It holds an id,
+ * states or its server reports, which the lane holds to, at most the review's ceiling. A growth, a pause and a pacing wait have no line: the block shows them. It holds an id,
  * numbers and a failure's code words.
  */
-function laneWords({ provider, limit, cause, from, failure }: Extract<QuorumEvent, { type: 'concurrency' }>): string | undefined {
-  if (cause === 'slots') return `${provider.id}: the server serves ${limit} calls at once: its lane holds ${limit}`
+function laneWords({ provider, limit, cause, slots, from, failure }: Extract<QuorumEvent, { type: 'concurrency' }>): string | undefined {
+  if (cause === 'slots') return `${provider.id}: the server serves ${slots ?? limit} calls at once: its lane holds ${limit}`
   if (cause !== 'cut') return undefined
   return `${provider.id}: ${limit} call(s) at once for now${from === undefined
     ? ''

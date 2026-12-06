@@ -160,6 +160,44 @@ describe('loadedTarget', () => {
   })
 })
 
+describe('loadedTarget slots', () => {
+  it('takes the read\'s slots, or the lesser of the stated and the read\'s', () => {
+    const provider = (slots?: number): Provider => ({
+      ...guarded('local', 32_768),
+      ...slots === undefined
+        ? {}
+        : { slots },
+    })
+    const stated = targetOf(provider())
+    // No slots stated: the read's own number, with the window untouched.
+    const taken = loadedTarget(stated, read(undefined, 40))
+    expect(taken).not.toBe(stated)
+    expect(taken.slots).toBe(40)
+    expect(taken.window).toBe(32_768)
+    expect(taken).not.toHaveProperty('loaded')
+    // Slots stated: the lesser of the two, whichever states it.
+    expect(loadedTarget(targetOf(provider(8)), read(undefined, 40)).slots).toBe(8)
+    expect(loadedTarget(targetOf(provider(40)), read(undefined, 2)).slots).toBe(2)
+    // A lower window and slots together move both.
+    const both = loadedTarget(stated, read(8192, 4))
+    expect(both.window).toBe(8192)
+    expect(both.loaded).toBe(8192)
+    expect(both.slots).toBe(4)
+    // A read with no slots, a read that failed, and equal slots change nothing.
+    const eight = targetOf(provider(8))
+    expect(loadedTarget(eight, read(32_768))).toBe(eight)
+    expect(loadedTarget(eight, read(undefined, 8))).toBe(eight)
+    expect(loadedTarget(eight, { kind: 'unread', failure: 'timeout' })).toBe(eight)
+    // A target that states no window still takes the read's slots.
+    const bare = targetOf({
+      id: 'local',
+      model: 'local-model',
+      complete: () => Promise.reject(new Error('never called')),
+    })
+    expect(loadedTarget(bare, read(4096, 3)).slots).toBe(3)
+  })
+})
+
 describe('readServer and readServers', () => {
   it('reads each provider object once though research and two lenses use it, and all at once', async () => {
     const first = deferred<Discovery>()

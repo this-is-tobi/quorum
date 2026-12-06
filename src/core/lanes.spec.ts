@@ -822,6 +822,7 @@ describe('createLanes', () => {
         provider: local.ref,
         limit: 2,
         cause: 'slots',
+        slots: 2,
       },
     ])
     await drain(flights)
@@ -835,6 +836,7 @@ describe('createLanes', () => {
         highest: 2,
         cuts: 0,
         headers: true,
+        slots: 2,
       },
     })
     // A throttle still halves it, and it regrows to the slots.
@@ -845,18 +847,82 @@ describe('createLanes', () => {
       [1, 'cut'],
       [2, 'regrown'],
     ])
-    // More slots than the review's ceiling: the lane holds the ceiling.
+  })
+
+  it('says the server\'s slots and what its lane holds: 40 slots, a lane of 16', async () => {
+    const { lanes, events } = harness()
     const big = target('big', 40)
     const crowd = Array.from({ length: 20 }, () => hold(lanes, big))
     await tick()
     expect(running(crowd)).toBe(REVIEW_CEILING)
-    expect(lane(events).at(-1)).toEqual({
-      type: 'concurrency',
-      provider: big.ref,
-      limit: 16,
-      cause: 'slots',
-    })
+    expect(lane(events)).toEqual([
+      {
+        type: 'concurrency',
+        provider: big.ref,
+        limit: 16,
+        cause: 'slots',
+        slots: 40,
+      },
+    ])
     await drain(crowd)
+  })
+
+  it('records the slots of a lane held at them, and none on a pinned lane', async () => {
+    const { lanes } = harness()
+    const big = target('big', 40)
+    await answered(lanes, big)
+    await answered(lanes, alpha)
+    expect(lanes.record()).toEqual({
+      big: {
+        limit: 'auto',
+        start: 16,
+        lowest: 16,
+        highest: 16,
+        cuts: 0,
+        headers: false,
+        slots: 40,
+      },
+      alpha: {
+        limit: 'auto',
+        start: LANE_START,
+        lowest: LANE_START,
+        highest: LANE_START,
+        cuts: 0,
+        headers: false,
+      },
+    })
+    // Two provider objects of one id keep the lesser slots.
+    const twin = {
+      ...target('big', 6),
+      provider: { id: 'big-twin' },
+    }
+    const merged = harness()
+    await answered(merged.lanes, big)
+    await answered(merged.lanes, twin)
+    expect(merged.lanes.record().big.slots).toBe(6)
+    const reversed = harness()
+    await answered(reversed.lanes, twin)
+    await answered(reversed.lanes, big)
+    expect(reversed.lanes.record().big.slots).toBe(6)
+    // A twin that states none keeps the other's.
+    const open = harness()
+    await answered(open.lanes, { ...alpha, ref: big.ref })
+    await answered(open.lanes, big)
+    expect(open.lanes.record().big.slots).toBe(40)
+    // A pinned lane holds no slots and says none.
+    const pinned = harness(3)
+    await answered(pinned.lanes, big)
+    expect(pinned.lanes.record()).toEqual({
+      big: {
+        limit: 3,
+        start: 3,
+        lowest: 3,
+        highest: 3,
+        cuts: 0,
+        headers: false,
+      },
+    })
+    expect(pinned.events).toEqual([])
   })
 
   it('keeps today\'s one shared limit, no event and no pacing, with concurrency set', async () => {

@@ -282,6 +282,7 @@ const concurrency = z.record(z.string(), z.strictObject({
   highest: z.int().min(1),
   cuts: count,
   headers: z.boolean(),
+  slots: z.int().min(1).optional(),
 }))
 /** The window, reply budget and room of one provider a profile uses (`ProfileBudgets`): a room below 0 is a request whose other tokens pass the window. */
 const providerBudget = {

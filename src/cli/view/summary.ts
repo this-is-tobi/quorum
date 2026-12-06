@@ -203,9 +203,9 @@ function tokensLine(state: ViewState, { usage, calls }: Pick<QuorumMeta, 'usage'
   return line
 }
 
-/** What a provider's lane did, as the calls line tells it: its range, or, for a lane that sent no rate-limit headers and never moved from its start, why it ran no more. */
-function laneWords(id: string, { start, lowest, highest, cuts, headers }: ConcurrencyRecord): string {
-  if (!headers && cuts === 0 && highest <= start) return `${id} sent no rate-limit headers, so it ran at most ${highest} at once: set concurrency to run more, if its gateway has room`
+/** What a provider's lane did, as the calls line tells it: its range, or, for a lane with no slots that sent no rate-limit headers and never moved from its start, why it ran no more. A lane held at its server's slots ran at what the server serves. */
+function laneWords(id: string, { start, lowest, highest, cuts, headers, slots }: ConcurrencyRecord): string {
+  if (slots === undefined && !headers && cuts === 0 && highest <= start) return `${id} sent no rate-limit headers, so it ran at most ${highest} at once: set concurrency to run more, if its gateway has room`
   return lowest === highest
     ? `${id} ran ${highest} at once`
     : `${id} ran ${lowest} to ${highest} at once`

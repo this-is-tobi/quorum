@@ -12612,6 +12612,58 @@ describe('the servers\' windows at a review\'s start', () => {
     ])
   })
 
+  it('starts a lane at the slots its server reports, at most 16', async () => {
+    const peaks = async (slots: number): Promise<{ peak: number, events: QuorumEvent[], recorded: unknown }> => {
+      let active = 0
+      let peak = 0
+      const voter = reading('api', 32_768, async () => ({ kind: 'read', slots }))
+      const sent = voter.complete
+      voter.complete = async (...args) => {
+        active += 1
+        peak = Math.max(peak, active)
+        await turn()
+        try {
+          return await Reflect.apply(sent, voter, args)
+        } finally {
+          active -= 1
+        }
+      }
+      const events: QuorumEvent[] = []
+      const result = await createQuorum({
+        profiles: [securityProfile],
+      }, {
+        ...portsFor(securityProfile, fake('local', answer), voter),
+        events: event => events.push(event),
+      }).review({ diff })
+      return { peak, events, recorded: result.meta.concurrency?.api }
+    }
+    const two = await peaks(2)
+    expect(two.peak).toBe(2)
+    expect(two.events.filter(event => event.type === 'concurrency')).toEqual([
+      {
+        type: 'concurrency',
+        provider: { id: 'api', model: 'api-model' },
+        limit: 2,
+        cause: 'slots',
+        slots: 2,
+      },
+    ])
+    expect(two.recorded).toMatchObject({ start: 2, highest: 2, slots: 2 })
+    // A server of 40 slots: the lane holds 16, and the line says both.
+    const forty = await peaks(40)
+    expect(forty.peak).toBeLessThanOrEqual(16)
+    expect(forty.events.filter(event => event.type === 'concurrency')).toEqual([
+      {
+        type: 'concurrency',
+        provider: { id: 'api', model: 'api-model' },
+        limit: 16,
+        cause: 'slots',
+        slots: 40,
+      },
+    ])
+    expect(forty.recorded).toMatchObject({ start: 16, slots: 40 })
+  })
+
   it('sends what 0.18.0 sent when no provider states a read, digest for digest', async () => {
     const keysOf = async (research: Fake, voter: Fake): Promise<string[]> => {
       const looked: string[] = []
