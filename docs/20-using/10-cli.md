@@ -891,7 +891,7 @@ providers:
 | Code | Meaning |
 | --- | --- |
 | `0` | Every provider passed |
-| `2` | A usage or configuration error, and nothing is on stdout. A usage error, which comes before the check is shown, is the message and the usage on stderr: an unknown flag, an argument (`quorum check` takes none) or a `--progress` that is refused. A configuration error is its `Error:` lines on stderr as the mode writes them, with no usage: an empty `--config`, a config that cannot be read, a profile that is unknown, or a provider that cannot be built |
+| `2` | A usage or configuration error, and nothing is on stdout. A usage error, which comes before the check is shown, is the message and the usage on stderr: an unknown flag, an argument (`quorum check` takes none), an empty `--config` (`--config: must name a file`) or a `--progress` that is refused. A configuration error is its `Error:` lines on stderr as the mode writes them, with no usage: a config that cannot be read, a profile that is unknown, or a provider that cannot be built |
 | `3` | A provider did not pass, or the run failed in another way, with its lines on stderr |
 | `130` | The CLI received SIGINT or SIGTERM, whether the config is being read or the checks run: `interrupted` is on stderr, as a review writes it and except under `--progress none`, after the panel is erased and the cursor shown, and nothing is on stdout. A signal that arrives while the last checks end is `130` too, with no `checked` line |
 
