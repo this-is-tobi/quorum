@@ -851,7 +851,7 @@ describe('ollama and the window its server loaded', () => {
 
   it('states a read for the ollama server only', async () => {
     const fetchMock = stubFetch(shown)
-    expect(await ollama({ ...base, server: 'ollama', apiKey: 'local-key' }).discover?.(abort)).toEqual({ kind: 'read', window: 8192 })
+    expect(await ollama({ ...base, server: 'ollama', apiKey: 'local-key' }).discover?.(abort)).toEqual({ kind: 'read', window: 8192, trained: true })
     expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:11434/api/show')
     expect(fetchMock.mock.calls[0][1].method).toBe('POST')
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ model: 'local-model' })

@@ -484,6 +484,52 @@ describe('loadedRuns', () => {
     ])
   })
 
+  it('marks the window adaptation of a trained read as trained, and no other', () => {
+    const trained = guarded('local', 32_768)
+    const loaded = guarded('research', 32_768)
+    const roomy = guarded('api', 4096)
+    const run: ProfileRun = {
+      ...runOf(trained, loaded),
+      lenses: runOf(trained, loaded).lenses.map((lens, index) => index === 0
+        ? lens
+        : {
+            ...lens,
+            ...targetOf(roomy),
+          }),
+    }
+    const loadedRun = loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        trained,
+        { kind: 'read', window: 8192, trained: true },
+      ],
+      [
+        loaded,
+        read(8192),
+      ],
+      [
+        roomy,
+        { kind: 'read', window: 8192, trained: true },
+      ],
+    ]), settings)
+    expect(loadedRun.adaptations).toStrictEqual([
+      {
+        provider: 'local',
+        setting: 'window',
+        from: '32768',
+        to: '8192',
+        cause: 'loaded-window',
+        trained: true,
+      },
+      {
+        provider: 'research',
+        setting: 'window',
+        from: '32768',
+        to: '8192',
+        cause: 'loaded-window',
+      },
+    ])
+  })
+
   it('says nothing of a read that failed for a provider that states no window', () => {
     const bare: Provider = {
       id: 'bare',

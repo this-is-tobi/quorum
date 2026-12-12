@@ -6,6 +6,7 @@ import { fakeClock, settle } from '../testing/clock.ts'
 import { jsonReply, sent, stubFetch, stubResponses, textReply } from '../testing/http.ts'
 import { fakeServer } from '../testing/server.ts'
 import { chunkedBody, lostStream, openAiStream, sse } from '../testing/streams.ts'
+import * as http from './http.ts'
 import { assembleOpenAi, openaiCompatible } from './openai-compatible.ts'
 import { sseItems } from './stream.ts'
 import type { StreamItem } from './stream.ts'
@@ -1678,6 +1679,13 @@ describe('openaiCompatible and the window its server loaded', () => {
     }
   })
 
+  it.each(['vllm', 'lmstudio'] as const)('sends the %s read with the provider\'s bearer key', async (server) => {
+    const fetchMock = stubFetch({ data: [], models: [] })
+    await openaiCompatible({ ...base, server }).discover?.(abort)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ authorization: 'Bearer local-key' })
+  })
+
   it('sends the provider\'s own query on its read, and a failure of it is a code word that holds none of the key', async () => {
     const fetchMock = stubFetch({ error: 'bad local-key' }, 503)
     const reading = openaiCompatible({
@@ -1687,6 +1695,15 @@ describe('openaiCompatible and the window its server loaded', () => {
     })
     expect(await reading.discover?.(abort)).toEqual({ kind: 'unread', failure: 'http', status: 503 })
     expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:8080/props?api-version=1&model=local-model')
+  })
+
+  it('redacts the key from the error of a read the server refused, as it does from a request\'s', async () => {
+    stubFetch({ error: 'bad key local-key' }, 401)
+    const exchanged = vi.spyOn(http, 'exchangeJson')
+    const discovery = await openaiCompatible({ ...base, server: 'llamacpp' }).discover?.(abort)
+    expect(discovery).toEqual({ kind: 'unread', failure: 'http', status: 401 })
+    await expect(exchanged.mock.results[0]!.value).rejects.toMatchObject({ message: 'local: HTTP 401: "{\\"error\\":\\"bad key [redacted]\\"}"' })
+    exchanged.mockRestore()
   })
 
   it('refuses a server no builder hands and a loadedWindow other than auto or off', () => {

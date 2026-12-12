@@ -867,6 +867,41 @@ describe('the schemas of a result', () => {
     }).success).toBe(true)
   })
 
+  it('reads trained on a window adaptation as true alone, in the result and the public view', () => {
+    const trained = {
+      provider: 'api',
+      setting: 'window',
+      from: '32768',
+      to: '8192',
+      cause: 'loaded-window',
+      trained: true,
+    } as const
+    const result = reportResult({
+      meta: {
+        ...reportResult().meta,
+        adaptations: [trained],
+      },
+    })
+    const full = saved(result)
+    expect(resultSchema.parse(full)).toEqual(full)
+    const view = saved(publicView(result))
+    expect(publicViewSchema.parse(view)).toEqual(view)
+    expect(view.meta.adaptations).toEqual([trained])
+    for (const forged of [false, 'yes', 1, null]) {
+      const adaptations = [
+        { ...trained, trained: forged },
+      ]
+      expect(resultSchema.safeParse({
+        ...full,
+        meta: { ...full.meta, adaptations },
+      }).success, JSON.stringify(forged)).toBe(false)
+      expect(publicViewSchema.safeParse({
+        ...view,
+        meta: { ...view.meta, adaptations },
+      }).success, JSON.stringify(forged)).toBe(false)
+    }
+  })
+
   it('reads a verdict\'s rule by the id\'s pattern, and a profile\'s rules and invalidRules as counts', () => {
     // A verdict that cites a rule holds it after its category, where the core writes it, so a result read back is written as it was.
     const cited = Object.fromEntries(Object.entries(SQL).flatMap(([key, value]) => key === 'category'

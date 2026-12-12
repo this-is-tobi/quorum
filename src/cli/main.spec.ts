@@ -738,7 +738,7 @@ describe('runCli', () => {
     ])
     expect(JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body)).toEqual({ model: 'm' })
     expect(JSON.parse((fetchMock.mock.calls[1][1] as { body: string }).body).options).toMatchObject({ num_ctx: 8192 })
-    expect(stderr()).toContain('default: the server loaded a window of 8192 tokens, less than contextTokens 131072: the review counts 8192; set contextTokens to it\n')
+    expect(stderr()).toContain('default: the model\'s trained context is 8192 tokens, less than contextTokens 131072: the review counts 8192; set contextTokens to it\n')
   })
 
   it('says the window of a zero-config Ollama server could not be read, and counts contextTokens', async () => {

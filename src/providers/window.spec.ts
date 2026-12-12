@@ -225,11 +225,57 @@ describe('readWindow', () => {
     await expect(readWindow('lmstudio', accessOf(`${server.url}/v1`), signal)).resolves.toEqual({ kind: 'unread', failure: 'unreadable' })
   })
 
+  it.each(['x', 7, null, undefined])('reads the model\'s entry whose loaded_instances is %j as unreadable', async (loaded) => {
+    const server = await serve({
+      models: [
+        { key: 'local-model', loaded_instances: loaded },
+      ],
+    })
+    await expect(readWindow('lmstudio', accessOf(`${server.url}/v1`), signal)).resolves.toEqual({ kind: 'unread', failure: 'unreadable' })
+  })
+
+  it('skips another model\'s entry whose loaded_instances is malformed', async () => {
+    const server = await serve({
+      models: [
+        { key: 'other-model', loaded_instances: 'x' },
+        { key: 'unrelated' },
+        {
+          key: 'local-model',
+          loaded_instances: [
+            {
+              id: 'local-model',
+              config: { context_length: 4096 },
+            },
+          ],
+        },
+      ],
+    })
+    await expect(readWindow('lmstudio', accessOf(`${server.url}/v1`), signal)).resolves.toEqual({ kind: 'read', window: 4096 })
+  })
+
+  it('reads an entry of 25 000 loaded instances, the least window among them, under the read\'s cap', async () => {
+    const instances = Array.from({ length: 25_000 }, (_, index) => ({
+      config: {
+        context_length: index === 12_345
+          ? 4096
+          : 8192,
+      },
+    }))
+    const reply = JSON.stringify({
+      models: [
+        { key: 'local-model', loaded_instances: instances },
+      ],
+    })
+    expect(reply.length).toBeLessThan(READ_REPLY_BYTES)
+    const server = await serve(reply)
+    await expect(readWindow('lmstudio', accessOf(`${server.url}/v1`), signal)).resolves.toEqual({ kind: 'read', window: 4096 })
+  })
+
   it('reads Ollama\'s trained context from /api/show under the model\'s architecture key', async () => {
     const server = await serve({
       model_info: { 'general.architecture': 'llama', 'llama.context_length': 8192 },
     })
-    await expect(readWindow('ollama', accessOf(server.url), signal)).resolves.toEqual({ kind: 'read', window: 8192 })
+    await expect(readWindow('ollama', accessOf(server.url), signal)).resolves.toEqual({ kind: 'read', window: 8192, trained: true })
     expect(server.seen).toEqual([
       {
         method: 'POST',
@@ -259,6 +305,43 @@ describe('readWindow', () => {
     await expect(readWindow('ollama', accessOf(noInfo.url), signal)).resolves.toEqual(unreadable)
   })
 
+  it('marks Ollama\'s trained context as trained, and no other server\'s window', async () => {
+    const show = await serve({
+      model_info: { 'general.architecture': 'llama', 'llama.context_length': 8192 },
+    })
+    expect(accessOf(show.url).baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    await expect(readWindow('ollama', accessOf(show.url), signal)).resolves.toStrictEqual({ kind: 'read', window: 8192, trained: true })
+    const props = await serve({
+      default_generation_settings: { n_ctx: 8192 },
+      total_slots: 2,
+    })
+    const models = await serve({
+      data: [
+        { id: 'local-model', max_model_len: 4096 },
+      ],
+      models: [
+        {
+          key: 'local-model',
+          loaded_instances: [
+            {
+              id: 'local-model',
+              config: { context_length: 2048, parallel: 4 },
+            },
+          ],
+        },
+      ],
+    })
+    for (const [kind, url] of [
+      ['llamacpp', props.url],
+      ['vllm', models.url],
+      ['lmstudio', models.url],
+    ] as const) {
+      const discovery = await readWindow(kind, accessOf(url), signal)
+      expect(discovery.kind, kind).toBe('read')
+      expect(discovery, kind).not.toHaveProperty('trained')
+    }
+  })
+
   it.each([-1, 1.5, '8192', null, 2 ** 53])('keeps no window of %j', async (value) => {
     const server = await serve({
       default_generation_settings: { n_ctx: value },
@@ -281,6 +364,19 @@ describe('readWindow', () => {
     })
     await expect(readWindow('llamacpp', accessOf(live.url), AbortSignal.abort())).resolves.toEqual({ kind: 'unread', failure: 'timeout' })
     expect(live.seen).toEqual([])
+  })
+
+  it('refuses a redirect on a read as http 302, following none', async () => {
+    const target = await serve({
+      default_generation_settings: { n_ctx: 8192 },
+    })
+    const moved = await fakeServer((_incoming, response) => {
+      response.writeHead(302, { location: `${target.url}/props` })
+      response.end()
+    })
+    open.push(moved)
+    await expect(readWindow('llamacpp', accessOf(moved.url), signal)).resolves.toEqual({ kind: 'unread', failure: 'http', status: 302 })
+    expect(target.seen).toEqual([])
   })
 
   it('reads a reply that is no JSON, or is over its cap, as unreadable', async () => {
@@ -374,9 +470,10 @@ describe('readWindow', () => {
     await expect(readWindow('unnamed', accessOf(inherited.url), signal)).resolves.toEqual({ kind: 'read' })
   })
 
-  it.each<[ServerKind, string, unknown]>([
+  it.each<[ServerKind, string, string, unknown]>([
     [
       'llamacpp',
+      '/v1',
       '/props?region=eu&model=local-model',
       {
         default_generation_settings: { n_ctx: 8192 },
@@ -384,6 +481,7 @@ describe('readWindow', () => {
     ],
     [
       'vllm',
+      '/v1',
       '/v1/models?region=eu',
       {
         data: [
@@ -393,23 +491,21 @@ describe('readWindow', () => {
     ],
     [
       'lmstudio',
+      '/v1',
       '/api/v1/models?region=eu',
       { models: [] },
     ],
     [
       'ollama',
+      '',
       '/api/show?region=eu',
       { model_info: {} },
     ],
-  ])('sends the provider\'s query parameters on every read: %s', async (kind, path, reply) => {
+  ])('sends the provider\'s query parameters on every read: %s', async (kind, base, path, reply) => {
     const server = await serve(reply)
-    await readWindow(kind, accessOf(`${server.url}/v1`, {
+    await readWindow(kind, accessOf(`${server.url}${base}`, {
       query: { region: 'eu' },
     }), signal)
-    expect(server.seen.map(seen => seen.url)).toEqual([
-      kind === 'ollama'
-        ? path.replace('/api/show', '/v1/api/show')
-        : path,
-    ])
+    expect(server.seen.map(seen => seen.url)).toEqual([path])
   })
 })

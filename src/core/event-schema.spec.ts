@@ -313,6 +313,26 @@ describe('eventSchema', () => {
     }).success).toBe(false)
   })
 
+  it('reads an adapted event whose window entry is a trained context, as true alone', () => {
+    const trained = {
+      provider: 'api',
+      setting: 'window',
+      from: '32768',
+      to: '8192',
+      cause: 'loaded-window',
+    }
+    expect(issuesOf({
+      type: 'adapted',
+      adaptation: { ...trained, trained: true },
+    })).toEqual([])
+    for (const forged of [false, 'yes', 1, null]) {
+      expect(eventSchema.safeParse({
+        type: 'adapted',
+        adaptation: { ...trained, trained: forged },
+      }).success, JSON.stringify(forged)).toBe(false)
+    }
+  })
+
   it('reads a window-unread event of every failure, with a status only where the sample holds one', () => {
     for (const failure of [
       'network',
