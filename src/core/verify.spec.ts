@@ -545,6 +545,66 @@ describe('a finding anchored on its quote', () => {
     expect(cite(spaced, 11, 'exec( cmd )').line).toBe(11)
   })
 
+  it('leaves a finding where cited when its quote holds fewer than 10 visible characters, hidden ones aside', () => {
+    // Six visible characters, each followed by a zero-width space: 12 characters that are not white space, 6 that a reader sees.
+    const hidden = String.fromCharCode(0x200B)
+    const quote = Array.from('exec()', visible => `${visible}${hidden}`).join('')
+    expect(quote).toHaveLength(12)
+    // The section holds the quote exactly as written, hidden characters included, so a count that kept them would move the finding there.
+    const holding = file({ 30: quote })
+    expect(cite(holding, 30, quote)).toMatchObject({ line: 30, quoteMatched: true })
+    const finding = cite(holding, 11, quote)
+    expect(finding.line).toBe(11)
+    expect(Object.hasOwn(finding, 'citedLine')).toBe(false)
+    expect(finding.quoteMatched).toBe(false)
+    // Ten visible characters among hidden ones count as ten, and the finding moves.
+    const ten = Array.from('exec(cmdA)', visible => `${visible}${hidden}`).join('')
+    expect(cite(file({ 30: ten }), 11, ten)).toMatchObject({ line: 30, citedLine: 11, quoteMatched: true })
+  })
+
+  it('anchors on a quote past the 2 000th character of the evidence, as the unmoved check does', () => {
+    const NEEDLE = 'needle-anchor-x'
+    const row = (line: number): string => `row${String(line).padStart(3, '0')}${'.'.repeat(893)}`
+    const long = splitDiff(addedFile('a.js', 20, {
+      ...Object.fromEntries(Array.from({ length: 20 }, (_, at) => [
+        at + 1,
+        row(at + 1),
+      ])),
+      10: `${'.'.repeat(850)}${NEEDLE}`,
+    }))
+    // The evidence of line 10 is 5 rows of 900 characters, and the quote starts past its 2 000th.
+    expect(locate(long, 'a.js', 10)?.evidence.indexOf(NEEDLE)).toBeGreaterThan(2000)
+    const unmoved = cite(long, 10, NEEDLE)
+    expect(unmoved.line).toBe(10)
+    expect(Object.hasOwn(unmoved, 'citedLine')).toBe(false)
+    expect(unmoved.quoteMatched).toBe(true)
+    const moved = cite(long, 4, NEEDLE)
+    expect(moved).toMatchObject({ line: 10, citedLine: 4, quoteMatched: true })
+    // Both read the evidence whole; what the finding carries is capped at 2 000.
+    expect(unmoved.evidence).toHaveLength(2000)
+    expect(moved.evidence).toHaveLength(2000)
+  })
+
+  it('never matches a quote across two hunks', () => {
+    const rows = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, at) => ` ${plainLine(from + at)}`)
+    const twoHunks = splitDiff([
+      'diff --git a/a.js b/a.js',
+      '--- a/a.js',
+      '+++ b/a.js',
+      '@@ -1,5 +1,5 @@',
+      ...rows(1, 5),
+      '@@ -20,5 +20,5 @@',
+      ...rows(20, 24),
+    ].join('\n'))
+    // The last row of the first hunk and the first row of the second follow each other in the diff, but are no code that stands together.
+    const apart = cite(twoHunks, 3, `${plainLine(5)}\n${plainLine(20)}`)
+    expect(apart.line).toBe(3)
+    expect(Object.hasOwn(apart, 'citedLine')).toBe(false)
+    expect(apart.quoteMatched).toBe(false)
+    // Two rows of one hunk are one quote.
+    expect(cite(file(), 11, `${plainLine(29)}\n${plainLine(30)}`)).toMatchObject({ line: 29, citedLine: 11, quoteMatched: true })
+  })
+
   it('moves a finding whose quote is a removed row to the next line its hunk shows', () => {
     const removed = splitDiff([
       'diff --git a/a.js b/a.js',

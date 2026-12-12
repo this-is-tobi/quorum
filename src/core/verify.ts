@@ -35,7 +35,7 @@ const MAX_QUOTE = 2000
  */
 const MAX_SEARCH = 16_000
 /**
- * The fewest characters, white space not counted, a quote holds for the harness to move a finding
+ * The fewest characters, white space and hidden characters not counted, a quote holds for the harness to move a finding
  * to it. A shorter one (a brace, `end`, `return`) stands in too many places of a file to say which
  * line the finder meant, so the finding stays where it was cited.
  */
@@ -336,16 +336,17 @@ function nearestOccurrence(rows: AnchorRows, cited: number, wanted: string): num
 /**
  * Where the finding's quote stands in the cited file's section, when it is not at the cited line: the
  * line of the occurrence nearest `cited`, and what `locate` reads there. Undefined, so the finding stays
- * where it was cited, when the quote holds fewer than `MIN_ANCHOR_QUOTE` characters that are not white
- * space (or more than `MAX_QUOTE`), when it is in the section nowhere, when two occurrences stand at the
+ * where it was cited, when the quote holds fewer than `MIN_ANCHOR_QUOTE` characters that are neither white
+ * space nor hidden (or more than `MAX_QUOTE`), when it is in the section nowhere, when two occurrences stand at the
  * nearest distance, when it stands more than `MAX_ANCHOR_OCCURRENCES` times in the window, or when the evidence
- * at the line holds no more than a part of it. The search reads
+ * at the line holds no more than a part of it, that evidence being what `locate` reads, whole, as the unmoved check reads it,
+ * before `verifyFindings` caps what the finding carries. The search reads
  * the window around the cited line that `windowAround` takes, so it stays cheap on a hostile file, and
  * only ever within the one section the finding cites.
  */
 function anchorOf(sections: ReadonlyMap<string, string>, file: string, cited: number, quote: string): { readonly line: number, readonly located: FindingLocation } | undefined {
   const wanted = collapse(quote)
-  if (wanted.length > MAX_QUOTE || wanted.replaceAll(' ', '').length < MIN_ANCHOR_QUOTE) return undefined
+  if (wanted.length > MAX_QUOTE || stripHidden(wanted).replaceAll(' ', '').length < MIN_ANCHOR_QUOTE) return undefined
   const section = sectionFor(sections, file)
   if (!section) return undefined
   const line = nearestOccurrence(rowsOf(hunksOf(sections, section.path, section.text)), cited, wanted)

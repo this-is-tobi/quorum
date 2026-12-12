@@ -1246,24 +1246,101 @@ describe('a bad reply, sent once more', () => {
     expect(progress.filter(event => event.type === 'call:retry')).toEqual([])
   })
 
-  it('sends no once-more to a provider found down since, and ends the call with its bad reply', async () => {
+  /** A context whose health lists, in `told`, every error a call of the review told it. */
+  const listening = (clock: FakeClock): { ctx: RunContext, events: QuorumEvent[], progress: QuorumEvent[], told: unknown[] } => {
+    const made = context(clock)
+    const told: unknown[] = []
+    const { health } = made.ctx
+    return {
+      ...made,
+      ctx: {
+        ...made.ctx,
+        health: {
+          ...health,
+          failed: (provider, id, error, attemptMs) => {
+            told.push(error)
+            return health.failed(provider, id, error, attemptMs)
+          },
+        },
+      },
+      told,
+    }
+  }
+  /** Three calls of other callers end in a row while an attempt is in flight: the provider is found down when its reply comes. */
+  const findDown = (ctx: RunContext, provider: Provider): void => {
+    for (let call = 0; call < 3; call++) ctx.health.failed(provider, 'p', reasoningOnly())
+  }
+
+  it('sends no once-more to a provider found down since, and ends the call with its ProviderDownError, counted nowhere', async () => {
     const clock = fakeClock(0.5)
-    const { ctx, progress } = context(clock)
+    const { ctx, events, progress, told } = listening(clock)
     let ran = 0
-    // Three calls of other callers end in a row while this one's attempt is in flight: the provider is found down when its reply comes.
-    const found: ProviderDownError[] = []
     const failing = target(async () => {
       ran += 1
-      for (let call = 0; call < 3; call++) {
-        const down = ctx.health.failed(failing.provider, 'p', reasoningOnly())
-        if (down !== undefined) found.push(down)
-      }
+      findDown(ctx, failing.provider)
       throw reasoningOnly()
     }, { retries: 2 })
-    await expect(settle(clock, callProvider(ctx, researcher, failing, () => request))).rejects.toMatchObject({ kind: 'no-answer' })
-    expect(found).toHaveLength(1)
+    const error = await settle(clock, callProvider(ctx, researcher, failing, () => request)).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(ProviderDownError)
+    expect(error).toBe(ctx.health.refused(failing.provider))
     expect(ran).toBe(1)
     expect(progress.filter(event => event.type === 'call:retry')).toEqual([])
+    // The call told the health nothing: the three calls that found the provider down are the only ones it was told of, and its end is no fourth.
+    expect(told).toHaveLength(3)
+    expect(events).toEqual([
+      expect.objectContaining({ type: 'call', ok: false }),
+    ])
+    expect(events[0]).not.toHaveProperty('failure')
+  })
+
+  it('ends a call whose once-more the stop and the down rule both refuse with the stop\'s reason', async () => {
+    const clock = fakeClock(0.5)
+    const { ctx, events, progress } = listening(clock)
+    const interrupt = new AbortController()
+    const reason = new LimitError('interrupted', 'the review was interrupted')
+    let ran = 0
+    const slow = target(async () => {
+      ran += 1
+      interrupt.abort(reason)
+      findDown(ctx, slow.provider)
+      throw reasoningOnly()
+    }, { retries: 2 })
+    await expect(settle(clock, callProvider({ ...ctx, stop: interrupt.signal }, researcher, slow, () => request))).rejects.toBe(reason)
+    expect(ctx.health.refused(slow.provider)).toBeDefined()
+    expect(ran).toBe(1)
+    expect(progress.filter(event => event.type === 'call:retry')).toEqual([])
+    expect(events).toEqual([
+      expect.objectContaining({ type: 'call', ok: false }),
+    ])
+    expect(events[0]).not.toHaveProperty('failure')
+  })
+
+  it('joins the unread reply\'s usage to the call when the down rule ends its once-more', async () => {
+    const clock = fakeClock(0.5)
+    const { ctx, events, progress, told } = listening(clock)
+    let ran = 0
+    // The reply comes after the provider was found down, and the check refuses it.
+    const down = target(async () => {
+      ran += 1
+      findDown(ctx, down.provider)
+      return reply('bad', { inputTokens: 100, outputTokens: 10 })
+    }, { retries: 2 })
+    const error = await settle(clock, callProvider(ctx, researcher, down, () => request, {
+      check: refusing([]),
+    })).catch((caught: unknown) => caught)
+    expect(error).toBe(ctx.health.refused(down.provider))
+    expect(ran).toBe(1)
+    expect(progress.filter(event => event.type === 'call:retry')).toEqual([])
+    expect(told).toHaveLength(3)
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'call',
+        ok: false,
+        usage: { inputTokens: 100, outputTokens: 10 },
+        spent: 110,
+      }),
+    ])
+    expect(events[0]).not.toHaveProperty('failure')
   })
 })
 
