@@ -601,7 +601,7 @@ export const contextRecord = z.strictObject({
 
 /**
  * What a review moved by itself: a provider's id, the setting, what it moved from and to, and the cause, each setting
- * and cause one of the closed lists of `Adaptation`.
+ * and cause one of the closed lists of `Adaptation`, and `trained` on a window that is a model's trained context.
  */
 export const adaptation = z.strictObject({
   provider: z.string(),
@@ -627,6 +627,7 @@ export const adaptation = z.strictObject({
     'loaded-window',
     'lowering-refused',
   ]),
+  trained: z.literal(true).optional(),
 })
 
 /** The most characters of a string, and the most entries of a record or a list, a settings record holds. */

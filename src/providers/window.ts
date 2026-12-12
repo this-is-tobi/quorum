@@ -75,7 +75,11 @@ function failureOf(error: unknown): Discovery {
   }
 }
 
-/** llama.cpp's `/props`: the per-slot window, which a router with no instance reports as 0, and its slots. */
+/**
+ * llama.cpp's `/props`: the per-slot window, which a router with no instance reports as 0, and its slots. The slots are advisory,
+ * since they only choose how many calls go at once, so a `total_slots` that is no whole number of at least 1 is dropped, and the
+ * window alone is read: the window is what the review counts.
+ */
 function readLlamacpp(reply: unknown): Discovery {
   const loaded = member(member(reply, 'default_generation_settings'), 'n_ctx')
   if (loaded === 0) return NOT_LOADED
@@ -99,27 +103,43 @@ function readVllm(reply: unknown, model: string): Discovery {
     : { kind: 'read', window }
 }
 
-/** LM Studio's models list: the least `context_length` of the loaded instances of the model, and `parallel` of the one instance. */
+/**
+ * LM Studio's models list: the least `context_length` of the loaded instances of the model, and `parallel` of the one instance. An
+ * entry whose `key` is the model and whose `loaded_instances` is no list is a malformed reply, so the read is unreadable; an entry
+ * of another key is skipped when its list is malformed, since it cannot be told to hold the model. A `parallel` that is no whole
+ * number of at least 1 is dropped and not unreadable, as slots are advisory. The instances are counted in one loop with no
+ * spread, within the reply's own cap.
+ */
 function readLmstudio(reply: unknown, model: string): Discovery {
   const models = member(reply, 'models')
   if (!Array.isArray(models)) return UNREADABLE
-  const instances: unknown[] = []
+  let count = 0
+  let window = Infinity
+  let slots: unknown
   for (const entry of models as unknown[]) {
     const loaded = member(entry, 'loaded_instances')
-    if (!Array.isArray(loaded)) continue
-    if (member(entry, 'key') === model || loaded.some(instance => member(instance, 'id') === model)) instances.push(...loaded as unknown[])
+    const named = member(entry, 'key') === model
+    if (!Array.isArray(loaded)) {
+      if (named) return UNREADABLE
+      continue
+    }
+    if (!named && !loaded.some(instance => member(instance, 'id') === model)) continue
+    for (const instance of loaded as unknown[]) {
+      const config = member(instance, 'config')
+      const length = windowOf(member(config, 'context_length'))
+      if (length === undefined) return UNREADABLE
+      window = Math.min(window, length)
+      if (count === 0) slots = member(config, 'parallel')
+      count += 1
+    }
   }
-  if (instances.length === 0) return NOT_LOADED
-  const windows = instances.map(instance => windowOf(member(member(instance, 'config'), 'context_length')))
-  if (windows.includes(undefined)) return UNREADABLE
-  const window = Math.min(...windows as number[])
-  const slots = member(member(instances[0], 'config'), 'parallel')
-  return instances.length === 1 && slotsProblem(slots) === undefined
+  if (count === 0) return NOT_LOADED
+  return count === 1 && slotsProblem(slots) === undefined
     ? { kind: 'read', window, slots: slots as number }
     : { kind: 'read', window }
 }
 
-/** Ollama's show: the trained context length, under the key its architecture names. */
+/** Ollama's show: the trained context length, under the key its architecture names. It is the most a `num_ctx` loads, not a window held now, so the read says it is `trained`. */
 function readOllama(reply: unknown): Discovery {
   const info = member(reply, 'model_info')
   const architecture = member(info, 'general.architecture')
@@ -127,7 +147,7 @@ function readOllama(reply: unknown): Discovery {
   const window = windowOf(member(info, `${architecture}.context_length`))
   return window === undefined
     ? UNREADABLE
-    : { kind: 'read', window }
+    : { kind: 'read', window, trained: true }
 }
 
 /**

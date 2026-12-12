@@ -335,8 +335,8 @@ A local server serves the window it was started with, which can be less than the
 | --- | --- | --- |
 | `llamacpp` preset | `GET <root>/props?model=<model>` | `default_generation_settings.n_ctx` as the window, where `0` is a router with no instance loaded; `total_slots` as the slots |
 | `vllm` preset | `GET <baseUrl>/models` | The `max_model_len` of the entry whose `id` is the model; no entry is not loaded |
-| `lmstudio` preset | `GET <root>/api/v1/models` | The least `config.context_length` among the loaded instances of the model; `config.parallel` as the slots when exactly one instance matches |
-| `ollama` preset, or the `ollama` protocol with no preset | `POST <baseUrl>/api/show`, with the model's id alone | The trained context length, `<architecture>.context_length` in `model_info`, which is the most Ollama loads for the `num_ctx` quorum sends |
+| `lmstudio` preset | `GET <root>/api/v1/models` | The least `config.context_length` among the loaded instances of the model; `config.parallel` as the slots when exactly one instance matches. An entry for the model, by its `key`, whose `loaded_instances` is no list, or an instance with no `context_length`, is unreadable, where a model listed with no instance is not loaded |
+| `ollama` preset, or the `ollama` protocol with no preset | `POST <baseUrl>/api/show`, with the model's id alone | The trained context length, `<architecture>.context_length` in `model_info`: the most Ollama loads for the `num_ctx` quorum sends, not a window it holds now. A review that finds it lower than `contextTokens` sends it as `num_ctx`, and says it is the model's trained context |
 | `openai-compatible` with no preset | `GET <root>/api/version` | No window: an answer of Ollama's shape refuses the review, as [An Ollama server behind `/v1`](#an-ollama-server-behind-v1) says |
 | `ollama-cloud`, every hosted preset, `anthropic`, `gemini`, `claude-code`, and a provider object that states none | None | None |
 

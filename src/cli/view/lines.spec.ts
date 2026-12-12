@@ -6,7 +6,7 @@ import { resolvedConfig } from '../../testing/bench.ts'
 import { longReview, replay, slowResearch } from '../../testing/events.ts'
 import { contextDocument, contextReport, coverageRecord } from '../../testing/report.ts'
 import { viewFacts } from '../render.ts'
-import { elapsedWords, heartbeatLine, loadedWindowHead, logLines, renderEvent, STATE_NOTICE_MS, unreadFailureWords } from './lines.ts'
+import { elapsedWords, heartbeatLine, loadedWindowHead, logLines, renderEvent, STATE_NOTICE_MS, trainedContextHead, unreadFailureWords } from './lines.ts'
 import { DEFAULT_FACTS, fold, startState } from './model.ts'
 import type { ViewFacts, ViewState } from './model.ts'
 
@@ -293,6 +293,21 @@ describe('renderEvent', () => {
       'api: the server loaded a window of 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it',
     ],
     [
+      'the trained context of a model below contextTokens',
+      {
+        type: 'adapted',
+        adaptation: {
+          provider: 'api',
+          setting: 'window',
+          from: '32768',
+          to: '8192',
+          cause: 'loaded-window',
+          trained: true,
+        },
+      },
+      'api: the model\'s trained context is 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it',
+    ],
+    [
       'the count moved to the server',
       {
         type: 'adapted',
@@ -396,6 +411,7 @@ describe('renderEvent', () => {
       { glyph: 'adapted', text: 'api: the server loaded a window of 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it' },
     ])
     expect(loadedWindowHead('api', 8192, 32_768)).toBe('api: the server loaded a window of 8192 tokens, less than contextTokens 32768')
+    expect(trainedContextHead('api', 8192, 32_768)).toBe('api: the model\'s trained context is 8192 tokens, less than contextTokens 32768')
     expect(unreadFailureWords('http', 404)).toBe('http 404')
     expect(unreadFailureWords('http')).toBe('http')
     expect(unreadFailureWords('timeout', 404)).toBe('timeout')

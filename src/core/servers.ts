@@ -247,6 +247,9 @@ export function loadedRuns(runs: readonly ProfileRun[], reads: ReadonlyMap<Provi
           from: String(target.window),
           to: String(lowered.loaded),
           cause: 'loaded-window',
+          ...discovery?.kind === 'read' && discovery.trained === true
+            ? { trained: true as const }
+            : {},
         })
       } else if (discovery?.kind === 'unread' && target.window !== undefined) {
         unread.push({

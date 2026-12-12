@@ -959,7 +959,8 @@ export type ReviewSource
  * (`stream-answered-whole`); `replyTokens` moves from `derived`, a reply budget the core derives from the provider's facts, to the
  * tokens a learned cut on the way lets through, which every later reply of the provider is held to (`cut-on-the-way`). `tokenCount` moves from `bytes` to `server`
  * when the byte bound refused a request the server's own count could hold (`byte-bound-refused`), and `window` moves down to
- * the window the server loaded (`loaded-window`).
+ * the window the server loaded (`loaded-window`). A `window` entry holds `trained` when the number is the model's trained context,
+ * the most the server loads for the `num_ctx` a request sends (Ollama's), and no window the server holds now.
  */
 export interface Adaptation {
   provider: string
@@ -967,6 +968,7 @@ export interface Adaptation {
   from: string
   to: string
   cause: 'cut-off-thinking' | 'no-answer-thinking' | 'empty-reply' | 'format-refused' | 'stream-refused' | 'stream-answered-whole' | 'cut-on-the-way' | 'byte-bound-refused' | 'loaded-window' | 'lowering-refused'
+  trained?: true
 }
 
 /** A model a provider's replies named in one review, and how many replies named it. */
@@ -1198,8 +1200,8 @@ export interface QuorumOptions {
   /**
    * Maximum simultaneous provider calls per review, shared by every profile, which pins today's one limit with no lane, no event and no
    * pacing. Unset, each provider has a lane of its own under a ceiling of `REVIEW_CEILING` calls in all, which starts at `LANE_START`
-   * (or at the `slots` the provider states), grows while the provider's rate-limit headers hold one more call, halves on a throttle and
-   * waits out a Retry-After.
+   * (or at the `slots` the provider states or its server reports through `discover`, the lesser when both are known), grows while the
+   * provider's rate-limit headers hold one more call, halves on a throttle and waits out a Retry-After.
    */
   readonly concurrency?: number
   /** How many findings each research request asks for at most, and the most of the research each profile sends to its panel unless `findingsCap` says another; `DEFAULT_MAX_FINDINGS` when unset. */

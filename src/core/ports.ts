@@ -171,12 +171,13 @@ export type WindowFailure = 'network' | 'timeout' | 'http' | 'unreadable' | 'not
 /**
  * What a provider's server said of itself before a review's first request: code words and numbers only, never the
  * server's text. `read` holds what it reported, the window it loaded in tokens and the calls it serves at once, each
- * a whole number of at least 1 and each only when reported (a `read` with neither found nothing to report); `unread`
- * holds why it could not be read, and the status of the reply when it was a refused one, from 100 to 599; `refused`
- * says the endpoint is one the review must not use.
+ * a whole number of at least 1 and each only when reported (a `read` with neither found nothing to report); `trained`
+ * is `true` when the window is the model's trained context, the most the server loads for the `num_ctx` a request
+ * sends, and no window it holds now (Ollama's); `unread` holds why it could not be read, and the status of the reply
+ * when it was a refused one, from 100 to 599; `refused` says the endpoint is one the review must not use.
  */
 export type Discovery
-  = | { readonly kind: 'read', readonly window?: number, readonly slots?: number }
+  = | { readonly kind: 'read', readonly window?: number, readonly slots?: number, readonly trained?: true }
     | { readonly kind: 'unread', readonly failure: WindowFailure, readonly status?: number }
     | { readonly kind: 'refused', readonly reason: 'ollama-openai' }
 
@@ -191,7 +192,11 @@ const WINDOW_FAILURES: ReadonlySet<unknown> = new Set<WindowFailure>([
 /** Stands for an own property that is a getter or an accessor, or that could not be read: it is never run, and never data. */
 const HIDDEN = Symbol('hidden')
 
-/** The own data property `name` of `value`: nothing when it is not set, `HIDDEN` when it is not plain data. Never runs a getter. */
+/**
+ * The own data property `name` of `value`: nothing when it is not set, `HIDDEN` when it is not plain data. Never runs a getter.
+ * It is not `ownData` of `facts.ts`: that module imports this one, so importing it here is a cycle, and it reads a getter as not
+ * set, where a discovery must tell the two apart, since a getter makes the whole read unreadable.
+ */
 function ownData(value: object, name: string): unknown {
   try {
     const descriptor = Object.getOwnPropertyDescriptor(value, name)
@@ -207,9 +212,10 @@ function ownData(value: object, name: string): unknown {
 /**
  * A discovery as the core reads what a provider's `discover` answered, as own data and never trusted: a `kind` of `read`,
  * `unread` or `refused` with the fields of its form, a `window` and `slots` kept only when each passes `tokensProblem` and
- * `slotsProblem`, a `status` only when it is a whole number from 100 to 599, a `failure` only of `WindowFailure`'s words.
- * Any other value, a field that is a getter and a field that fails its check make `{ kind: 'unread', failure: 'unreadable' }`
- * as a whole, so a getter never runs and no word of the provider's reaches a line.
+ * `slotsProblem`, a `trained` only when it is `true` on a read that holds a window, a `status` only when it is a whole number
+ * from 100 to 599, a `failure` only of `WindowFailure`'s words. Any other value, a field that is a getter and a field that fails
+ * its check make `{ kind: 'unread', failure: 'unreadable' }` as a whole, so a getter never runs and no word of the provider's
+ * reaches a line.
  */
 export function discoveryOf(value: unknown): Discovery {
   const unreadable: Discovery = { kind: 'unread', failure: 'unreadable' }
@@ -218,8 +224,10 @@ export function discoveryOf(value: unknown): Discovery {
   if (kind === 'read') {
     const window = ownData(value, 'window')
     const slots = ownData(value, 'slots')
-    if (window === HIDDEN || slots === HIDDEN) return unreadable
+    const trained = ownData(value, 'trained')
+    if (window === HIDDEN || slots === HIDDEN || trained === HIDDEN) return unreadable
     if ((window !== undefined && tokensProblem(window) !== undefined) || (slots !== undefined && slotsProblem(slots) !== undefined)) return unreadable
+    if (trained !== undefined && (trained !== true || window === undefined)) return unreadable
     return {
       kind,
       ...window === undefined
@@ -228,6 +236,9 @@ export function discoveryOf(value: unknown): Discovery {
       ...slots === undefined
         ? {}
         : { slots: slots as number },
+      ...trained === undefined
+        ? {}
+        : { trained: true as const },
     }
   }
   if (kind === 'unread') {
@@ -374,8 +385,8 @@ export interface Provider {
   /**
    * How many calls the server serves at once, a whole number of at least 1: a fact the provider states of its server, such as a llama.cpp
    * server's `total_slots`. With the review's `concurrency` unset, the provider's lane starts and stays at the lesser of it and
-   * `REVIEW_CEILING`, and a throttle still halves it. No shipped adapter states it yet. It is read when the quorum is created, as an own data
-   * property, as `timeoutMs` is.
+   * `REVIEW_CEILING`, and a throttle still halves it. No shipped adapter states it: the slots a server reports come through `discover`.
+   * It is read when the quorum is created, as an own data property, as `timeoutMs` is.
    */
   readonly slots?: number
   /**

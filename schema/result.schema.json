@@ -2887,6 +2887,10 @@
                   "loaded-window",
                   "lowering-refused"
                 ]
+              },
+              "trained": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [

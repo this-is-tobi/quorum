@@ -304,6 +304,11 @@ export function loadedWindowHead(provider: string, loaded: number | string, stat
   return `${provider}: the server loaded a window of ${loaded} tokens, less than contextTokens ${stated}`
 }
 
+/** The head of the line of a model whose trained context, the most its server loads for the `num_ctx` a request sends, is below the window a provider states: `<id>: the model's trained context is <n> tokens, less than contextTokens <m>`. */
+export function trainedContextHead(provider: string, trained: number | string, stated: number | string): string {
+  return `${provider}: the model's trained context is ${trained} tokens, less than contextTokens ${stated}`
+}
+
 /** What a read that failed says of why, in words the code writes: `http <status>` for a refusal, else the failure's own code word. */
 export function unreadFailureWords(failure: Exclude<WindowFailure, 'not-loaded'>, status?: number): string {
   return failure === 'http' && status !== undefined
@@ -345,11 +350,13 @@ function streamWords(provider: string, to: string, cause: Adaptation['cause']): 
  * rest of the review and how to choose it instead, or, for a lowering the server refused, that thinking stays as
  * the server sets it. It holds a provider's id and code words only.
  */
-function adaptedWords({ provider, setting, from, to, cause }: Adaptation): string | undefined {
+function adaptedWords({ provider, setting, from, to, cause, trained }: Adaptation): string | undefined {
   if (setting === 'window') {
-    return cause === 'loaded-window'
-      ? `${loadedWindowHead(provider, to, from)}: the review counts ${to}; set contextTokens to it`
-      : undefined
+    if (cause !== 'loaded-window') return undefined
+    const head = trained === true
+      ? trainedContextHead(provider, to, from)
+      : loadedWindowHead(provider, to, from)
+    return `${head}: the review counts ${to}; set contextTokens to it`
   }
   if (setting === 'stream') return streamWords(provider, to, cause)
   if (cause === 'lowering-refused') return `${provider}: the server refused thinking lowered to ${from}: thinking stays as the server sets it for the rest of the review; set thinking to choose it yourself`

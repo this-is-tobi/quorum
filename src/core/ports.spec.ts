@@ -92,6 +92,36 @@ describe('discoveryOf', () => {
     expect(discoveryOf(value)).toEqual({ kind: 'unread', failure: 'unreadable' })
   })
 
+  it('keeps trained only when it is own data, exactly true, on a read with a window', () => {
+    const unreadable = { kind: 'unread', failure: 'unreadable' }
+    expect(discoveryOf({ kind: 'read', window: 8192, trained: true })).toStrictEqual({ kind: 'read', window: 8192, trained: true })
+    expect(discoveryOf({
+      kind: 'read',
+      window: 8192,
+      slots: 2,
+      trained: true,
+    })).toStrictEqual({
+      kind: 'read',
+      window: 8192,
+      slots: 2,
+      trained: true,
+    })
+    expect(discoveryOf({ kind: 'read', window: 8192, trained: undefined })).toStrictEqual({ kind: 'read', window: 8192 })
+    for (const bad of ['yes', 'true', 1, false, null, {}]) {
+      expect(discoveryOf({ kind: 'read', window: 8192, trained: bad }), JSON.stringify(bad)).toEqual(unreadable)
+    }
+    expect(discoveryOf(Object.defineProperty({ kind: 'read', window: 8192 }, 'trained', {
+      get: () => true,
+      enumerable: true,
+    }))).toEqual(unreadable)
+    expect(discoveryOf(Object.create({ trained: true }, {
+      kind: { value: 'read', enumerable: true },
+      window: { value: 8192, enumerable: true },
+    }) as unknown)).toStrictEqual({ kind: 'read', window: 8192 })
+    expect(discoveryOf({ kind: 'read', trained: true })).toEqual(unreadable)
+    expect(discoveryOf({ kind: 'read', slots: 2, trained: true })).toEqual(unreadable)
+  })
+
   it('never runs a getter of a discovery', () => {
     let ran = 0
     const getter = {
