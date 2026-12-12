@@ -1,7 +1,8 @@
 /**
  * The core of `quorum check`: a few small requests of fixed text to one provider, and what they show of it, as code words and
  * numbers. It sends at most four requests (its own mode, prompt mode, thinking lowered, and a list under a limit of 64 tokens),
- * reads its server's window and, where it counts, one count, and reports what works, what to set and whether it passed.
+ * reads its server's window and, where it counts, one count, and reports what works, what to set, which later request failed, how
+ * long it took on its clock and whether it passed.
  *
  * The report holds no word of a reply, an error or a server: a reply is only parsed for `ok` and `items`, and a failure is read as
  * `providerFailure` reads it. Nothing is suggested that a request did not confirm.
@@ -13,8 +14,8 @@ import { failureUsage, lackOf, ownData, ownUsage, providerFailure } from './fact
 import { thinkingLowersTo } from './adapt.ts'
 import { extractJsonObject, holdsReasoning } from './output.ts'
 import type { CompletionRequest, CompletionResponse, Discovery, JsonSchema, Provider } from './ports.ts'
-import { READ_TIMEOUT_MS, readServer } from './servers.ts'
-import { statedInteger, targetOf } from './stages/context.ts'
+import { loadedTarget, READ_TIMEOUT_MS, readServer } from './servers.ts'
+import { statedWorstCase, targetOf } from './stages/context.ts'
 import type { Target } from './stages/context.ts'
 import type { CallFailure, ProviderRef, Usage } from './types.ts'
 
@@ -66,14 +67,25 @@ const LIST_SCHEMA: JsonSchema = {
 /** What a check found of one provider: code words and numbers only. */
 export interface ProviderCheck {
   readonly provider: Readonly<ProviderRef>
-  /** Whether the first request reached the server, and the failure it ended with when it did not answer. */
-  readonly reached: { readonly outcome: 'answered' | 'unreachable' | 'key-refused' | 'failed', readonly failure?: CallFailure }
+  /**
+   * Whether the first request reached the server, and the failure it ended with when it did not answer: `unsent` when the cap
+   * stopped the check before the request, so no chat request or count was sent (the server's own numbers are read before it).
+   */
+  readonly reached: { readonly outcome: 'answered' | 'unreachable' | 'key-refused' | 'failed' | 'unsent', readonly failure?: CallFailure }
+  /**
+   * `json` for a provider quorum may move to prompt mode (it states `adapts.prompt`, so its first request is in JSON mode), `own`
+   * for one whose mode quorum never moves (a set `structuredOutput`, `anthropic`, `claude-code`). The check cannot read a set
+   * mode, and claims none.
+   */
+  readonly mode: 'json' | 'own'
   /** `works` in the provider's own mode, `prompt-works` once prompt mode answered, `fails` when neither did. */
   readonly json?: 'works' | 'prompt-works' | 'fails'
   /** Where the answer sat: in the reply, only in reasoning, or in the reply once thinking was lowered. */
   readonly answer?: 'reply' | 'reasoning-only' | 'reply-with-thinking-lowered'
   /** The level of the request that answered once thinking was lowered. */
   readonly lowered?: 'low' | 'off'
+  /** The later request that failed as a call, and how: the prompt mode request that ended `json: 'fails'`, or the one with thinking lowered. */
+  readonly failed?: { readonly request: 'prompt' | 'thinking', readonly failure: CallFailure }
   /**
    * Whether the server honoured a limit of `CHECK_LIMIT_TOKENS` on the reply, with the output tokens it reported; `failure` is set,
    * with `unknown`, when the limit request itself failed, which no answer to read could show.
@@ -82,16 +94,25 @@ export interface ProviderCheck {
   /** The window the provider states and what its server said of itself. */
   readonly window: { readonly stated?: number, readonly discovery?: Discovery }
   /** The server's count of the mode request with its byte bound, which the count agrees with when it is at most it; or why it gave none. */
-  readonly count?: { readonly tokens: number, readonly bound?: number } | { readonly failure: CallFailure }
+  readonly count?: { readonly tokens: number, readonly bound: number } | { readonly failure: CallFailure }
   /** The requests sent. */
   readonly requests: number
   /** The tokens they spent: each one's reported usage, or its reservation when it reported none. */
   readonly spent: number
   /** Set when the cap stopped the check before a request. */
   readonly capped: boolean
+  /** How long the check took, in milliseconds on its clock: the server's read, the requests and the count. */
+  readonly durationMs: number
   /** The settings the requests confirmed, as the configuration names them. */
-  readonly settings: Readonly<Record<string, string | number>>
+  readonly settings: Readonly<CheckSettings>
   readonly passed: boolean
+}
+
+/** The settings a check can confirm, as the configuration names them. */
+interface CheckSettings {
+  structuredOutput?: 'prompt'
+  thinking?: 'low' | 'off'
+  contextTokens?: number
 }
 
 /** What one request came to: the response, or what its call ended with. */
@@ -122,8 +143,9 @@ interface Found {
   json?: ProviderCheck['json']
   answer?: ProviderCheck['answer']
   lowered?: 'low' | 'off'
+  failed?: ProviderCheck['failed']
   limit?: ProviderCheck['limit']
-  settings: Record<string, string | number>
+  settings: CheckSettings
 }
 
 const encoder = new TextEncoder()
@@ -137,15 +159,14 @@ function textsOf(request: CompletionRequest): string {
 
 /** The tokens `request` is reserved: the provider's worst case when it states one, else its reply budget and the bytes of its texts. */
 function reservationOf(target: Target, request: CompletionRequest): number {
-  const stated = target.worstCase === undefined
-    ? undefined
-    : statedInteger(target.worstCase, target.provider, request)
-  return stated !== undefined && stated >= 1
-    ? stated
-    : (request.replyTokens ?? 0) + encoder.encode(textsOf(request)).length
+  return statedWorstCase(target, request) ?? (request.replyTokens ?? 0) + encoder.encode(textsOf(request)).length
 }
 
-/** What `run` came to within `ms` on `clock`: its value, what it threw, or the deadline, which aborts its signal. The stop of `signal` rejects with its reason. */
+/**
+ * What `run` came to within `ms` on `clock`: its value, what it threw, or the deadline, which aborts its signal. The stop of `signal`
+ * rejects with its reason. It is not `readServer`'s race: a read aborts its provider a second before its end, so a provider that
+ * answers from the abort is heard, where a request has no such grace, and its deadline ends it at once.
+ */
 async function bounded<T>(run: (signal: AbortSignal) => Promise<T>, ms: number, clock: Clock, signal: AbortSignal | undefined): Promise<{ readonly value: T } | { readonly failed: unknown } | { readonly timedOut: true }> {
   signal?.throwIfAborted()
   const deadline = new AbortController()
@@ -205,7 +226,7 @@ function repliedWith(value: unknown): Reply {
     : { failed: undefined }
 }
 
-/** Sends `request` unless its reservation would pass the cap, and counts what it spent; none when the cap stopped the check. */
+/** Sends `request` unless its reservation would go over the cap, and counts what it spent; none when the cap stopped the check. */
 async function ask(session: Session, request: CompletionRequest): Promise<Reply | undefined> {
   const { target, clock, signal } = session
   const reserved = reservationOf(target, request)
@@ -262,7 +283,7 @@ function stepOf(reply: Reply): Step {
 
 /** What the first request's step says of the server: reached, or why not. */
 function reachedOf(step: Step | undefined): ProviderCheck['reached'] {
-  if (step === undefined) return { outcome: 'failed' }
+  if (step === undefined) return { outcome: 'unsent' }
   if (step.kind !== 'failed') return { outcome: 'answered' }
   const { failure } = step
   if (failure.kind === 'network') return { outcome: 'unreachable', failure }
@@ -345,7 +366,7 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
   const { target } = session
   const first = requestOf(CHECK_OK_TEXT, { name: 'check', schema: OK_SCHEMA }, CHECK_REPLY_TOKENS)
   const found: Found = {
-    reached: { outcome: 'failed' },
+    reached: { outcome: 'unsent' },
     settings: {},
   }
   const one = await ask(session, first)
@@ -366,6 +387,7 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
     step = stepOf(two)
     if (step.kind === 'format' || step.kind === 'failed') {
       found.json = 'fails'
+      if (step.kind === 'failed') found.failed = { request: 'prompt', failure: step.failure }
       return { found, first }
     }
   }
@@ -377,7 +399,12 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
     if (level === undefined) return { found, first }
     settled = { ...mode, thinking: level }
     const three = await ask(session, settled)
-    if (three === undefined || stepOf(three).kind !== 'ok') return { found, first }
+    if (three === undefined) return { found, first }
+    const lowering = stepOf(three)
+    if (lowering.kind !== 'ok') {
+      if (lowering.kind === 'failed') found.failed = { request: 'thinking', failure: lowering.failure }
+      return { found, first }
+    }
     found.answer = 'reply-with-thinking-lowered'
     found.lowered = level
     found.settings.thinking = level
@@ -436,7 +463,7 @@ async function countOf(session: Session, request: CompletionRequest): Promise<No
 
 /** Whether a count agrees with its byte bound: it is at most it. A count that failed does not agree. */
 function agrees(count: NonNullable<ProviderCheck['count']>): boolean {
-  return 'tokens' in count && count.bound !== undefined && count.tokens <= count.bound
+  return 'tokens' in count && count.tokens <= count.bound
 }
 
 /**
@@ -446,6 +473,7 @@ function agrees(count: NonNullable<ProviderCheck['count']>): boolean {
  */
 export async function checkProvider(provider: Provider, options: { readonly signal?: AbortSignal, readonly clock?: Clock } = {}): Promise<ProviderCheck> {
   const { signal, clock = systemClock } = options
+  const started = clock.now()
   const target = targetOf(provider)
   const discovery = target.discover === undefined
     ? undefined
@@ -462,13 +490,14 @@ export async function checkProvider(provider: Provider, options: { readonly sign
   const count = target.counts === true && found.reached.outcome === 'answered'
     ? await countOf(session, first)
     : undefined
-  const loaded = discovery?.kind === 'read' && discovery.window !== undefined && target.window !== undefined && discovery.window < target.window
-    ? discovery.window
-    : undefined
+  const { loaded } = loadedTarget(target, discovery)
   if (loaded !== undefined) found.settings.contextTokens = loaded
   return {
     provider: target.ref,
     reached: found.reached,
+    mode: target.adapts?.prompt === true
+      ? 'json'
+      : 'own',
     ...found.json === undefined
       ? {}
       : { json: found.json },
@@ -478,6 +507,9 @@ export async function checkProvider(provider: Provider, options: { readonly sign
     ...found.lowered === undefined
       ? {}
       : { lowered: found.lowered },
+    ...found.failed === undefined
+      ? {}
+      : { failed: found.failed },
     ...found.limit === undefined
       ? {}
       : { limit: found.limit },
@@ -495,6 +527,7 @@ export async function checkProvider(provider: Provider, options: { readonly sign
     requests: session.requests,
     spent: session.spent,
     capped: session.capped,
+    durationMs: Math.round(clock.now() - started),
     settings: found.settings,
     passed: found.reached.outcome === 'answered'
       && found.json === 'works'

@@ -397,20 +397,28 @@ export function statedInteger(stating: (request: CompletionRequest) => unknown, 
 }
 
 /**
- * The tokens one attempt of `request` is reserved: the worst case the provider states, called once with the
- * request and the provider as `this`, when it returns a safe integer of at least 1. A provider that states
+ * The worst case `target`'s provider states for `request`: called once with the request and the provider as `this`, and a safe
+ * integer of at least 1. A provider that states none, a result that is anything else (a promise included, whose rejection is marked
+ * handled) and a throw all state nothing. It never throws. `reservationOf` and `quorum check` read it, so one branch decides what a
+ * stated worst case is.
+ */
+export function statedWorstCase(target: Target, request: CompletionRequest): number | undefined {
+  if (target.worstCase === undefined) return undefined
+  const stated = statedInteger(target.worstCase, target.provider, request)
+  return stated !== undefined && stated >= 1
+    ? stated
+    : undefined
+}
+
+/**
+ * The tokens one attempt of `request` is reserved: the worst case the provider states (`statedWorstCase`). A provider that states
  * none, a result that is anything else (a promise included, whose rejection is marked handled) and a throw
  * all reserve the core's own count of the request plus
  * `TEMPLATE_TOKENS` for what a server adds and `DEFAULT_REPLY_TOKENS` for the reply, so a worst case that
  * misbehaves never reserves nothing. It never throws.
  */
 export function reservationOf(target: Target, request: CompletionRequest): number {
-  const stated = target.worstCase === undefined
-    ? undefined
-    : statedInteger(target.worstCase, target.provider, request)
-  return stated !== undefined && stated >= 1
-    ? stated
-    : requestTokens(request) + TEMPLATE_TOKENS + DEFAULT_REPLY_TOKENS
+  return statedWorstCase(target, request) ?? requestTokens(request) + TEMPLATE_TOKENS + DEFAULT_REPLY_TOKENS
 }
 
 /**
