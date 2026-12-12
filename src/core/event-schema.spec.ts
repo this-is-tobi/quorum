@@ -3,9 +3,11 @@ import type { z } from 'zod'
 import { BUILT_IN_PROFILES } from '../profiles/index.ts'
 import { EVENT_SAMPLES, interrupted, longReview, providerDown, slowResearch, streamedReview, twoProfiles } from '../testing/events.ts'
 import type { Timed } from '../testing/events.ts'
+import { providerCheck } from '../testing/check.ts'
 import { memoryReader } from '../testing/related.ts'
 import { MAX_MODEL } from './verify.ts'
-import { cliLineSchema, eventSchema, progressLineSchema } from './event-schema.ts'
+import type { CheckEvent, CheckRequest, ProviderCheck } from './check.ts'
+import { CHECK_REQUESTS, checkEventSchema, cliLineSchema, eventSchema, progressLineSchema, providerCheckSchema } from './event-schema.ts'
 import type { CompletionRequest, Provider, QuorumPorts } from './ports.ts'
 import { createQuorum } from './quorum.ts'
 import type { Profile, QuorumEvent, ReviewSource } from './types.ts'
@@ -389,6 +391,331 @@ describe('eventSchema', () => {
   })
 })
 
+/** One sample of each event of a check, over the record `providerCheck` builds. */
+const CHECK_SAMPLES = {
+  'check:start': {
+    type: 'check:start',
+    providers: ['local', 'api'],
+  },
+  'check:request': {
+    type: 'check:request',
+    provider: 'local',
+    request: 'first',
+    deadlineMs: 300_000,
+  },
+  'check:end': {
+    type: 'check:end',
+    check: providerCheck({
+      json: 'works',
+      answer: 'reply',
+      requests: 1,
+      spent: 48,
+      durationMs: 1200,
+    }),
+  },
+} as const satisfies Record<CheckEvent['type'], CheckEvent>
+
+/** The failure a call ends with, as a check records it. */
+const FAILURE = { kind: 'http', status: 503 } as const
+
+/** A record of each outcome `core/check.spec.ts` builds, by what it is: every field the record holds is set by one of them. */
+const OUTCOMES: ReadonlyArray<readonly [string, ProviderCheck]> = [
+  [
+    'answered in the provider\'s own mode',
+    providerCheck({
+      mode: 'own',
+      json: 'works',
+      answer: 'reply',
+      limit: { outcome: 'honoured', outputTokens: 64 },
+      requests: 2,
+      spent: 130.5,
+      durationMs: 840,
+      passed: true,
+    }),
+  ],
+  [
+    'answered in prompt mode',
+    providerCheck({
+      json: 'prompt-works',
+      answer: 'reply',
+      limit: { outcome: 'ignored', outputTokens: 400 },
+      requests: 3,
+      settings: { structuredOutput: 'prompt' },
+    }),
+  ],
+  [
+    'failed in both modes, the prompt request as a failed call',
+    providerCheck({
+      json: 'fails',
+      failed: { request: 'prompt', failure: FAILURE },
+      requests: 2,
+    }),
+  ],
+  [
+    'answered only in reasoning, with nothing to lower',
+    providerCheck({ answer: 'reasoning-only', requests: 1 }),
+  ],
+  [
+    'answered once thinking was lowered',
+    providerCheck({
+      json: 'works',
+      answer: 'reply-with-thinking-lowered',
+      lowered: 'low',
+      requests: 3,
+      settings: { thinking: 'low' },
+    }),
+  ],
+  [
+    'lowered thinking that failed as a call',
+    providerCheck({
+      answer: 'reasoning-only',
+      failed: {
+        request: 'thinking',
+        failure: { kind: 'timeout', stalledMs: 60_000 },
+      },
+      requests: 2,
+    }),
+  ],
+  [
+    'a limit the server misreported',
+    providerCheck({
+      json: 'works',
+      answer: 'reply',
+      limit: { outcome: 'misreported' },
+      requests: 2,
+    }),
+  ],
+  [
+    'a limit request that failed',
+    providerCheck({
+      json: 'works',
+      answer: 'reply',
+      limit: {
+        outcome: 'unknown',
+        failure: { kind: 'network' },
+      },
+      requests: 2,
+    }),
+  ],
+  [
+    'an unreachable server',
+    providerCheck({
+      reached: {
+        outcome: 'unreachable',
+        failure: { kind: 'network' },
+      },
+      requests: 1,
+    }),
+  ],
+  [
+    'a refused key',
+    providerCheck({
+      reached: {
+        outcome: 'key-refused',
+        failure: { kind: 'http', status: 401 },
+      },
+      requests: 1,
+    }),
+  ],
+  [
+    'a first request that failed',
+    providerCheck({
+      reached: {
+        outcome: 'failed',
+        failure: { kind: 'timeout' },
+      },
+      requests: 1,
+    }),
+  ],
+  [
+    'a check the cap stopped before its first request',
+    providerCheck({
+      reached: { outcome: 'unsent' },
+      capped: true,
+    }),
+  ],
+  [
+    'a window the server read, trained and with slots',
+    providerCheck({
+      window: {
+        stated: 32_768,
+        discovery: {
+          kind: 'read',
+          window: 8192,
+          slots: 4,
+          trained: true,
+        },
+      },
+      settings: { contextTokens: 8192 },
+    }),
+  ],
+  [
+    'a read that found nothing',
+    providerCheck({
+      window: {
+        discovery: { kind: 'read' },
+      },
+    }),
+  ],
+  [
+    'a read that failed with a status',
+    providerCheck({
+      window: {
+        stated: 8192,
+        discovery: { kind: 'unread', failure: 'http', status: 404 },
+      },
+    }),
+  ],
+  [
+    'a read the check refused',
+    providerCheck({
+      window: {
+        discovery: { kind: 'refused', reason: 'ollama-openai' },
+      },
+    }),
+  ],
+  [
+    'a count within its bound',
+    providerCheck({
+      count: { tokens: 900, bound: 1000 },
+    }),
+  ],
+  [
+    'a count that failed',
+    providerCheck({
+      count: {
+        failure: { kind: 'too-large' },
+      },
+    }),
+  ],
+]
+
+describe('checkEventSchema and providerCheckSchema', () => {
+  it('reads exactly the events a check sends, so an event it adds, drops or retypes fails the typecheck', () => {
+    expectTypeOf<z.output<typeof checkEventSchema>>().toEqualTypeOf<Mutable<CheckEvent>>()
+    expectTypeOf<z.output<typeof providerCheckSchema>>().toEqualTypeOf<Mutable<ProviderCheck>>()
+    expectTypeOf<(typeof CHECK_REQUESTS)[number]>().toEqualTypeOf<CheckRequest>()
+    expect(CHECK_REQUESTS).toEqual([
+      'read',
+      'first',
+      'prompt',
+      'thinking',
+      'limit',
+      'count',
+    ])
+  })
+
+  it('parses each check event, and refuses an unknown field', () => {
+    for (const event of Object.values(CHECK_SAMPLES)) {
+      const sent = wire(event)
+      expect(checkEventSchema.parse(sent), event.type).toEqual(sent)
+      expect(checkEventSchema.safeParse({ ...(sent as object), extra: 1 }).success, event.type).toBe(false)
+    }
+    for (const request of CHECK_REQUESTS) expect(checkEventSchema.safeParse({ ...CHECK_SAMPLES['check:request'], request }).success, request).toBe(true)
+    const refused = (event: unknown): boolean => !checkEventSchema.safeParse(wire(event)).success
+    expect(refused({ type: 'check:start', providers: [] })).toBe(true)
+    expect(refused({ type: 'check:start' })).toBe(true)
+    expect(refused({ ...CHECK_SAMPLES['check:request'], request: 'mode' })).toBe(true)
+    expect(refused({ ...CHECK_SAMPLES['check:request'], deadlineMs: -1 })).toBe(true)
+    expect(refused({ ...CHECK_SAMPLES['check:request'], deadlineMs: 1.5 })).toBe(true)
+    expect(refused({ type: 'check:end' })).toBe(true)
+    expect(refused({
+      type: 'check:end',
+      check: {
+        ...providerCheck(),
+        extra: 1,
+      },
+    })).toBe(true)
+    expect(refused({ type: 'check:stop' })).toBe(true)
+  })
+
+  it.each(OUTCOMES)('parses a check:end of every outcome core/check.spec.ts records: %s', (_, record) => {
+    const sent = wire({ type: 'check:end', check: record })
+    expect(checkEventSchema.parse(sent)).toEqual(sent)
+    expect(progressLineSchema.parse(sent)).toEqual(sent)
+    expect(providerCheckSchema.parse(wire(record))).toEqual(wire(record))
+  })
+
+  it('refuses a record that holds a field of another shape', () => {
+    const refused = (check: unknown): boolean => !providerCheckSchema.safeParse(wire(check)).success
+    expect(refused(providerCheck())).toBe(false)
+    expect(refused({
+      ...providerCheck(),
+      extra: 1,
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      mode: 'prompt',
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      reached: { outcome: 'sent' },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      reached: { outcome: 'unsent', extra: 1 },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      durationMs: 1.5,
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      requests: -1,
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      settings: { thinking: 'default' },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      settings: { structuredOutput: 'json' },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      settings: { contextTokens: 0 },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      count: { tokens: 1 },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      count: { tokens: 1, bound: 2, failure: FAILURE },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      failed: { request: 'limit', failure: FAILURE },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      window: {
+        discovery: { kind: 'unread', failure: 'gone' },
+      },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      window: {
+        discovery: { kind: 'read', trained: false },
+      },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      window: {
+        discovery: { kind: 'refused', reason: 'other' },
+      },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      limit: { outcome: 'ignored', outputTokens: -1 },
+    })).toBe(true)
+    expect(refused({
+      ...providerCheck(),
+      provider: { id: 'local' },
+    })).toBe(true)
+  })
+})
+
 describe('cliLineSchema and progressLineSchema', () => {
   const LINE = { type: 'cli:line', level: 'notice', text: 'a line' }
 
@@ -403,6 +730,7 @@ describe('cliLineSchema and progressLineSchema', () => {
   it('reads an event or a line of the CLI, and nothing else', () => {
     expect(progressLineSchema.parse(LINE)).toEqual(LINE)
     for (const event of Object.values(EVENT_SAMPLES)) expect(progressLineSchema.safeParse(wire(event)).success, event.type).toBe(true)
+    for (const event of Object.values(CHECK_SAMPLES)) expect(progressLineSchema.safeParse(wire(event)).success, event.type).toBe(true)
     expect(progressLineSchema.safeParse({ type: 'cli:status' }).success).toBe(false)
     expect(progressLineSchema.safeParse({ ...LINE, level: 'debug' }).success).toBe(false)
     expect(progressLineSchema.safeParse('{}').success).toBe(false)

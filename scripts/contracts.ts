@@ -61,7 +61,7 @@ export const CONTRACTS: readonly Contract[] = [
   },
   {
     file: 'schema/progress.schema.json',
-    build: () => contractJsonSchema(progressLineSchema, 'quorum progress line', structureOf('One JSON line of --progress json of this quorum release, an event of the review or a cli:line')),
+    build: () => contractJsonSchema(progressLineSchema, 'quorum progress line', structureOf('One JSON line of --progress json of this quorum release, an event of the review, an event of quorum check (check:start, check:request or check:end) or a cli:line')),
   },
   {
     file: 'schema/panel-suite.schema.json',

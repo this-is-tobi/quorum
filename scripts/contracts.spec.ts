@@ -11,6 +11,7 @@ import { FUNCTION_NAME } from '../src/core/related.ts'
 import { hiddenLabels, inertJson } from '../src/core/sanitize.ts'
 import { publicView } from '../src/report/view.ts'
 import { EVENT_SAMPLES, interrupted, longReview, providerDown, slowResearch, streamedReview, twoProfiles } from '../src/testing/events.ts'
+import { providerCheck } from '../src/testing/check.ts'
 import { corpusResult } from '../src/testing/github-corpus.ts'
 import { blankResult, judgedResult, relatedResult, reportResult } from '../src/testing/report.ts'
 import { CONTRACTS, contractText } from './contracts.ts'
@@ -62,7 +63,7 @@ const FILES = [
   [
     PROGRESS_FILE,
     'quorum progress line',
-    `One JSON line of --progress json of this quorum release, an event of the review or a cli:line: ${STRICT_AND_CODE}.`,
+    `One JSON line of --progress json of this quorum release, an event of the review, an event of quorum check (check:start, check:request or check:end) or a cli:line: ${STRICT_AND_CODE}.`,
   ],
   [
     SUITE_FILE,
@@ -451,6 +452,117 @@ describe('the published schema of a progress line', () => {
       ],
     ]
     for (const [name, line] of forged) expect(validate(line), name).toBe(false)
+  })
+
+  it('accepts the events of a check through the published schema, and refuses a forged one', () => {
+    const validate = compile(PROGRESS_FILE)
+    const record = providerCheck({
+      json: 'works',
+      answer: 'reply',
+      limit: { outcome: 'honoured', outputTokens: 64 },
+      window: {
+        stated: 8192,
+        discovery: { kind: 'read', window: 4096, trained: true },
+      },
+      count: { tokens: 40, bound: 100 },
+      requests: 2,
+      spent: 130.5,
+      settings: { contextTokens: 4096 },
+    })
+    const request = {
+      type: 'check:request',
+      provider: 'local',
+      request: 'first',
+      deadlineMs: 10_000,
+    }
+    const events = [
+      {
+        type: 'check:start',
+        providers: ['local', 'api'],
+      },
+      ...[
+        'read',
+        'first',
+        'prompt',
+        'thinking',
+        'limit',
+        'count',
+      ].map(name => ({ ...request, request: name })),
+      { type: 'check:end', check: record },
+    ]
+    for (const event of events) expect(validate(saved(event)), JSON.stringify(event)).toBe(true)
+    const forged: Array<[string, unknown]> = [
+      [
+        'a check:start of no provider',
+        { type: 'check:start', providers: [] },
+      ],
+      [
+        'a first request named for its mode',
+        { ...request, request: 'mode' },
+      ],
+      [
+        'a deadline that is no whole number',
+        { ...request, deadlineMs: 1.5 },
+      ],
+      [
+        'an unknown key of a request',
+        { ...request, extra: 1 },
+      ],
+      [
+        'an unknown key of a record',
+        {
+          type: 'check:end',
+          check: { ...record, extra: 1 },
+        },
+      ],
+      [
+        'a record with no mode',
+        {
+          type: 'check:end',
+          check: { ...record, mode: undefined },
+        },
+      ],
+      [
+        'a setting of no value',
+        {
+          type: 'check:end',
+          check: {
+            ...record,
+            settings: { thinking: 'default' },
+          },
+        },
+      ],
+      [
+        'a count with no bound',
+        {
+          type: 'check:end',
+          check: {
+            ...record,
+            count: { tokens: 40 },
+          },
+        },
+      ],
+      [
+        'a discovery of no kind',
+        {
+          type: 'check:end',
+          check: {
+            ...record,
+            window: {
+              discovery: { kind: 'lost' },
+            },
+          },
+        },
+      ],
+      [
+        'a duration that is no whole number',
+        {
+          type: 'check:end',
+          check: { ...record, durationMs: 1.5 },
+        },
+      ],
+    ]
+    for (const [name, line] of forged) expect(validate(saved(line)), name).toBe(false)
   })
 })
 
