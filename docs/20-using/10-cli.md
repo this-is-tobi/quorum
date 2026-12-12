@@ -239,7 +239,7 @@ The summary names formats and never paths: neither an `--output` file's nor the 
 
 ### The modes
 
-How stderr shows the review is its mode: `--progress <mode>`, else `QUORUM_PROGRESS`, else `auto`. Both take `auto`, `live`, `plain`, `json` or `none`; the flag wins over the variable, and a blank variable is unset.
+How stderr shows the review is its mode: `--progress <mode>`, else `QUORUM_PROGRESS`, else `auto`. Both take `auto`, `live`, `plain`, `json` or `none`; the flag wins over the variable, and a blank variable is unset. `quorum check` takes the same flag and variable, and shows its own lines in each mode: [How the check is shown](#how-the-check-is-shown).
 
 | Mode | What stderr holds |
 | --- | --- |
@@ -265,7 +265,7 @@ Four mistakes are usage errors, exit `2` with the usage, before any config is re
 
 The `level` is `warning`, `banner`, `estimate`, `notice` or `error`, and the `text` is the inert line. A person reads the estimate's counts scaled (`1.85M`) and its deadline as every line writes a duration (`24h00m00s`), while a program parses the same lines with every count an integer and the deadline in milliseconds, so under this mode the estimate's two `cli:line`s read `at most 1850000` and `the deadline 86400000 ms`. The events and the JSON result carry integers in every mode. Every line passes `inertJsonLine`, so it holds no line break and no escape sequence, and a hidden character is an escape in its JSON text. JSON mode writes no summary, and neither the deadline warning nor the state notice, which are read off the events: a tool has the events and the result, and its own estimate of the time left. The events are the library's, whole: they hold usage, each answered `call` event's `model`, the model its reply named, cleaned and cut at 100 characters, and text a server sent, so treat their strings as untrusted as you treat the JSON result's, and `--view public` refuses the mode.
 
-Each release carries the structure of one line as a JSON Schema, `schema/progress.schema.json`: a line is an event of the review or a `cli:line`, and the schema is strict, so a key that release does not write is refused. [The contract files](../95-reference/60-contracts.md) says how to download it and what a schema leaves to code. Three lines are no JSON line and the schema does not cover them, since the process writes them as text in every mode, as the usage errors above are: `interrupted` after a second Ctrl-C, the `Error:` line of a failure nothing caught, and the `Error: the run stopped without a result` line. A later release may add a type of event. Read the lines with the schema of the release that wrote them, and keep a line whose type your schema does not list, drawing nothing of it, rather than failing on it.
+Each release carries the structure of one line as a JSON Schema, `schema/progress.schema.json`: a line is an event of the review, an event of [`quorum check`](#how-the-check-is-shown) or a `cli:line`, and the schema is strict, so a key that release does not write is refused. [The contract files](../95-reference/60-contracts.md) says how to download it and what a schema leaves to code. Three lines are no JSON line and the schema does not cover them, since the process writes them as text in every mode, as the usage errors above are: `interrupted` after a second Ctrl-C, the `Error:` line of a failure nothing caught, and the `Error: the run stopped without a result` line. A later release may add a type of event. Read the lines with the schema of the release that wrote them, and keep a line whose type your schema does not list, drawing nothing of it, rather than failing on it.
 
 ### The live view
 
@@ -826,17 +826,19 @@ Check each provider the selected profiles use with a few fixed requests, and pri
 Options:
   -c, --config <path>      Read this config file, over QUORUM_CONFIG
   -p, --profile <id>       Check the providers of only this profile; repeat it to check several
+      --progress <mode>    How progress is shown: auto, live, plain, json or none, over QUORUM_PROGRESS
   -h, --help               Print this help and exit
 ```
 
 ```bash
 quorum check
 quorum check -c quorum.yaml -p security
+quorum check --progress plain
 ```
 
 - **Which providers.** The ones the selected profiles use, research and votes, each once, in the order a profile first uses them, as a review reads them: the config of `--config` or `QUORUM_CONFIG` and the profiles of `--profile` or `QUORUM_PROFILES`. A provider no selected profile uses is not checked: `--profile` selects the others. The config's warnings are written first, as `warning:` lines, as a review writes them.
-- **What it sends.** At most four chat requests to each provider, all at once across the providers, of three fixed texts and nothing of a review or a repository: the first asks for `{"ok": true}` in the provider's own JSON mode; a second, only when the first was refused for its format and the provider may step to prompt mode, asks for the same in prompt mode; a third, only when the reply held reasoning and no answer, asks again with thinking lowered; the last asks for a list far longer than its reply limit of 64 tokens, to see whether the server holds to the limit. It also reads the server's own numbers, as a review does (the loaded window and the slots), and asks it one count of the first request where the provider counts. Each request goes to the provider's own origin with its own auth, follows no redirect, is never retried, and has the provider's `timeoutMs`, else five minutes, as its deadline. A check stops sending at 20000 tokens, reservations counted, and a provider whose first request alone would pass it is not checked.
-- **What it prints.** A start line, `checking 2 provider(s): local, research`, then each provider's lines below, each ending with a verdict that says how long the check took, then `checked 2 provider(s): 1 passed, 1 did not`. Every line holds the provider's id, numbers and code words, never a word a server or a model wrote, and goes through the same inert writer as the review's lines. A duration is written as the review's are: `0.9s`, `4.3s`, `42s`, `1m02s`:
+- **What it sends.** At most four chat requests to each provider, all at once across the providers, of three fixed texts and nothing of a review or a repository: the first asks for `{"ok": true}` in the provider's own JSON mode; a second, only when the first was refused for its format and the provider may step to prompt mode, asks for the same in prompt mode; a third, only when the reply held reasoning and no answer, asks again with thinking lowered; the last asks for a list far longer than its reply limit of 64 tokens, to see whether the server holds to the limit. It also reads the server's own numbers, as a review does (the loaded window and the slots), and asks it one count of the first request where the provider counts. Each request goes to the provider's own origin with its own auth, follows no redirect, is never retried, and has the provider's `timeoutMs`, else five minutes, as its deadline. A check stops sending at 20000 tokens, reservations counted, and a provider whose first request would go over it is not checked.
+- **What it prints.** A start line, `checking 2 provider(s): local, research`, then each provider's lines, written as its check ends, so a provider that is quick is not held back by one that is slow, each provider's together and each ending with a verdict that says how long the check took, then `checked 2 provider(s): 1 passed, 1 did not`. While a provider waits, a panel on a terminal and a line after a quiet minute elsewhere say what it is on: [How the check is shown](#how-the-check-is-shown). Every line holds the provider's id, numbers and code words, never a word a server or a model wrote, and goes through the same inert writer as the review's lines. A duration is written as the review's are: `0.9s`, `4.3s`, `42s`, `1m02s`:
 
 | Line | Meaning |
 | --- | --- |
@@ -876,7 +878,7 @@ quorum check -c quorum.yaml -p security
 | `local: stopped at the check's cap of 20000 tokens` | The cap stopped the check before a request after the first |
 | `local: passed (4.2s)` / `local: did not pass (1m02s)` | The verdict, and how long the check took, the server's read and the count included: reached, JSON mode working, or, for a provider whose mode quorum never moves, its own structured output working, the answer in its reply, a reply limit that is neither ignored, reported wrongly nor left unchecked by a failed request, no loaded window below the stated one, a count the bound agrees with and no cap reached |
 
-- **What makes a provider not pass.** Any line that reports a failure: the server not reached, its key refused or its first request failed; JSON mode that failed in both modes, or structured output that failed in its own mode; an answer only in the reasoning; a reply limit that is ignored or reported wrongly, or whose request failed; a loaded window below the stated one, or an endpoint that is Ollama's OpenAI-compatible one; a count that failed or that is above the byte bound; the cap, before the first request or after it. `the reply limit could not be checked` alone is not among them: a model that abbreviates a long list, or stops short of the limit on its own, leaves the limit untested, and the check does not fail the provider for what it could not test. The same line with `its request failed` is: the limit request got no answer, and a provider that fails it does not pass.
+- **What makes a provider not pass.** Any line that reports a failure: the server not reached, its key refused or its first request failed; JSON mode that failed in both modes, or that failed and works only in prompt mode (`JSON mode failed, prompt mode works: set structuredOutput: prompt`), or structured output that failed in its own mode; an answer only in the reasoning; a reply limit that is ignored or reported wrongly, or whose request failed; a loaded window below the stated one, or an endpoint that is Ollama's OpenAI-compatible one; a count that failed or that is above the byte bound; the cap, before the first request or after it. `the reply limit could not be checked` alone is not among them: a model that abbreviates a long list, or stops short of the limit on its own, leaves the limit untested, and the check does not fail the provider for what it could not test. The same line with `its request failed` is: the limit request got no answer, and a provider that fails it does not pass.
 - **The fragment.** Only a setting a request confirmed is written: `structuredOutput: prompt`, `thinking: off` or `low`, and `contextTokens` set to a window the server loaded below the stated one. Stdout holds the YAML of the providers that have one, and nothing when none does:
 
 ```yaml
@@ -889,11 +891,61 @@ providers:
 | Code | Meaning |
 | --- | --- |
 | `0` | Every provider passed |
-| `2` | A usage or configuration error: an unknown flag, an argument (`quorum check` takes none), an empty `--config`, a profile that is unknown, or a provider that cannot be built. The message and the usage are on stderr, and nothing is on stdout |
+| `2` | A usage or configuration error, and nothing is on stdout. A usage error, which comes before the check is shown, is the message and the usage on stderr: an unknown flag, an argument (`quorum check` takes none) or a `--progress` that is refused. A configuration error is its `Error:` lines on stderr as the mode writes them, with no usage: an empty `--config`, a config that cannot be read, a profile that is unknown, or a provider that cannot be built |
 | `3` | A provider did not pass, or the run failed in another way, with its lines on stderr |
-| `130` | The CLI received SIGINT or SIGTERM: `interrupted` is on stderr, as a review writes it, and nothing is on stdout |
+| `130` | The CLI received SIGINT or SIGTERM, whether the config is being read or the checks run: `interrupted` is on stderr, as a review writes it and except under `--progress none`, after the panel is erased and the cursor shown, and nothing is on stdout. A signal that arrives while the last checks end is `130` too, with no `checked` line |
 
 A file named `check` is reviewed as `quorum ./check`.
+
+### How the check is shown
+
+`--progress <mode>`, else `QUORUM_PROGRESS`, else `auto`, chooses how stderr shows the check, with the modes, the rules and the usage errors of a review's: [The modes](#the-modes). `auto` is `live` on a terminal and `plain` elsewhere, and `live` off a terminal, a flag given twice and a value that is none of the five are exit `2` with the usage, before the config is read. The exit codes, the settings on stdout and the lines each provider's check says are the same in every mode.
+
+- **On a terminal,** in `auto` and `live` mode, each provider's lines are written in the log as its check ends, the verdict after a `✓` or a `✗` (`+` or `x` in ASCII), and a panel under the log names the request each provider still waits on and for how long. At 80 columns, with two of three providers waiting:
+
+```text
+checking 3 provider(s): local, research, api
+local: reached, its key accepted
+local: JSON mode works
+local: answers in its reply
+local: the reply limit is honoured
+local: the server loaded a window of 32768 tokens, and contextTokens 32768 fits it
+✓ local: passed (4.2s)
+────────────────────────────────────────────────────────────────────── 1m12s ──
+research  first request, 1m12s of 5m00s
+api       token count, 3s of 10s
+```
+
+The rule ends with the time since the check began. A row is the provider's id, then the words of the request it is on and its time. The id's column is as wide as the longest id of the providers that wait and one column more, at least ten columns and at most a third of the terminal's, so ids that share a prefix, such as `lmstudio-qwen` and `lmstudio-gemma`, stay apart; an id past that is cut to the column, with its ellipsis. From 60 columns the time is `<time> of <deadline>`, the deadline that request has; below that the time alone. At 40 columns:
+
+```text
+────────────────────────────── 1m12s ──
+research  first request, 1m12s
+api       token count, 3s
+```
+
+Below 40 columns the panel is one line, `checking 2 of 3, 1m12s`, cut to the terminal's width less one with its ellipsis. The panel holds at most 8 lines and at most the terminal's rows less two, and past them its last row is `+<n> more`, which counts each provider that has no row, so the rows shown and the `n` add up to the providers that wait; at 4 rows, where there is room for one row, that row is `+<n> more` once two providers wait. Under 4 rows no panel is drawn and the lines are written as they are. A provider's row is gone once its check ends. The words of the requests are these:
+
+| Words | The request |
+| --- | --- |
+| `server read` | The read of the server's own numbers, for a provider that reads them |
+| `first request` | The first chat request, in the provider's own mode |
+| `prompt mode` | The request in prompt mode |
+| `thinking lowered` | The request with thinking lowered |
+| `reply limit` | The request for a list far longer than the limit |
+| `token count` | The count of the first request, for a provider that counts |
+
+The panel is the review's block, so it is drawn and erased as [The live view](#the-live-view) says: the first frame 500 ms after the check starts, a redraw at most every 100 ms and each second for its timers, one synchronized write for each frame, the cursor hidden while it is on screen, the colors around quorum's own glyphs alone, and a failure of the view turning it off without ending the check. It is erased, and the cursor shown, before the settings are written on stdout and before `interrupted`.
+
+- **Off a terminal,** in `plain` mode, the lines are the same with no glyph, no color and no control sequence, and, after a quiet minute while a provider waits, one line says where the check stands, its time and what each waiting provider is on, which a CI job's log shows as proof of life. Each line written while a provider waits, the lines of a provider whose check ends among them, starts the minute again, as the review's heartbeat does, so a log that is moving says nothing more:
+
+```text
+[1m00s] checking 2 of 3 provider(s): research (first request, 1m00s), api (token count, 3s)
+```
+
+- **Under `--progress json`,** each event the check tells is one JSON line on stderr: `check:start`, with the providers' ids, a `check:request` as each request is sent, with its `request` (`read`, `first`, `prompt`, `thinking`, `limit` or `count`) and its `deadlineMs`, and a `check:end` with the whole record of a provider's check, in code words and numbers alone. The lines of text are not written, since the events hold what they say. The config's warnings come before `check:start`, each a `cli:line` of level `warning`, so `check:start` is the first line of a config with none; an `Error:` line of a failure after the check began is a `cli:line` of level `error`, and `interrupted` one of level `notice`. A config error, exit `2`, is an `Error:` line too, a `cli:line` of level `error` with no usage; only an error of the arguments (an unknown flag, an argument or a `--progress` that is refused) comes before the check is shown, so it is text with the usage in every mode, as a review's usage errors are, and no JSON line. A line that is JSON parses with `schema/progress.schema.json`: [JSON lines](#json-lines).
+- **Under `--progress none`,** the `warning:` and `Error:` lines alone: no start line, no provider's line and no `checked` line, and `interrupted` is not written either, the config's read included, as a review's is not. A config error is written, as an `Error:` line with no usage. The settings on stdout and the exit code stay.
+- **A request, not a provider, is what the view names:** a provider that reads no server and asks no count never shows `server read` or `token count`. A check an interrupt ends sends no `check:end`, so the panel is erased with its rows, then `interrupted` is written and no `checked` line, since the check did not end.
 
 ## Next
 

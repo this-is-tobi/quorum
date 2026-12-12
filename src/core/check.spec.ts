@@ -735,7 +735,7 @@ describe('checkProvider', () => {
     })).count).toBeUndefined()
   })
 
-  it('stops before a request that would pass 20 000 tokens, as capped', async () => {
+  it('stops before a request that would go over the cap, as capped', async () => {
     const local = fake(request => isList(request)
       ? cutAt(64)
       : reply(OK), {

@@ -42,6 +42,15 @@ const GLYPH_COLOURS: Readonly<Record<GlyphName, number>> = {
   failed: 31,
 }
 
+/** A log line as a terminal shows it: its glyph before it, coloured when `color` is set. */
+export function formatLine({ glyph, text }: Line, glyphs: Glyphs, color: boolean): string {
+  if (glyph === undefined) return text
+  const mark = glyphs[glyph]
+  return `${color
+    ? `${CSI}${GLYPH_COLOURS[glyph]}m${mark}${CSI}0m`
+    : mark} ${text}`
+}
+
 /**
  * The live writer on `stream`: the glyphs and the colour flag are the CLI's choice, and every timer runs on `clock`.
  * `begin` sets the facts of the review, `sink` folds its events, `line` takes the CLI's lines.
@@ -71,20 +80,12 @@ export function liveWriter(stream: ViewStream, options: { readonly clock: Clock,
     },
   })
 
-  const format = ({ glyph, text }: Line): string => {
-    if (glyph === undefined) return text
-    const mark = glyphs[glyph]
-    return `${color
-      ? `${CSI}${GLYPH_COLOURS[glyph]}m${mark}${CSI}0m`
-      : mark} ${text}`
-  }
-
   return {
     sink: (event) => {
       let lines: string[] = []
       try {
         state = fold(state, event, clock.now())
-        lines = logLines(event, state, view).map(format)
+        lines = logLines(event, state, view).map(line => formatLine(line, glyphs, color))
       } catch {
         block.degrade()
       }

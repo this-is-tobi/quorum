@@ -63,7 +63,7 @@ interface Piece {
   readonly tint?: Tint
 }
 
-type Row = readonly Piece[]
+export type Row = readonly Piece[]
 
 const plain = (row: Row): string => row.map(piece => piece.text).join('')
 
@@ -75,7 +75,7 @@ function words(text: string): Row {
 }
 
 /** `row` as a terminal line: its text cut to `columns - 1`, then its glyphs coloured when `color` is set. */
-function finish(row: Row, options: FrameOptions): string {
+export function finish(row: Row, options: Pick<FrameOptions, 'columns' | 'glyphs' | 'color'>): string {
   const { glyphs, color } = options
   const whole = plain(row)
   const cutText = cut(whole, options.columns - 1, glyphs.ellipsis)
@@ -101,7 +101,7 @@ function finish(row: Row, options: FrameOptions): string {
 }
 
 /** The rule, as wide as the line may be, ending with the time in. */
-function ruleRow(elapsed: number, columns: number, glyphs: Glyphs): Row {
+export function ruleRow(elapsed: number, columns: number, glyphs: Glyphs): Row {
   const tail = ` ${elapsedWords(elapsed)} ${glyphs.rule}${glyphs.rule}`
   return words(`${glyphs.rule.repeat(Math.max(0, columns - 1 - tail.length))}${tail}`)
 }
@@ -125,7 +125,7 @@ function bar(done: number, total: number, cells: number, finished: boolean, glyp
 }
 
 /** A profile's id for the label column: inert, then cut to the column less one and padded to it. */
-function labelOf(id: string, glyphs: Glyphs): string {
+export function labelOf(id: string, glyphs: Glyphs): string {
   const name = cut(inertLine(id), LABEL - 1, glyphs.ellipsis)
   return `${name}${' '.repeat(LABEL - widthOf(name))}`
 }

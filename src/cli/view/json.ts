@@ -9,7 +9,7 @@ import { relatedWarning } from './lines.ts'
 import type { LineLevel, ViewWriter } from './writer.ts'
 
 /** What a writer that holds no timer and draws nothing does to end: nothing. */
-const NOTHING = {
+export const NOTHING = {
   begin: (): void => {},
   summary: (): void => {},
   close: (): Promise<void> => Promise.resolve(),
