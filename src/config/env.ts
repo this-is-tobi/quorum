@@ -549,6 +549,16 @@ export function applyRoleOverrides(
 }
 
 /**
+ * The providers a preset or a protocol variable builds from the variables alone, so that none of their fields is the config's: the one research is bound
+ * to, and the voter's own provider when it is another. `roles` is the binding after the variables were applied. A derived voter is no provider of the config, whatever its variables say.
+ */
+export function startedAfresh(roles: RoleBinding, layer: Pick<EnvLayer, 'research' | 'voter'>): string[] {
+  return BINDINGS
+    .filter(([role]) => (role === 'research' || roles.voter !== roles.research) && startsAfresh(setVariables(layer[role])))
+    .map(([role]) => roles[role])
+}
+
+/**
  * `issues` of the builder, each one on a field a variable set moved to that variable, as its `QUORUM_` name
  * (`QUORUM_RESEARCH_PRESET: must be one of ...`, not `providers.default.preset`): the user wrote the variable,
  * and never that provider's field. The other issues stay where they are. `roles` is the binding after the

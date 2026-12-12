@@ -516,11 +516,12 @@ export async function readConfigFile(path: string, options: { readonly cwd?: str
  * which is the search ADR-0014 forbids. `options.configPath` is named per call, so it may be relative.
  * `options.env` defaults to `process.env`. The input holds the file's data and its prompt files' text, and no
  * key: the caller resolves it, as often as it needs, with `resolveConfig`. `files` are the prompt and document
- * files it read, as `readConfigFile` returns them, none without a file.
+ * files it read, as `readConfigFile` returns them, none without a file. `path` is the file's path as the caller named it,
+ * the one the schema's issues carry, none without a file.
  *
  * @throws ConfigError with every problem of the file, or the one issue of a `QUORUM_CONFIG` that is not absolute
  */
-export async function readNamedConfig(options: { readonly cwd?: string, readonly env?: Env, readonly configPath?: string } = {}): Promise<{ readonly input: ConfigInput, readonly source: string | undefined, readonly files: readonly NamedFile[] }> {
+export async function readNamedConfig(options: { readonly cwd?: string, readonly env?: Env, readonly configPath?: string } = {}): Promise<{ readonly input: ConfigInput, readonly source: string | undefined, readonly path?: string, readonly files: readonly NamedFile[] }> {
   const env = options.env ?? process.env
   const named = envValue(env, 'QUORUM_CONFIG')
   if (named !== undefined && !isAbsolute(named)) fail('QUORUM_CONFIG', 'must be an absolute path')
@@ -528,7 +529,12 @@ export async function readNamedConfig(options: { readonly cwd?: string, readonly
   const loaded = path === undefined
     ? undefined
     : await readConfigFile(path, { cwd: options.cwd })
-  return { input: loaded?.config ?? {}, source: loaded?.source, files: loaded?.files ?? [] }
+  return {
+    input: loaded?.config ?? {},
+    source: loaded?.source,
+    path,
+    files: loaded?.files ?? [],
+  }
 }
 
 /**
@@ -544,9 +550,10 @@ export async function readNamedConfig(options: { readonly cwd?: string, readonly
  */
 export async function loadConfig(options: { readonly cwd?: string, readonly env?: Env, readonly configPath?: string, readonly selection?: ProfileSelection, readonly failOn?: FailOnOverride, readonly relatedCode?: boolean } = {}): Promise<{ readonly config: ResolvedConfig, readonly source: string | undefined, readonly warnings: readonly string[] }> {
   const env = options.env ?? process.env
-  const { input, source } = await readNamedConfig({ cwd: options.cwd, env, configPath: options.configPath })
+  const { input, source, path } = await readNamedConfig({ cwd: options.cwd, env, configPath: options.configPath })
   const config = resolveConfig(input, {
     env,
+    source: path,
     selection: options.selection,
     failOn: options.failOn,
     relatedCode: options.relatedCode,

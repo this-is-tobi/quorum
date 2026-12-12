@@ -290,8 +290,22 @@ const providerBudget = {
   window: z.int().min(1).optional(),
   replyTokens: count.optional(),
 }
-/** What a review used for each profile's replies and rooms, at the windows it counted (`ProfileBudgets`, by profile id). */
-const budgets = z.record(z.string(), z.strictObject({
+/** The most characters of a string, and the most entries of a record or a list, a settings record holds. */
+const SETTINGS_STRING = 4096
+const SETTINGS_ENTRIES = 256
+
+const text = z.string().max(SETTINGS_STRING)
+/** A record of at most `SETTINGS_ENTRIES` entries, its keys no more than `SETTINGS_STRING` characters. */
+function table<Value extends z.ZodType>(value: Value) {
+  return z.record(text, value).refine(record => Object.keys(record).length <= SETTINGS_ENTRIES)
+}
+/** A list of at most `SETTINGS_ENTRIES` entries. */
+function list<Item extends z.ZodType>(item: Item) {
+  return z.array(item).max(SETTINGS_ENTRIES)
+}
+
+/** What a review used for each profile's replies and rooms, at the windows it counted (`ProfileBudgets`, by profile id): the profiles, and each profile's lenses, are bounded as the settings record's maps are. */
+const budgets = table(z.strictObject({
   research: z.strictObject({
     ...providerBudget,
     findings: count,
@@ -303,7 +317,7 @@ const budgets = z.record(z.string(), z.strictObject({
     }).optional(),
     worstPart: z.strictObject({ tokens: count, holds: count }).optional(),
   }),
-  lenses: z.record(z.string(), z.strictObject({
+  lenses: table(z.strictObject({
     ...providerBudget,
     room: z.int().optional(),
   })),
@@ -629,20 +643,6 @@ export const adaptation = z.strictObject({
   ]),
   trained: z.literal(true).optional(),
 })
-
-/** The most characters of a string, and the most entries of a record or a list, a settings record holds. */
-const SETTINGS_STRING = 4096
-const SETTINGS_ENTRIES = 256
-
-const text = z.string().max(SETTINGS_STRING)
-/** A record of at most `SETTINGS_ENTRIES` entries, its keys no more than `SETTINGS_STRING` characters. */
-function table<Value extends z.ZodType>(value: Value) {
-  return z.record(text, value).refine(record => Object.keys(record).length <= SETTINGS_ENTRIES)
-}
-/** A list of at most `SETTINGS_ENTRIES` entries. */
-function list<Item extends z.ZodType>(item: Item) {
-  return z.array(item).max(SETTINGS_ENTRIES)
-}
 
 /** A bound of a review with where it came from: a whole number of 1 or more, and one of the three origins `SettingOrigin` lists. */
 const settingValue = z.strictObject({

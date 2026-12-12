@@ -938,6 +938,7 @@ describe('readNamedConfig', () => {
     const name = file('q.yaml', 'providers:\n  local: {preset: ollama, model: q, contextTokens: 131072}\nsend: [.env]\n')
     const named = await readNamedConfig({ cwd: dir, env: {}, configPath: name })
     expect(named.source).toBe(join(dir, name))
+    expect(named.path).toBe(name)
     expect(named.input).toMatchObject({
       providers: {
         local: { preset: 'ollama', model: 'q' },
@@ -953,6 +954,7 @@ describe('readNamedConfig', () => {
       },
     })
     expect(byEnv.source).toBe(join(dir, name))
+    expect(byEnv.path).toBe(join(dir, name))
     await expect(readNamedConfig({
       cwd: dir,
       env: { QUORUM_CONFIG: name },
@@ -978,6 +980,36 @@ describe('loadConfig', () => {
     expect(loaded.config.providers.local).toMatchObject({ preset: 'ollama', model: 'other' })
     expect(loaded.source).toBe(join(dir, name))
     expect(loaded.warnings).toEqual([])
+  })
+
+  it('names the config file first in a builder\'s refusal', async () => {
+    const name = file('quorum.yaml', 'providers:\n  local: {preset: ollama, model: q, contextTokens: 131072, tokenCount: server}\n')
+    const refusal = (options: Parameters<typeof loadConfig>[0]): Promise<readonly ConfigIssue[]> => loadConfig(options).then(() => [], (error: unknown) => (error as ConfigError).issues)
+    const issues = [
+      { path: 'quorum.yaml: providers.local.tokenCount', message: 'is server, but the ollama protocol has no token count: set bytes, or remove it' },
+    ]
+    // The path as the caller named it, a path given or QUORUM_CONFIG's.
+    expect(await refusal({ cwd: dir, env: {}, configPath: name })).toEqual(issues)
+    const absolute = join(dir, name)
+    expect(await refusal({
+      cwd: dir,
+      env: { QUORUM_CONFIG: absolute },
+    })).toEqual([
+      { path: `${absolute}: providers.local.tokenCount`, message: issues[0].message },
+    ])
+  })
+
+  it('keeps a variable\'s name on an issue a variable set', async () => {
+    const name = file('quorum.yaml', 'providers:\n  local: {preset: ollama, model: q, contextTokens: 131072}\n')
+    await expect(loadConfig({
+      cwd: dir,
+      env: { QUORUM_RESEARCH_PRESET: 'antropic', QUORUM_RESEARCH_MODEL: 'm', QUORUM_RESEARCH_CONTEXT_TOKENS: '131072' },
+      configPath: name,
+    })).rejects.toMatchObject({
+      issues: [
+        { path: 'QUORUM_RESEARCH_PRESET' },
+      ],
+    })
   })
 
   it('reads the file QUORUM_CONFIG names when no path is given, and a path given wins', async () => {

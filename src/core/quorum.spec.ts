@@ -241,6 +241,13 @@ describe('createQuorum', () => {
     expect(issuesOf(() => createQuorum({ profiles: [] }, { profiles: {} }))).toEqual(['profiles: must hold at least one profile'])
   })
 
+  it('refuses a quorum of 257 profiles in words', () => {
+    const profiles = Array.from({ length: 257 }, (_, index) => ({ ...style, id: `style${index}` }))
+    // A port for every profile, so the refusal is the list's alone: no port is reported as naming no profile.
+    const entries = Object.fromEntries(profiles.map(profile => [profile.id, portsFor(profile, provider).profiles[profile.id]]))
+    expect(issuesOf(() => createQuorum({ profiles }, { profiles: entries }))).toEqual(['profiles: must hold at most 256 profiles'])
+  })
+
   it('reports profiles that are not an array as one issue, and checks no port against them', () => {
     expect(issuesOf(() => createQuorum({ profiles: 'security' } as unknown as QuorumOptions, { profiles: {} }))).toEqual(['profiles: must be an array of profiles'])
     expect(issuesOf(() => createQuorum({} as unknown as QuorumOptions, { profiles: {} }))).toEqual(['profiles: must be an array of profiles'])

@@ -33,7 +33,7 @@ import { reviewKindOf } from './related.ts'
 import { MAX_SERVED, settingsSchema } from './result-schema.ts'
 import { adaptsProblem, MAX_STATED_TIMEOUT_MS, retriesProblem, slotsProblem, streamsProblem, thinkingProblem, timeoutProblem, tokensProblem } from './ports.ts'
 import type { Discovery, EventSink, ProfilePorts, Provider, QuorumPorts, ReplyStore } from './ports.ts'
-import { failOnOf, positiveIntegerProblem, profileIssues, profileWarnings, thresholdsFor } from './profile.ts'
+import { failOnOf, MAX_PROFILES, positiveIntegerProblem, profileIssues, profileWarnings, thresholdsFor } from './profile.ts'
 import { doNotReportInstructions, renderTemplate } from './prompts.ts'
 import { ownData } from './facts.ts'
 import { addUsage, asksNothing, elapsed, stage, targetOf, withSent } from './stages/context.ts'
@@ -1582,18 +1582,24 @@ function runWith(run: ProfileRun, texts: ProfileTexts): ProfileRun {
 
 /**
  * Every problem with the options and the ports, in this order: options and ports that are not
- * objects, `profiles`, each profile's own issues and repeated ids, the limits, `exclude`, then the
- * ports.
+ * objects, `profiles` (an array of at most `MAX_PROFILES`, refused whole past it), each profile's own
+ * issues and repeated ids, the limits, `exclude`, then the ports.
  */
 function inputIssues(options: unknown, ports: unknown): ConfigIssue[] {
   const issues: ConfigIssue[] = []
   if (!isRecord(options)) issues.push({ path: 'options', message: 'must be an object' })
   if (!isRecord(ports)) issues.push({ path: 'ports', message: 'must be an object' })
   if (!isRecord(options)) return issues
-  if (!Array.isArray(options.profiles)) {
+  // A list over the bound is refused as a list that is none is, before any profile is read, so no port is checked against ids none names.
+  if (!Array.isArray(options.profiles) || options.profiles.length > MAX_PROFILES) {
     return [
       ...issues,
-      { path: 'profiles', message: 'must be an array of profiles' },
+      {
+        path: 'profiles',
+        message: Array.isArray(options.profiles)
+          ? `must hold at most ${MAX_PROFILES} profiles`
+          : 'must be an array of profiles',
+      },
       ...limitIssues(options),
       ...excludeIssues(options.exclude),
       ...relatedSwitchIssues(options),

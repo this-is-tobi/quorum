@@ -1380,6 +1380,25 @@ describe('configFileSchema', () => {
     ])
   })
 
+  it('refuses a profile of 257 lenses, and 257 profiles, each in its words', () => {
+    const lens = (_: unknown, index: number): { id: string, question: string } => ({ id: `lens${index}`, question: 'Is it sound?' })
+    expect(issuesOf(profile({
+      lenses: Array.from({ length: 256 }, lens),
+    }))).toEqual([])
+    expect(issuesOf(profile({
+      lenses: Array.from({ length: 257 }, lens),
+    }))).toEqual([
+      at('profiles.team.lenses', 'must hold at most 256 lenses'),
+    ])
+    const profiles = (count: number): unknown => ({
+      profiles: Object.fromEntries(Array.from({ length: count }, (_, index) => [`team${index}`, {}])),
+    })
+    expect(issuesOf(profiles(256))).toEqual([])
+    expect(issuesOf(profiles(257))).toEqual([
+      at('profiles', 'must hold at most 256 profiles'),
+    ])
+  })
+
   it.each<[string, unknown]>([
     ['unanimous', 'unanimous'],
     ['majority', 'majority'],

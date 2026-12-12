@@ -6,7 +6,7 @@ import { MAX_PATTERNS, patternProblem, TOO_MANY_PATTERNS } from '../core/exclude
 import { MIN_PART_TOKENS } from '../core/parts.ts'
 import type { Adapts, CompletionRequest, CompletionResponse, Discovery, JsonSchema, Provider } from '../core/ports.ts'
 import { adaptsProblem, MAX_RETRIES, MAX_STATED_TIMEOUT_MS, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS, retriesProblem, slotsProblem, streamsProblem, thinkingProblem, timeoutProblem, tokensProblem } from '../core/ports.ts'
-import { FAIL_ON_LEVELS } from '../core/profile.ts'
+import { FAIL_ON_LEVELS, MAX_LENSES, MAX_PROFILES } from '../core/profile.ts'
 import { ownData } from '../core/facts.ts'
 import { MAX_RULES, RULE_ID } from '../core/rules.ts'
 import { BUILT_IN_IDS } from '../profiles/index.ts'
@@ -36,6 +36,8 @@ const VERSION = 'must be 1, the only config version this quorum reads: upgrade q
 const TOO_MANY_DOCUMENTS = `must hold at most ${MAX_DOCUMENTS} documents`
 const TOO_MANY_RULES = `must hold at most ${MAX_RULES} rules`
 const TOO_MANY_RULE_FILES = `must hold at most ${MAX_DOCUMENTS} rules files`
+const TOO_MANY_PROFILES = `must hold at most ${MAX_PROFILES} profiles`
+const TOO_MANY_LENSES = `must hold at most ${MAX_LENSES} lenses`
 
 const name = z.string().regex(NAME)
 
@@ -197,7 +199,7 @@ function profileSchema<R extends z.ZodType, D extends z.ZodType, F extends z.Zod
       provider: name.optional().describe('The provider of this lens, over the roles'),
       testCoverage: z.boolean().optional().describe('true gives this lens\'s votes the cited file\'s test coverage, when its profile reads it'),
       relatedCode: z.boolean().optional().describe('true gives this lens\'s votes related code, when the review reads it'),
-    })).min(1).optional().describe('The angles of the panel: at least one'),
+    })).min(1).max(MAX_LENSES, { error: TOO_MANY_LENSES }).optional().describe('The angles of the panel: at least one, at most 256'),
     policy: z.strictObject({
       high: rule.optional().describe('The kept votes a high finding needs'),
       medium: rule.optional().describe('The kept votes a medium finding needs'),
@@ -224,7 +226,7 @@ function configSchema<P extends z.ZodType, R extends z.ZodType, D extends z.ZodT
     relatedCode: z.boolean().optional().describe('true gives the votes of the lenses that ask the code of the repository outside the diff that a finding\'s cited row names, read at a commit quorum resolves; off when unset'),
     exclude: z.array(pattern.describe('A path pattern: * and ? within a name, ** for whole directories, no / to match a file name in any directory, a leading / for the root')).max(MAX_PATTERNS, { error: TOO_MANY_PATTERNS }).optional().describe('The files left out of every request, by path pattern, each listed as excluded in meta.leftOut; nothing is excluded by default'),
     send: z.array(file.describe('A file\'s path as the diff writes it, decoded')).optional().describe('The files sent to the models though held as secrets, each the path as the diff writes it and meta.leftOut lists it; none by default'),
-    profiles: z.record(name, profileSchema(promptForm, documentForm, rulesFileForm, rulesFileWords)).optional().describe('The review profiles, by id: a built-in profile, one that extends it, or one of your own. The ones --profile names run, else the ones QUORUM_PROFILES names, else every one listed here, else the security profile alone'),
+    profiles: z.record(name, profileSchema(promptForm, documentForm, rulesFileForm, rulesFileWords)).refine(profiles => Object.keys(profiles).length <= MAX_PROFILES, { error: TOO_MANY_PROFILES }).optional().describe('The review profiles, at most 256, by id: a built-in profile, one that extends it, or one of your own. The ones --profile names run, else the ones QUORUM_PROFILES names, else every one listed here, else the security profile alone'),
   })
 }
 

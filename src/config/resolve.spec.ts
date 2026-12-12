@@ -771,6 +771,154 @@ describe('resolveConfig', () => {
     })
   })
 
+  describe('an issue on a field of the file, with its path', () => {
+    const FILE = 'quorum.yaml'
+    const NO_COUNT = 'is server, but the ollama protocol has no token count: set bytes, or remove it'
+    /** The issues of resolving `input` read from `source`. */
+    const issuesFrom = (input: ConfigInput, env: Env = {}, source: string | undefined = FILE): readonly ConfigIssue[] => {
+      try {
+        resolveConfig(input, { env, source })
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError)
+        return (error as ConfigError).issues
+      }
+      return []
+    }
+
+    it('names the file first, as the schema\'s issues do, on every provider\'s field the file sets', () => {
+      const corp: ProviderSettings = {
+        protocol: 'openai-compatible',
+        baseUrl: 'https://llm.corp.example/v1',
+        model: 'm',
+        contextTokens: 131072,
+        apiKeyEnv: 'CORP_KEY',
+      }
+      expect(issuesFrom({
+        providers: {
+          local: {
+            preset: 'ollama',
+            model: 'q',
+            contextTokens: 131072,
+            tokenCount: 'server',
+          },
+          corp,
+        },
+        roles: { research: 'local' },
+        profiles: {
+          team: {
+            ...TEAM,
+            roles: { research: 'corp' },
+          },
+        },
+      })).toEqual([
+        { path: `${FILE}: providers.local.tokenCount`, message: NO_COUNT },
+        { path: `${FILE}: providers.corp`, message: 'CORP_KEY is not set' },
+      ])
+      expect(issuesOf({
+        providers: {
+          local: {
+            preset: 'ollama',
+            model: 'q',
+            contextTokens: 131072,
+            tokenCount: 'server',
+          },
+        },
+      })).toEqual([
+        { path: 'providers.local.tokenCount', message: NO_COUNT },
+      ])
+    })
+
+    it('keeps the variable\'s name on a field a variable set, and the words of the built-in provider', () => {
+      expect(issuesFrom({
+        providers: {
+          local: { preset: 'ollama', model: 'q', contextTokens: 131072 },
+        },
+      }, { QUORUM_RESEARCH_PRESET: 'antropic', QUORUM_RESEARCH_MODEL: 'q', ...SIZE })).toEqual([
+        {
+          path: 'QUORUM_RESEARCH_PRESET',
+          message: expect.stringContaining('must be one of') as string,
+        },
+      ])
+      expect(issuesFrom({}, { QUORUM_RESEARCH_MODEL: 'q', QUORUM_RESEARCH_PRESET: 'groq', ...SIZE })).toEqual([
+        { path: 'providers.default', message: 'GROQ_API_KEY is not set' },
+      ])
+      expect(issuesFrom({})).toEqual([
+        { path: '', message: NO_MODEL },
+      ])
+    })
+
+    it('names no file on a voter the variables derive from the file\'s provider', () => {
+      const local: ProviderSettings = {
+        preset: 'ollama',
+        model: 'q',
+        contextTokens: 131072,
+        tokenCount: 'server',
+      }
+      expect(issuesFrom({
+        providers: { local },
+      }, { QUORUM_VOTER_MODEL: 'v', ...VOTER_SIZE })).toEqual([
+        { path: `${FILE}: providers.local.tokenCount`, message: NO_COUNT },
+        { path: 'providers.voter.tokenCount', message: NO_COUNT },
+      ])
+    })
+
+    it('names no file on a provider a preset variable started afresh, and keeps it on the others', () => {
+      const providers: Record<string, ProviderSettings> = {
+        a: { preset: 'ollama', model: 'q', contextTokens: 131072 },
+        b: {
+          preset: 'ollama',
+          model: 'q',
+          contextTokens: 131072,
+          tokenCount: 'server',
+        },
+      }
+      const roles = { research: 'a', voter: 'b' }
+      // The file's model of `a` was dropped by the variable, so the file did not set the field the issue names.
+      expect(issuesFrom({
+        providers,
+        roles,
+      }, { QUORUM_RESEARCH_PRESET: 'groq', GROQ_API_KEY: 'sk-g', ...SIZE })).toEqual([
+        { path: 'providers.a.model', message: 'is required' },
+        { path: `${FILE}: providers.b.tokenCount`, message: NO_COUNT },
+      ])
+      // The voter's own provider restarted by the voter variables loses the file the same way, and research's keeps it.
+      expect(issuesFrom({
+        providers: {
+          a: { ...providers.a, tokenCount: 'server' },
+          b: providers.b,
+        },
+        roles,
+      }, { QUORUM_VOTER_PRESET: 'groq', GROQ_API_KEY: 'sk-g', ...VOTER_SIZE })).toEqual([
+        { path: `${FILE}: providers.a.tokenCount`, message: NO_COUNT },
+        { path: 'providers.b.model', message: 'is required' },
+      ])
+    })
+
+    it('leaves the issues of the roles and of the profiles as they are', () => {
+      expect(issuesFrom({
+        providers: {
+          a: { preset: 'ollama', model: 'q', contextTokens: 131072 },
+          b: { preset: 'ollama', model: 'q', contextTokens: 131072 },
+        },
+      })).toEqual([
+        { path: 'roles.research', message: 'is required when several providers are defined' },
+      ])
+      expect(issuesFrom({
+        providers: {
+          a: { preset: 'ollama', model: 'q', contextTokens: 131072 },
+        },
+        profiles: {
+          team: {
+            ...TEAM,
+            roles: { research: 'aa' },
+          },
+        },
+      })).toEqual([
+        { path: 'profiles.team.roles.research', message: 'unknown provider "aa" (did you mean "a"?)' },
+      ])
+    })
+  })
+
   it('runs the profiles QUORUM_PROFILES names over the config\'s', () => {
     const config = resolve({
       providers: {
