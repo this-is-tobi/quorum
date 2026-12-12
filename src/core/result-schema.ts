@@ -50,7 +50,8 @@ export const EXTRA_BODY_VALUES = 64
 
 /** A whole number from 0, as every count and every duration a result or an event holds; the numbers of a `usage` (`usageSchema`) are from 0 and not whole. */
 export const count = z.int().min(0)
-const amount = z.number().min(0)
+/** A number from 0 that need not be whole: the tokens a server reported, which `usageSchema` holds. */
+export const amount = z.number().min(0)
 /** How sure a panel is of a kept finding, and the list `Confidence` is. */
 export const confidence = z.enum(['high', 'medium', 'low'])
 /** A profile's id, as a result and an event name it. */

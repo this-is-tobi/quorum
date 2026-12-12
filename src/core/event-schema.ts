@@ -13,12 +13,16 @@
  * (`MAX_MODEL`); the other strings are words the code wrote, or the finder's and the server's, which a reader treats
  * as untrusted whatever a schema says. This schema is the shape of an event as a program reads it off a JSON line,
  * never a check a review runs.
+ *
+ * `quorum check` tells its progress in three events of its own, `CheckEvent` of `check.ts`: `checkEventSchema` holds them,
+ * and the record of a provider's check, `providerCheckSchema`, the way `eventSchema` holds a review's. `event-schema.spec.ts`
+ * pins their output types equal to `CheckEvent` and `ProviderCheck` as it pins the review's.
  */
 
 import { z } from 'zod'
 import { COMMIT_ID } from './documents.ts'
 import { NO_ANSWERS, PROVIDER_ERROR_KINDS } from './errors.ts'
-import { adaptation, confidence, contextRecord, count, findingId, flag, httpStatus, incompleteEntry, leftOutFile, profileId, profileProviders, providerRef, relatedHeld, relatedNone, relatedOffReason, stageName, usageSchema, voteFailure } from './result-schema.ts'
+import { adaptation, amount, confidence, contextRecord, count, findingId, flag, httpStatus, incompleteEntry, leftOutFile, profileId, profileProviders, providerRef, relatedHeld, relatedNone, relatedOffReason, stageName, usageSchema, voteFailure } from './result-schema.ts'
 import { MAX_MODEL } from './verify.ts'
 
 /** What a call asks for: a research part, or one lens's vote on a finding. */
@@ -44,6 +48,15 @@ const callFailure = z.strictObject({
   ceilingMs: count.optional(),
   cutAfterMs: count.optional(),
 })
+
+/** Why a read of a server's own numbers gave none (`WindowFailure`). */
+const windowFailure = z.enum([
+  'network',
+  'timeout',
+  'http',
+  'unreadable',
+  'not-loaded',
+])
 
 /** What a `call:retry` and a `call` say of a reply that came back and could not be read (`UnusableReply`). */
 const unusableReply = z.strictObject({
@@ -248,13 +261,7 @@ export const eventSchema = z.discriminatedUnion('type', [
     type: z.literal('window-unread'),
     provider: providerRef,
     window: z.int().min(1),
-    failure: z.enum([
-      'network',
-      'timeout',
-      'http',
-      'unreadable',
-      'not-loaded',
-    ]),
+    failure: windowFailure,
     status: httpStatus.optional(),
   }),
   z.strictObject({
@@ -356,5 +363,125 @@ export const cliLineSchema = z.strictObject({
   text: z.string(),
 })
 
-/** One line of `--progress json`: an event of the review, or a line of the CLI's own. */
-export const progressLineSchema = z.union([eventSchema, cliLineSchema])
+/** The requests of a check, in the order it sends them (`CheckRequest`). `first` is the request in the provider's own mode, which the record's `mode` names. */
+export const CHECK_REQUESTS = [
+  'read',
+  'first',
+  'prompt',
+  'thinking',
+  'limit',
+  'count',
+] as const
+
+/** What a server said of itself before the check's first request (`Discovery`): code words and numbers only. */
+const discovery = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('read'),
+    window: z.int().min(1).optional(),
+    slots: z.int().min(1).optional(),
+    trained: z.literal(true).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('unread'),
+    failure: windowFailure,
+    status: httpStatus.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('refused'),
+    reason: z.literal('ollama-openai'),
+  }),
+])
+
+/**
+ * What a check found of one provider (`ProviderCheck`): code words and numbers alone, no reply, error message or server text. The
+ * tokens it spent and the output tokens a server reported are numbers from 0 that need not be whole, as a `usage`'s are; every other
+ * count and the time are whole numbers from 0, `durationMs` rounded. `reached.failure` is absent for `unsent`, a check the cap stopped
+ * before its first request. The shape lists its keys in the order the core writes them.
+ */
+export const providerCheckSchema = z.strictObject({
+  provider: providerRef,
+  reached: z.strictObject({
+    outcome: z.enum([
+      'answered',
+      'unreachable',
+      'key-refused',
+      'failed',
+      'unsent',
+    ]),
+    failure: callFailure.optional(),
+  }),
+  mode: z.enum(['json', 'own']),
+  json: z.enum([
+    'works',
+    'prompt-works',
+    'fails',
+  ]).optional(),
+  answer: z.enum([
+    'reply',
+    'reasoning-only',
+    'reply-with-thinking-lowered',
+  ]).optional(),
+  lowered: z.enum(['low', 'off']).optional(),
+  failed: z.strictObject({
+    request: z.enum(['prompt', 'thinking']),
+    failure: callFailure,
+  }).optional(),
+  limit: z.strictObject({
+    outcome: z.enum([
+      'honoured',
+      'ignored',
+      'misreported',
+      'unknown',
+    ]),
+    outputTokens: amount.optional(),
+    failure: callFailure.optional(),
+  }).optional(),
+  window: z.strictObject({
+    stated: z.int().min(1).optional(),
+    discovery: discovery.optional(),
+  }),
+  count: z.union([
+    z.strictObject({
+      tokens: count,
+      bound: count,
+    }),
+    z.strictObject({
+      failure: callFailure,
+    }),
+  ]).optional(),
+  requests: count,
+  spent: amount,
+  capped: z.boolean(),
+  durationMs: count,
+  settings: z.strictObject({
+    structuredOutput: z.literal('prompt').optional(),
+    thinking: z.enum(['low', 'off']).optional(),
+    contextTokens: z.int().min(1).optional(),
+  }),
+  passed: z.boolean(),
+})
+
+/**
+ * One event of `quorum check` (`CheckEvent`), strict as the review's are: `check:start` names the providers, `check:request` the
+ * request a provider's check is about to send with its deadline, and `check:end` the record. That a `check:end` follows its provider's
+ * `check:request`s is the core's order, which no schema states.
+ */
+export const checkEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('check:start'),
+    providers: z.array(z.string()).min(1),
+  }),
+  z.strictObject({
+    type: z.literal('check:request'),
+    provider: z.string(),
+    request: z.enum(CHECK_REQUESTS),
+    deadlineMs: count,
+  }),
+  z.strictObject({
+    type: z.literal('check:end'),
+    check: providerCheckSchema,
+  }),
+])
+
+/** One line of `--progress json`: an event of the review, an event of the check, or a line of the CLI's own. */
+export const progressLineSchema = z.union([eventSchema, checkEventSchema, cliLineSchema])

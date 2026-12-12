@@ -1,9 +1,36 @@
 import { describe, expect, it } from 'vitest'
 import { fakeClock, settle } from '../testing/clock.ts'
-import { CHECK_CAP_TOKENS, CHECK_LIMIT_TOKENS, CHECK_LIST_TEXT, CHECK_OK_TEXT, CHECK_REPLY_TOKENS, CHECK_SYSTEM, CHECK_TIMEOUT_MS, checkProvider } from './check.ts'
+import { CHECK_CAP_TOKENS, CHECK_LIMIT_TOKENS, CHECK_LIST_TEXT, CHECK_OK_TEXT, CHECK_REPLY_TOKENS, CHECK_SYSTEM, CHECK_TIMEOUT_MS, checkProvider as run } from './check.ts'
+import type { CheckEvent, CheckRequest, ProviderCheck } from './check.ts'
 import { ProviderError } from './errors.ts'
+import { checkEventSchema, providerCheckSchema } from './event-schema.ts'
 import type { CompletionRequest, CompletionResponse, Provider } from './ports.ts'
 import { READ_TIMEOUT_MS } from './servers.ts'
+
+/** What a JSON line holds once read back: the data a program reads. */
+const wire = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
+
+/**
+ * `checkProvider`, with every event it sends and the record it returns read back through their schemas, as a program reads them off
+ * a JSON line: each is one the schema holds, written in the order the schema lists, so no record these tests build is one it refuses.
+ */
+async function checkProvider(provider: Provider, options: Parameters<typeof run>[1] = {}): Promise<ProviderCheck> {
+  const sent: CheckEvent[] = []
+  const check = await run(provider, {
+    ...options,
+    events: (event) => {
+      sent.push(event)
+      options.events?.(event)
+    },
+  })
+  for (const event of sent) {
+    expect(checkEventSchema.parse(wire(event)), event.type).toEqual(wire(event))
+    expect(JSON.stringify(checkEventSchema.parse(wire(event))), event.type).toBe(JSON.stringify(wire(event)))
+  }
+  expect(providerCheckSchema.parse(wire(check))).toEqual(wire(check))
+  expect(JSON.stringify(providerCheckSchema.parse(wire(check)))).toBe(JSON.stringify(check))
+  return check
+}
 
 const OK = JSON.stringify({ ok: true })
 function items(count: number): string {
@@ -404,6 +431,156 @@ describe('checkProvider', () => {
     })
     expect(check.json).toBeUndefined()
     expect(check.settings).toEqual({})
+  })
+
+  it('emits a check:request per request in the order sent, then check:end with the record', async () => {
+    const local = fake(request => request.structuredOutput === 'prompt'
+      ? (isList(request)
+          ? cutAt(60)
+          : reply(OK))
+      : refusedFormat(), {
+      adapts: { prompt: true },
+      timeoutMs: 20_000,
+      discover: () => Promise.resolve({ kind: 'read', window: 8192 }),
+      counts: () => Promise.resolve(40),
+    })
+    const events: CheckEvent[] = []
+    const check = await checkProvider(local, {
+      clock: fakeClock(),
+      events: event => events.push(event),
+    })
+    const request = (name: CheckRequest, deadlineMs: number): CheckEvent => ({
+      type: 'check:request',
+      provider: 'local',
+      request: name,
+      deadlineMs,
+    })
+    expect(events).toEqual([
+      request('read', READ_TIMEOUT_MS),
+      request('first', 20_000),
+      request('prompt', 20_000),
+      request('limit', 20_000),
+      request('count', READ_TIMEOUT_MS),
+      { type: 'check:end', check },
+    ])
+    expect(check).toMatchObject({
+      json: 'prompt-works',
+      limit: { outcome: 'honoured' },
+      count: { tokens: 40 },
+    })
+    expect(local.requests.map(sent => sent.structuredOutput)).toEqual([undefined, 'prompt', 'prompt'])
+  })
+
+  it('emits no request for a read or a count the provider does not make', async () => {
+    const quiet = fake(request => isList(request)
+      ? cutAt(64)
+      : reply(OK))
+    const events: CheckEvent[] = []
+    await checkProvider(quiet, {
+      clock: fakeClock(),
+      events: event => events.push(event),
+    })
+    expect(events.map(event => event.type === 'check:request'
+      ? event.request
+      : event.type)).toEqual(['first', 'limit', 'check:end'])
+    expect(events.map(event => event.type === 'check:request'
+      ? event.deadlineMs
+      : undefined)).toEqual([CHECK_TIMEOUT_MS, CHECK_TIMEOUT_MS, undefined])
+  })
+
+  it('emits the thinking request between the first and the limit request when it is sent', async () => {
+    const thinking = fake(request => request.thinking === 'low'
+      ? (isList(request)
+          ? cutAt(64)
+          : reply(OK))
+      : onlyReasoning(), {
+      thinking: 'default',
+      adapts: { thinking: 'low' },
+    })
+    const lowered: CheckEvent[] = []
+    await checkProvider(thinking, {
+      clock: fakeClock(),
+      events: event => lowered.push(event),
+    })
+    expect(lowered.map(event => event.type === 'check:request'
+      ? event.request
+      : event.type)).toEqual([
+      'first',
+      'thinking',
+      'limit',
+      'check:end',
+    ])
+  })
+
+  it('emits no request the cap stopped, so a check capped before its first request sends only check:end', async () => {
+    const huge = fake(() => reply(OK), {
+      worstCase: () => CHECK_CAP_TOKENS + 1,
+    })
+    const capped: CheckEvent[] = []
+    await checkProvider(huge, {
+      clock: fakeClock(),
+      events: event => capped.push(event),
+    })
+    expect(capped.map(event => event.type)).toEqual(['check:end'])
+  })
+
+  it('hands each event as a copy, so a sink that changes one changes nothing else', async () => {
+    const events: CheckEvent[] = []
+    const check = await checkProvider(fake(request => isList(request)
+      ? cutAt(64)
+      : reply(OK)), {
+      clock: fakeClock(),
+      events: (event) => {
+        events.push(event)
+        if (event.type === 'check:end') Reflect.set(event.check, 'reached', { outcome: 'failed' })
+      },
+    })
+    expect(check.reached).toEqual({ outcome: 'answered' })
+    expect(events.at(-1)).toMatchObject({
+      type: 'check:end',
+      check: {
+        reached: { outcome: 'failed' },
+      },
+    })
+  })
+
+  it('delivers no event once its signal is aborted', async () => {
+    const stop = new AbortController()
+    stop.abort(new Error('interrupted'))
+    const aborted: CheckEvent[] = []
+    await expect(run(fake(() => reply(OK)), {
+      signal: stop.signal,
+      clock: fakeClock(),
+      events: event => aborted.push(event),
+    })).rejects.toThrow('interrupted')
+    expect(aborted).toEqual([])
+  })
+
+  it('ends with the error of a sink that throws', async () => {
+    await expect(run(fake(() => reply(OK)), {
+      clock: fakeClock(),
+      events: () => {
+        throw new Error('the sink broke')
+      },
+    })).rejects.toThrow('the sink broke')
+  })
+
+  it('holds spent at a finite number when a server reports usage past it, so check:end still parses', async () => {
+    const local = fake(() => reply(OK, {
+      usage: { inputTokens: 1e308, outputTokens: 1e308 },
+    }))
+    const events: CheckEvent[] = []
+    const check = await checkProvider(local, {
+      clock: fakeClock(),
+      events: event => events.push(event),
+    })
+    expect(Number.isFinite(check.spent)).toBe(true)
+    expect(check.spent).toBe(Number.MAX_VALUE)
+    expect(check.capped).toBe(true)
+    const end = events.at(-1)
+    expect(end).toMatchObject({ type: 'check:end' })
+    expect(checkEventSchema.parse(wire(end))).toEqual(wire(end))
+    expect(providerCheckSchema.parse(wire(check))).toEqual(wire(check))
   })
 
   it('ends a request at the provider\'s deadline, or five minutes when it states none', async () => {

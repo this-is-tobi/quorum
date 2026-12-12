@@ -6,6 +6,9 @@
  *
  * The report holds no word of a reply, an error or a server: a reply is only parsed for `ok` and `items`, and a failure is read as
  * `providerFailure` reads it. Nothing is suggested that a request did not confirm.
+ *
+ * It tells its progress as `CheckEvent`s through `options.events`: each request as it is sent, with its own deadline, then the
+ * record. `event-schema.ts` holds their schema, which `event-schema.spec.ts` pins equal to these types.
  */
 
 import { systemClock } from './clock.ts'
@@ -115,6 +118,28 @@ interface CheckSettings {
   contextTokens?: number
 }
 
+/**
+ * The requests of a check, in the order it sends them: the server's read (only a provider that reads its server), then the first
+ * request (in the provider's own mode), the prompt mode request, the thinking request and the limit request, each only when the one
+ * before it asks for it, then the count (only a provider that counts). `first` is the one word for the request whose mode the record's
+ * `mode` names.
+ */
+export type CheckRequest = 'read' | 'first' | 'prompt' | 'thinking' | 'limit' | 'count'
+
+/**
+ * What a check tells while it runs, delivered synchronously to `options.events` as copies: `check:start` names the providers the check
+ * runs on (`quorum check` sends it), `check:request` the request a provider's check is about to send with its own deadline in
+ * milliseconds (`READ_TIMEOUT_MS` for the read and the count, else the provider's `timeoutMs` or `CHECK_TIMEOUT_MS`), and `check:end`
+ * the whole record of a provider's check, last. A check an abort ends sends no `check:end`.
+ */
+export type CheckEvent
+  = | { readonly type: 'check:start', readonly providers: readonly string[] }
+    | { readonly type: 'check:request', readonly provider: string, readonly request: CheckRequest, readonly deadlineMs: number }
+    | { readonly type: 'check:end', readonly check: ProviderCheck }
+
+/** The requests a check sends to the provider's model: the ones `ask` sends. */
+type Asked = Exclude<CheckRequest, 'read' | 'count'>
+
 /** What one request came to: the response, or what its call ended with. */
 type Reply
   = | { readonly response: CompletionResponse }
@@ -132,6 +157,8 @@ interface Session {
   readonly target: Target
   readonly clock: Clock
   readonly signal: AbortSignal | undefined
+  /** Tells the sink the request about to be sent, with its deadline. */
+  readonly announce: (request: CheckRequest, deadlineMs: number) => void
   requests: number
   spent: number
   capped: boolean
@@ -226,8 +253,8 @@ function repliedWith(value: unknown): Reply {
     : { failed: undefined }
 }
 
-/** Sends `request` unless its reservation would go over the cap, and counts what it spent; none when the cap stopped the check. */
-async function ask(session: Session, request: CompletionRequest): Promise<Reply | undefined> {
+/** Sends `request`, which `kind` names, unless its reservation would go over the cap, and counts what it spent; none when the cap stopped the check. */
+async function ask(session: Session, kind: Asked, request: CompletionRequest): Promise<Reply | undefined> {
   const { target, clock, signal } = session
   const reserved = reservationOf(target, request)
   if (reserved > CHECK_CAP_TOKENS - session.spent) {
@@ -235,9 +262,11 @@ async function ask(session: Session, request: CompletionRequest): Promise<Reply 
     return undefined
   }
   session.requests += 1
+  const deadlineMs = target.timeoutMs ?? CHECK_TIMEOUT_MS
+  session.announce(kind, deadlineMs)
   const sent = await bounded(
     attempt => Promise.resolve(target.provider.complete({ ...request, signal: attempt })),
-    target.timeoutMs ?? CHECK_TIMEOUT_MS,
+    deadlineMs,
     clock,
     signal,
   )
@@ -245,10 +274,18 @@ async function ask(session: Session, request: CompletionRequest): Promise<Reply 
     ? repliedWith(sent.value)
     : sent
   const usage = usageOf(reply)
-  session.spent += usage === undefined
+  session.spent = held(session.spent, usage === undefined
     ? reserved
-    : usage.inputTokens + usage.outputTokens
+    : held(usage.inputTokens, usage.outputTokens))
   return reply
+}
+
+/**
+ * `a` and `b` added, held at the largest finite number: a server's usage is any finite number from 0, and a sum past it is `Infinity`,
+ * which a JSON line writes as `null` and the schema of a record refuses. The review's own sum (`addUsage`) holds no such bound.
+ */
+function held(a: number, b: number): number {
+  return Math.min(a + b, Number.MAX_VALUE)
 }
 
 /** The JSON object a reply's text holds, or none. */
@@ -369,7 +406,7 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
     reached: { outcome: 'unsent' },
     settings: {},
   }
-  const one = await ask(session, first)
+  const one = await ask(session, 'first', first)
   let step = one === undefined
     ? undefined
     : stepOf(one)
@@ -382,7 +419,7 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
       return { found, first }
     }
     mode = { ...first, structuredOutput: 'prompt' }
-    const two = await ask(session, mode)
+    const two = await ask(session, 'prompt', mode)
     if (two === undefined) return { found, first }
     step = stepOf(two)
     if (step.kind === 'format' || step.kind === 'failed') {
@@ -398,7 +435,7 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
     const level = thinkingLowersTo(target)
     if (level === undefined) return { found, first }
     settled = { ...mode, thinking: level }
-    const three = await ask(session, settled)
+    const three = await ask(session, 'thinking', settled)
     if (three === undefined) return { found, first }
     const lowering = stepOf(three)
     if (lowering.kind !== 'ok') {
@@ -415,7 +452,7 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
     ? 'prompt-works'
     : 'works'
   if (prompt) found.settings.structuredOutput = 'prompt'
-  const four = await ask(session, {
+  const four = await ask(session, 'limit', {
     ...requestOf(CHECK_LIST_TEXT, { name: 'list', schema: LIST_SCHEMA }, CHECK_LIMIT_TOKENS),
     ...settled.structuredOutput === undefined
       ? {}
@@ -432,11 +469,13 @@ async function probe(session: Session): Promise<{ readonly found: Found, readonl
 async function countOf(session: Session, request: CompletionRequest): Promise<NonNullable<ProviderCheck['count']>> {
   const { target, clock, signal } = session
   const counts = ownData(target.provider, 'counts')
+  const deadlineMs = READ_TIMEOUT_MS
+  session.announce('count', deadlineMs)
   const sent = await bounded(
     attempt => Promise.resolve(Reflect.apply(counts as NonNullable<Provider['counts']>, target.provider, [
       { ...request, signal: attempt },
     ])),
-    READ_TIMEOUT_MS,
+    deadlineMs,
     clock,
     signal,
   )
@@ -470,11 +509,25 @@ function agrees(count: NonNullable<ProviderCheck['count']>): boolean {
  * Checks `provider`: reads its server, sends it at most four small requests of fixed text under a cap of `CHECK_CAP_TOKENS`, asks it
  * one count of the first request when it counts, and reports what it found. A request has the provider's `timeoutMs` as its
  * deadline, else `CHECK_TIMEOUT_MS`, and is never retried; an abort of `options.signal` ends the check with its reason.
+ *
+ * `options.events` receives a `check:request` as each request is sent, the read and the count included, and the record in a
+ * `check:end` before it returns; each is a copy, none is delivered once the signal is aborted, and a sink that throws ends the
+ * check with its error.
  */
-export async function checkProvider(provider: Provider, options: { readonly signal?: AbortSignal, readonly clock?: Clock } = {}): Promise<ProviderCheck> {
-  const { signal, clock = systemClock } = options
+export async function checkProvider(provider: Provider, options: { readonly signal?: AbortSignal, readonly clock?: Clock, readonly events?: (event: CheckEvent) => void } = {}): Promise<ProviderCheck> {
+  const { signal, clock = systemClock, events } = options
   const started = clock.now()
   const target = targetOf(provider)
+  const emit = (event: CheckEvent): void => {
+    if (signal?.aborted !== true) events?.(structuredClone(event))
+  }
+  const announce = (request: CheckRequest, deadlineMs: number): void => emit({
+    type: 'check:request',
+    provider: target.ref.id,
+    request,
+    deadlineMs,
+  })
+  if (target.discover !== undefined) announce('read', READ_TIMEOUT_MS)
   const discovery = target.discover === undefined
     ? undefined
     : await readServer(target, { stop: signal ?? new AbortController().signal, clock })
@@ -482,6 +535,7 @@ export async function checkProvider(provider: Provider, options: { readonly sign
     target,
     clock,
     signal,
+    announce,
     requests: 0,
     spent: 0,
     capped: false,
@@ -492,7 +546,7 @@ export async function checkProvider(provider: Provider, options: { readonly sign
     : undefined
   const { loaded } = loadedTarget(target, discovery)
   if (loaded !== undefined) found.settings.contextTokens = loaded
-  return {
+  const check: ProviderCheck = {
     provider: target.ref,
     reached: found.reached,
     mode: target.adapts?.prompt === true
@@ -538,4 +592,6 @@ export async function checkProvider(provider: Provider, options: { readonly sign
       && (count === undefined || agrees(count))
       && !session.capped,
   }
+  emit({ type: 'check:end', check })
+  return check
 }
