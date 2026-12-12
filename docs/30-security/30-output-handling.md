@@ -61,7 +61,7 @@ The path is quoted because it holds a character no bare path holds, and each hid
 
 ### The live view
 
-On a terminal the CLI draws a block under its log lines ([The live view](../20-using/10-cli.md#the-live-view)), which writes control sequences, so what it writes is held to a short list:
+On a terminal the CLI draws a block under its log lines ([The live view](../20-using/10-cli.md#the-live-view)), and `quorum check` draws its panel with the same block ([How the check is shown](../20-using/10-cli.md#how-the-check-is-shown)). The block writes control sequences, so what it writes is held to a short list:
 
 - **Its own sequences only.** The only control sequences it writes are cursor movement (`CSI <n> A`, and a carriage return before it, so a typed Ctrl-C echoed as `^C` leaves nothing of the old block), erasure (`CSI J`), the cursor's visibility (`CSI ? 25 l` and `h`), synchronized output (`CSI ? 2026 h` and `l`) and color around its own glyphs (`CSI 31 m`, `32 m`, `33 m`, `36 m` and `0 m`). It never writes an OSC sequence: no tab title, no link, no notification, no progress on a tab. The fake terminal that tests it interprets those and throws on any other sequence and on any control character but the line feed and the carriage return, so a spec that draws a review also proves it wrote nothing else.
 - **Text first, then measure and cut, then style.** A name from a config or a diff, a profile's id or a provider's, passes `inertLine` first, so an escape, a C1 control or a bidi override in it is shown as `<U+XXXX>`. The line is then measured and cut to the terminal's width less one column, so an escape sequence is never counted as a column and a cut never halves one, and only then is color put around quorum's own glyphs. A name is never colored.
