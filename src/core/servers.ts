@@ -8,12 +8,11 @@
  * object's reaches a line.
  */
 
-import { profileBudgets, roomIssues } from './budgets.ts'
+import { profileBudgets, roomIssues, shortRooms } from './budgets.ts'
 import type { BudgetSettings, ProfileBudgets } from './budgets.ts'
 import type { Clock } from './clock.ts'
 import { issuePath } from './errors.ts'
 import type { ConfigIssue } from './errors.ts'
-import { ownData } from './facts.ts'
 import { discoveryOf } from './ports.ts'
 import type { Discovery, Provider, WindowFailure } from './ports.ts'
 import type { ProfileRun, Target } from './stages/context.ts'
@@ -37,21 +36,21 @@ function unanswered(bound: AbortSignal): Discovery {
 }
 
 /**
- * One read of `provider`'s server: its own `discover`, called once with a signal that aborts `READ_GRACE_MS` before `READ_TIMEOUT_MS`
- * on `clock` and with `options.stop`, as `discoveryOf` reads the answer. A provider that answers from its signal's abort within the
- * grace is heard, so a read that names no gap stays silent when its server hangs, and a window read answers `timeout`. A read that
- * outlasts `READ_TIMEOUT_MS` is `unread` as a `timeout`, whatever the provider does with its signal; one that rejects or throws
- * before the abort, or answers what is no discovery, is `unreadable`. A provider that states no `discover` has nothing to read:
- * `{ kind: 'read' }`. Nothing is retried.
+ * One read of `target`'s server: the `discover` the target captured when the quorum was created, called once as its provider's own,
+ * with a signal that aborts `READ_GRACE_MS` before `READ_TIMEOUT_MS` on `clock` and with `options.stop`, as `discoveryOf` reads the
+ * answer. A provider that answers from its signal's abort within the grace is heard, so a read that names no gap stays silent when
+ * its server hangs, and a window read answers `timeout`. A read that outlasts `READ_TIMEOUT_MS` is `unread` as a `timeout`, whatever
+ * the provider does with its signal; one that rejects or throws before the abort, or answers what is no discovery, is `unreadable`.
+ * A target that captured no `discover` has nothing to read: `{ kind: 'read' }`. Nothing is retried.
  *
  * The review's own stop is not a failed read: when `options.stop` aborts before the read ends, or is aborted as it ends, the read
  * rejects with its reason, so an abort is never turned into a gap.
  */
-export async function readServer(provider: Provider, options: { readonly stop: AbortSignal, readonly clock: Clock }): Promise<Discovery> {
+export async function readServer(target: Pick<Target, 'provider' | 'discover'>, options: { readonly stop: AbortSignal, readonly clock: Clock }): Promise<Discovery> {
   const { stop, clock } = options
+  const { provider, discover } = target
   stop.throwIfAborted()
-  const discover = ownData(provider, 'discover')
-  if (typeof discover !== 'function') return { kind: 'read' }
+  if (discover === undefined) return { kind: 'read' }
   const bound = new AbortController()
   let cancel = (): void => {}
   let onStop = (): void => {}
@@ -91,29 +90,31 @@ export async function readServer(provider: Provider, options: { readonly stop: A
   }
 }
 
-/** The distinct provider objects of `runs` that state a `discover`, research first and each lens after it, in the order a run first uses them. */
-function readers(runs: readonly ProfileRun[]): Provider[] {
-  const found = new Set<Provider>()
+/** The first target of each distinct provider object of `runs` that captured a `discover`, research first and each lens after it, in the order a run first uses them. */
+function readers(runs: readonly ProfileRun[]): Target[] {
+  const found = new Map<Provider, Target>()
   for (const run of runs) {
     for (const target of [run.research, ...run.lenses]) {
-      if (target.discover !== undefined) found.add(target.provider)
+      if (target.discover !== undefined && !found.has(target.provider)) found.set(target.provider, target)
     }
   }
-  return [...found]
+  return [
+    ...found.values(),
+  ]
 }
 
 /**
- * Reads the server of every distinct provider object of `runs` that states a `discover`, once each though research and several
+ * Reads the server of every distinct provider object of `runs` that captured a `discover`, once each though research and several
  * lenses use it, all at once, each under `READ_TIMEOUT_MS` (`readServer`). The map holds each read that ended: a read the review's own
  * stop cut (`options.stop` aborted: the deadline, an interrupt or the caller's abort) is left out, so the stop is never a gap, and the
  * caller reads the stop itself.
  */
 export async function readServers(runs: readonly ProfileRun[], options: { readonly stop: AbortSignal, readonly clock: Clock }): Promise<ReadonlyMap<Provider, Discovery>> {
-  const providers = readers(runs)
-  const settled = await Promise.allSettled(providers.map(provider => readServer(provider, options)))
+  const targets = readers(runs)
+  const settled = await Promise.allSettled(targets.map(target => readServer(target, options)))
   const reads = new Map<Provider, Discovery>()
   settled.forEach((result, index) => {
-    if (result.status === 'fulfilled') reads.set(providers[index], result.value)
+    if (result.status === 'fulfilled') reads.set(targets[index].provider, result.value)
   })
   return reads
 }
@@ -152,10 +153,10 @@ function loadedSlots(stated: number | undefined, read: number | undefined): numb
 
 /**
  * A copy of `target` at what `discovery` reports. A window lower than the one the target states is its `window` and `loaded`, and its
- * `room` and `worstCase` are asked for requests that carry it. The slots the read reports are its `slots`, or the lesser of them and
- * the ones it states. It keeps its provider, so the lanes and the adaptations that key on the provider see one. The target itself for
- * any other read, a higher or equal window, slots that are not fewer, a target that states no window and no read at all: a read only
- * lowers.
+ * `room` and `worstCase` are asked for requests that carry it, and it is `trained` when the read says the window is the model's trained
+ * context. The slots the read reports are its `slots`, or the lesser of them and the ones it states. It keeps its provider, so the lanes
+ * and the adaptations that key on the provider see one. The target itself for any other read, a higher or equal window, slots that are
+ * not fewer, a target that states no window and no read at all: a read only lowers.
  */
 export function loadedTarget<T extends Target>(target: T, discovery: Discovery | undefined): T {
   if (discovery?.kind !== 'read') return target
@@ -175,23 +176,38 @@ export function loadedTarget<T extends Target>(target: T, discovery: Discovery |
     slots,
     window: lowered,
     loaded: lowered,
+    ...discovery.trained === true
+      ? { trained: true as const }
+      : {},
     room: atLoaded(target.room),
     worstCase: atLoaded(target.worstCase),
   }
 }
 
-/** The refusals of `effective`'s lowered targets, research first: each names the window the server loaded and the one `stated` states, at the provider's id. */
-function loadedIssues(stated: ProfileRun, effective: ProfileRun): ConfigIssue[] {
+/** The refusal of a lowered target whose room is short: the window its server loaded, or the model's trained context, and the one `stated` states, then what is enough: the stated window, since a review at it passed the room check. */
+function loadedWords(stated: number, loaded: number, trained: boolean): string {
+  const head = trained
+    ? `the model's trained context is ${loaded} tokens, less than contextTokens ${stated}: use a model trained on a larger context`
+    : `the server loaded a window of ${loaded} tokens, less than contextTokens ${stated}: load the model with a larger window`
+  return `${head}; one of ${stated} tokens, as contextTokens states, is enough`
+}
+
+/** The refusals of `effective`'s lowered targets whose room is `short`, research first: each names the window the target was lowered to and the one `stated` states, at the provider's id. */
+function loadedIssues(stated: ProfileRun, effective: ProfileRun, short: ReturnType<typeof shortRooms>): ConfigIssue[] {
   const pairs = [
-    [stated.research, effective.research] as const,
-    ...stated.lenses.map((lens, index) => [lens, effective.lenses[index]] as const),
+    [stated.research, effective.research, short.research] as const,
+    ...stated.lenses.map((lens, index) => [
+      lens,
+      effective.lenses[index],
+      short.lenses.has(lens.id),
+    ] as const),
   ]
-  return pairs.flatMap(([from, to]) => from.window === undefined || to.loaded === undefined
+  return pairs.flatMap(([from, to, isShort]) => from.window === undefined || to.loaded === undefined || !isShort
     ? []
     : [
         {
           path: issuePath(['providers', to.ref.id]),
-          message: `the server loaded a window of ${to.loaded} tokens, less than contextTokens ${from.window}: load the model with a window of at least ${from.window} tokens`,
+          message: loadedWords(from.window, to.loaded, to.trained === true),
         },
       ])
 }
@@ -218,8 +234,9 @@ function refusedIssues(runs: readonly ProfileRun[], reads: ReadonlyMap<Provider,
 /**
  * The runs of a review at the windows its reads found: each provider object's read lowers the targets that use it, the budgets and rooms
  * of every run are computed again at the effective windows (`profileBudgets`, with the same signature `createQuorum` uses at the stated
- * ones), and a run whose room the lower window leaves under what a hunk may need is a refusal, with one issue first that names the
- * loaded window, since the room's own words name `contextTokens`, which the operator set high enough. A read that refused, failed or
+ * ones), and a run whose room the lower window leaves under what a hunk may need is a refusal: first an issue at each lowered provider
+ * whose room fails, and at no other, that names its loaded window and says the stated one is enough (the room's own words name
+ * `contextTokens`, which the operator set high enough), then the room's issues. A read that refused, failed or
  * found nothing lowers nothing; one that refused, because the server answers as Ollama behind its OpenAI-compatible API, is an issue
  * of its own at the provider's id, before every other.
  */
@@ -272,7 +289,7 @@ export function loadedRuns(runs: readonly ProfileRun[], reads: ReadonlyMap<Provi
   effective.forEach((run, index) => {
     const room = roomIssues(run.id, budgets[run.id], run, run.maxFindings)
     if (room.length === 0) return
-    for (const issue of loadedIssues(runs[index], run)) {
+    for (const issue of loadedIssues(runs[index], run, shortRooms(budgets[run.id]))) {
       const key = `${issue.path}\n${issue.message}`
       if (messages.has(key)) continue
       messages.add(key)

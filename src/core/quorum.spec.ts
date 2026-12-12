@@ -8557,13 +8557,13 @@ describe('room accounting', () => {
     : -Number(found[2]))
 
   it('refuses a profile whose fixed text leaves its research provider less than 1024 tokens of diff, naming the figures', () => {
-    const error = thrown(guarded('local', 8192, { thinking: 'default', maxTokens: 6000 }), guarded('big', 1_000_000))
+    const error = thrown(guarded('local', 8192, { thinking: 'default', maxTokens: 5000 }), guarded('big', 1_000_000))
     expect(error).toBeInstanceOf(ConfigError)
     expect(error.issues).toHaveLength(1)
     const [issue] = error.issues
     expect(issue.path).toBe('profiles.security')
-    // A reply budget of 6000 and the fixed text leave 8192 - 1791 - 512 - 6000 tokens, which is below zero.
-    expect(issue.message).toBe('the research request on local leaves no tokens for the diff, its other tokens 111 over the window, where a hunk may need 1024: contextTokens 8192 counts 1791 for the instructions, 512 for the chat template and 6000 for the reply: lower maxTokens, or state a larger window')
+    // A reply budget of 5000 and the fixed text leave 8192 - 1791 - 512 - 5000 = 889 tokens: short, and not below zero, which the vote refusals below and the budgets' own tests pin.
+    expect(issue.message).toBe('the research request on local leaves 889 tokens for the diff, less than the 1024 a hunk may need: contextTokens 8192 counts 1791 for the instructions, 512 for the chat template and 5000 for the reply: lower maxTokens, or state a larger window')
     const [room, window, fixed, template, reply] = figures(issue.message)
     expect(room + fixed + template + reply).toBe(window)
     expect(error.message).not.toContain('http')
@@ -12821,7 +12821,7 @@ describe('the servers\' windows at a review\'s start', () => {
     const error = await quorum.review({ diff }).catch((thrown: unknown) => thrown)
     expect(error).toBeInstanceOf(ConfigError)
     const lines = (error as ConfigError).issues.map(issue => `${issue.path}: ${issue.message}`)
-    expect(lines[0]).toBe('providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens')
+    expect(lines[0]).toBe('providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a larger window; one of 32768 tokens, as contextTokens states, is enough')
     expect(lines).toHaveLength(2)
     expect(lines[1]).toBe('profiles.security: the research request on local leaves no tokens for the diff, its other tokens 767 over the window, where a hunk may need 1024: the server\'s loaded window 2048 counts 1791 for the instructions, 512 for the chat template and 512 for the reply: lower maxTokens, or load the model with a larger window')
     expect(events).toEqual([])

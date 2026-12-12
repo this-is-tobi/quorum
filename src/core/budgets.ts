@@ -333,6 +333,34 @@ const LOWER = 'lower maxTokens, or state a larger window'
 /** What a refusal ends on for a target a server's read lowered: stating a larger window would change nothing, since a read only lowers, so the fix is to load the model with one. */
 const LOWER_LOADED = 'lower maxTokens, or load the model with a larger window'
 
+/** What a refusal ends on for a target whose window is the model's trained context, the most its server loads: no setting and no load raises it, so the fix is a model trained on a larger one. */
+const LOWER_TRAINED = 'lower maxTokens, or use a model trained on a larger context'
+
+/** Where a refusal's window comes from: the provider states it, a server's read lowered it to the window it loaded, or a read lowered it to the model's trained context. */
+type WindowSource = 'stated' | 'loaded' | 'trained'
+
+/** What a refusal calls its window, by where it comes from. */
+const WINDOW_WORDS: Readonly<Record<WindowSource, (window: number) => string>> = {
+  stated: window => `contextTokens ${window}`,
+  loaded: window => `the server's loaded window ${window}`,
+  trained: window => `the model's trained context ${window}`,
+}
+
+/** What a refusal ends on, by where its window comes from. */
+const LOWER_WORDS: Readonly<Record<WindowSource, string>> = {
+  stated: LOWER,
+  loaded: LOWER_LOADED,
+  trained: LOWER_TRAINED,
+}
+
+/** Where `target`'s window comes from: a read's lowering, as the trained context or as the window a server loaded, or its provider's statement. */
+function sourceOf(target: Pick<Target, 'loaded' | 'trained'>): WindowSource {
+  if (target.loaded === undefined) return 'stated'
+  return target.trained === true
+    ? 'trained'
+    : 'loaded'
+}
+
 /** One term of a request's fixed tokens, as a refusal names it. */
 interface Part {
   readonly words: string
@@ -371,9 +399,9 @@ function countedParts({ instructions, documents }: Parts): string {
 }
 
 /** What a refusal says to lower: the documents it names, the largest first, then the reply and the window. */
-function fixOf({ documents }: Parts, loaded: boolean): string {
+function fixOf({ documents }: Parts, source: WindowSource): string {
   const largest = documents.toSorted((first, second) => second.tokens - first.tokens)
-  const lower = loaded ? LOWER_LOADED : LOWER
+  const lower = LOWER_WORDS[source]
   return largest.length === 0
     ? lower
     : `shorten ${largest.map(document => document.fix).join(' or ')}, ${lower}`
@@ -383,18 +411,35 @@ function fixOf({ documents }: Parts, loaded: boolean): string {
  * One refusal: the request `subject` names leaves `room` tokens for the diff of a window whose other tokens are `fixed`, the chat template, and the reply.
  * A room below 0 is no number of tokens a person reads as one: its other tokens pass the window by `-room`, which the refusal says instead.
  * The `parts` split `fixed` into the instructions and each document the request carries, and the fix names those documents, the largest first.
- * Every figure stays the integer a person compares with a setting. A `loaded` window is one a server's read lowered below `contextTokens`:
- * the refusal names it as the server's loaded window, and its fix is to load the model with a larger one, since stating one changes nothing.
+ * Every figure stays the integer a person compares with a setting. A window a server's read lowered below `contextTokens` is named as
+ * the server's loaded window, and its fix is to load the model with a larger one, since stating one changes nothing; one that is the
+ * model's trained context is named so, and its fix is a model trained on a larger one, since a server loads no more than that.
  */
-function refusal(subject: string, facts: { readonly room: number, readonly window: number, readonly fixed: number, readonly reply: number, readonly parts: Parts, readonly loaded: boolean }): string {
+function refusal(subject: string, facts: { readonly room: number, readonly window: number, readonly fixed: number, readonly reply: number, readonly parts: Parts, readonly source: WindowSource }): string {
   const template = facts.window - facts.fixed - facts.reply - facts.room
   const leaves = facts.room < 0
     ? `leaves no tokens for the diff, its other tokens ${-facts.room} over the window, where a hunk may need ${MIN_PART_TOKENS}`
     : `leaves ${facts.room} tokens for the diff, less than the ${MIN_PART_TOKENS} a hunk may need`
-  const window = facts.loaded
-    ? `the server's loaded window ${facts.window}`
-    : `contextTokens ${facts.window}`
-  return `${subject} ${leaves}: ${window} counts ${facts.fixed} for ${countedParts(facts.parts)}, ${template} for the chat template and ${facts.reply} for the reply: ${fixOf(facts.parts, facts.loaded)}`
+  return `${subject} ${leaves}: ${WINDOW_WORDS[facts.source](facts.window)} counts ${facts.fixed} for ${countedParts(facts.parts)}, ${template} for the chat template and ${facts.reply} for the reply: ${fixOf(facts.parts, facts.source)}`
+}
+
+/** Whether a room is one `roomIssues` refuses: below `MIN_PART_TOKENS`, for a provider whose window and reply budget the refusal can name. */
+function isShort(room: number | undefined, window: number | undefined, replyTokens: number | undefined): boolean {
+  return room !== undefined && room < MIN_PART_TOKENS && window !== undefined && replyTokens !== undefined
+}
+
+/**
+ * The rooms of `budgets` that `roomIssues` refuses, by its own conditions: whether the research's is short, and the ids of the lenses
+ * whose vote's is. `roomIssues` refuses these and no other, and a refusal names the providers of these alone.
+ */
+export function shortRooms(budgets: ProfileBudgets): { readonly research: boolean, readonly lenses: ReadonlySet<string> } {
+  const { research } = budgets
+  return {
+    research: isShort(research.rooms?.one, research.window, research.replyTokens),
+    lenses: new Set(Object.entries(budgets.lenses)
+      .filter(([, lens]) => isShort(lens.room, lens.window, lens.replyTokens))
+      .map(([id]) => id)),
+  }
 }
 
 /**
@@ -420,8 +465,9 @@ function refusal(subject: string, facts: { readonly room: number, readonly windo
 export function roomIssues(id: string, budgets: ProfileBudgets, run: ProfileRun, maxFindings: number): ConfigIssue[] {
   const path = issuePath(['profiles', id])
   const messages = new Set<string>()
+  const short = shortRooms(budgets)
   const { research } = budgets
-  if (research.rooms !== undefined && research.rooms.one < MIN_PART_TOKENS && research.window !== undefined && research.replyTokens !== undefined) {
+  if (short.research && research.rooms !== undefined && research.window !== undefined && research.replyTokens !== undefined) {
     const { replyTokens } = research
     const fixed = requestTokens(researchProbe(run, replyTokens, maxFindings))
     messages.add(refusal(`the research request on ${research.provider}`, {
@@ -430,12 +476,12 @@ export function roomIssues(id: string, budgets: ProfileBudgets, run: ProfileRun,
       fixed,
       reply: replyTokens,
       parts: partsOf(fixed, 'the instructions', presentOf(run, DOCUMENT_KINDS), without => researchProbe(run, replyTokens, maxFindings, undefined, [without])),
-      loaded: run.research.loaded !== undefined,
+      source: sourceOf(run.research),
     }))
   }
   for (const lens of run.lenses) {
     const { room, window, replyTokens, provider } = budgets.lenses[lens.id]
-    if (room === undefined || room >= MIN_PART_TOKENS || window === undefined || replyTokens === undefined) continue
+    if (!short.lenses.has(lens.id) || room === undefined || window === undefined || replyTokens === undefined) continue
     const fixed = requestTokens(voteProbe(run, lens, replyTokens))
     messages.add(refusal(`the vote request on ${provider} for the longest finding`, {
       room,
@@ -443,7 +489,7 @@ export function roomIssues(id: string, budgets: ProfileBudgets, run: ProfileRun,
       fixed,
       reply: replyTokens,
       parts: partsOf(fixed, 'the instructions and the finding', presentOf(run, ['guidelines', 'rules']), without => voteProbe(run, lens, replyTokens, [without]), VOTE_WORDS),
-      loaded: lens.loaded !== undefined,
+      source: sourceOf(lens),
     }))
   }
   return [...messages].map(message => ({ path, message }))

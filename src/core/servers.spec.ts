@@ -284,7 +284,7 @@ describe('readServer and readServers', () => {
     })
     const run = async (discover: Provider['discover']): Promise<{ readonly discovery: Discovery, readonly clock: ReturnType<typeof fakeClock> }> => {
       const clock = fakeClock()
-      const discovery = await settle(clock, readServer(guarded('local', 32_768, discover), { stop: new AbortController().signal, clock }))
+      const discovery = await settle(clock, readServer(targetOf(guarded('local', 32_768, discover)), { stop: new AbortController().signal, clock }))
       return { discovery, clock }
     }
     // A read that names no gap answers `read` on the abort and stays silent, at the abort and not at the bound.
@@ -302,7 +302,7 @@ describe('readServer and readServers', () => {
   it('ends at the bound as a timeout when the provider answers only after the grace', async () => {
     const late = deferred<Discovery>()
     const clock = fakeClock()
-    const pending = readServer(guarded('local', 32_768, async () => late.promise), { stop: new AbortController().signal, clock })
+    const pending = readServer(targetOf(guarded('local', 32_768, async () => late.promise)), { stop: new AbortController().signal, clock })
     await new Promise<void>(resolve => setImmediate(resolve))
     // The abort fires, and the provider has not answered: the read waits out the grace.
     expect(clock.fireNext()).toBe(true)
@@ -319,9 +319,9 @@ describe('readServer and readServers', () => {
   it('still rejects with the review\'s stop when it comes within the grace', async () => {
     const stop = new AbortController()
     const clock = fakeClock()
-    const pending = readServer(guarded('local', 32_768, async signal => new Promise<Discovery>((resolve) => {
+    const pending = readServer(targetOf(guarded('local', 32_768, async signal => new Promise<Discovery>((resolve) => {
       signal.addEventListener('abort', () => resolve({ kind: 'read' }), { once: true })
-    })), { stop: stop.signal, clock })
+    }))), { stop: stop.signal, clock })
     await new Promise<void>(resolve => setImmediate(resolve))
     expect(clock.fireNext()).toBe(true)
     const reason = new Error('the review stopped')
@@ -330,10 +330,44 @@ describe('readServer and readServers', () => {
     expect(clock.pending()).toBe(0)
   })
 
+  it('reads the discover the targets captured, not the one a provider holds when the read starts', async () => {
+    const captured = vi.fn(async () => read(8192))
+    const later = vi.fn(async () => read(4096))
+    const provider = guarded('local', 32_768, captured)
+    const run = runOf(provider)
+    Object.defineProperty(provider, 'discover', { value: later })
+    const reads = await readServers([run], {
+      stop: new AbortController().signal,
+      clock: fakeClock(),
+    })
+    expect([...reads]).toEqual([
+      [
+        provider,
+        read(8192),
+      ],
+    ])
+    expect(captured).toHaveBeenCalledTimes(1)
+    expect(later).not.toHaveBeenCalled()
+  })
+
+  it('rejects with the stop when the answer arrives as the stop fires', async () => {
+    const stop = new AbortController()
+    const answer = deferred<Discovery>()
+    const clock = fakeClock()
+    const pending = readServer(targetOf(guarded('local', 32_768, () => answer.promise)), { stop: stop.signal, clock })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const reason = new Error('the review stopped')
+    // The answer settles the read first, and the stop fires before the read's caller hears it: the answer is not trusted.
+    answer.resolve(read(8192))
+    queueMicrotask(() => stop.abort(reason))
+    await expect(pending).rejects.toBe(reason)
+    expect(clock.pending()).toBe(0)
+  })
+
   it('reads a rejection, a throw and an answer that is no discovery as unreadable', async () => {
     const unreadable = { kind: 'unread', failure: 'unreadable' }
     const clock = fakeClock()
-    const read = async (discover: Provider['discover']): Promise<Discovery> => readServer(guarded('local', 32_768, discover), { stop: new AbortController().signal, clock })
+    const read = async (discover: Provider['discover']): Promise<Discovery> => readServer(targetOf(guarded('local', 32_768, discover)), { stop: new AbortController().signal, clock })
     expect(await read(async () => Promise.reject(new Error('boom')))).toEqual(unreadable)
     expect(await read(() => {
       throw new Error('boom')
@@ -358,7 +392,7 @@ describe('readServer and readServers', () => {
     stop.abort(reason)
     expect((await pending).size).toBe(0)
     expect(clock.pending()).toBe(0)
-    await expect(readServer(guarded('local', 32_768, discover), { stop: stop.signal, clock })).rejects.toBe(reason)
+    await expect(readServer(targetOf(guarded('local', 32_768, discover)), { stop: stop.signal, clock })).rejects.toBe(reason)
     expect(discover).toHaveBeenCalledTimes(1)
   })
 
@@ -557,8 +591,108 @@ describe('loadedRuns', () => {
       ],
     ]), settings)
     expect(loaded.issues.map(issue => `${issue.path}: ${issue.message}`)).toEqual([
-      'providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens',
+      'providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a larger window; one of 32768 tokens, as contextTokens states, is enough',
       'profiles.security: the research request on local leaves no tokens for the diff, its other tokens 767 over the window, where a hunk may need 1024: the server\'s loaded window 2048 counts 1791 for the instructions, 512 for the chat template and 512 for the reply: lower maxTokens, or load the model with a larger window',
+    ])
+  })
+
+  it('reads a server that reports slots and no window: its slots are the target\'s, and nothing else changes', () => {
+    const slotted = guarded('local', 32_768)
+    const run = runOf(slotted)
+    const loaded = loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        slotted,
+        read(undefined, 3),
+      ],
+    ]), settings)
+    const targets = [loaded.runs[0].research, ...loaded.runs[0].lenses]
+    expect(targets.map(target => [target.slots, target.window, target.loaded])).toEqual(Array.from({ length: 4 }, () => [3, 32_768, undefined]))
+    expect(loaded.budgets[run.id]).toEqual(profileBudgets(run, target => target.window, settings))
+    expect(loaded.adaptations).toEqual([])
+    expect(loaded.unread).toEqual([])
+    expect(loaded.issues).toEqual([])
+  })
+
+  it('names only the lowered provider whose room fails', () => {
+    const providersOf = (loaded: ReturnType<typeof loadedRuns>): string[] => loaded.issues.map(issue => issue.path).filter(path => path.startsWith('providers.'))
+    // Research is lowered with room to spare and the lenses' provider is lowered short: the lenses' provider alone is named.
+    const research = guarded('research', 32_768)
+    const api = guarded('api', 32_768)
+    const lensShort = loadedRuns([
+      runOf(research, api),
+    ], new Map<Provider, Discovery>([
+      [
+        research,
+        read(16_384),
+      ],
+      [
+        api,
+        read(2048),
+      ],
+    ]), settings)
+    expect(providersOf(lensShort)).toEqual(['providers.api'])
+    expect(lensShort.issues.find(issue => issue.path === 'providers.api')?.message).toBe('the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a larger window; one of 32768 tokens, as contextTokens states, is enough')
+    expect(lensShort.issues.some(issue => issue.path === 'profiles.security' && issue.message.startsWith('the vote request on api '))).toBe(true)
+    // The other way round: research is short and the lenses' provider keeps its room.
+    const local = guarded('local', 32_768)
+    const voter = guarded('api', 32_768)
+    const researchShort = loadedRuns([
+      runOf(local, voter),
+    ], new Map<Provider, Discovery>([
+      [
+        local,
+        read(2048),
+      ],
+      [
+        voter,
+        read(16_384),
+      ],
+    ]), settings)
+    expect(providersOf(researchShort)).toEqual(['providers.local'])
+    expect(researchShort.issues.some(issue => issue.path === 'profiles.security' && issue.message.startsWith('the research request on local '))).toBe(true)
+  })
+
+  it('says the stated window is enough, never at least it', () => {
+    const local = guarded('local', 32_768)
+    const run = runOf(local, guarded('api', 32_768))
+    const loaded = loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        local,
+        read(2048),
+      ],
+    ]), settings)
+    const [issue] = loaded.issues
+    expect(`${issue.path}: ${issue.message}`).toBe('providers.local: the server loaded a window of 2048 tokens, less than contextTokens 32768: load the model with a larger window; one of 32768 tokens, as contextTokens states, is enough')
+    expect(loaded.issues.map(({ message }) => message).join('\n')).not.toContain('at least')
+  })
+
+  it('words a trained read as the model\'s trained context, in the refusal and in the room\'s own', () => {
+    // A reply of 5500 and the fixed text leave 8192 - 1791 - 512 - 5500 = 389 tokens, short and not negative.
+    const local: Provider = {
+      ...guarded('local', 32_768),
+      maxTokens: 5500,
+    }
+    const run = runOf(local, guarded('api', 32_768))
+    const trained = loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        local,
+        { kind: 'read', window: 8192, trained: true },
+      ],
+    ]), settings)
+    expect(trained.issues.map(issue => `${issue.path}: ${issue.message}`)).toEqual([
+      'providers.local: the model\'s trained context is 8192 tokens, less than contextTokens 32768: use a model trained on a larger context; one of 32768 tokens, as contextTokens states, is enough',
+      'profiles.security: the research request on local leaves 389 tokens for the diff, less than the 1024 a hunk may need: the model\'s trained context 8192 counts 1791 for the instructions, 512 for the chat template and 5500 for the reply: lower maxTokens, or use a model trained on a larger context',
+    ])
+    // The same window from a server that loaded it keeps the words of a loaded window.
+    const loaded = loadedRuns([run], new Map<Provider, Discovery>([
+      [
+        local,
+        read(8192),
+      ],
+    ]), settings)
+    expect(loaded.issues.map(issue => `${issue.path}: ${issue.message}`)).toEqual([
+      'providers.local: the server loaded a window of 8192 tokens, less than contextTokens 32768: load the model with a larger window; one of 32768 tokens, as contextTokens states, is enough',
+      'profiles.security: the research request on local leaves 389 tokens for the diff, less than the 1024 a hunk may need: the server\'s loaded window 8192 counts 1791 for the instructions, 512 for the chat template and 5500 for the reply: lower maxTokens, or load the model with a larger window',
     ])
   })
 

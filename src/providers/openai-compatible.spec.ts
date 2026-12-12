@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConfigError } from '../core/errors.ts'
 import { READ_GRACE_MS, READ_TIMEOUT_MS, readServer } from '../core/servers.ts'
+import { targetOf } from '../core/stages/context.ts'
 import type { CompletionRequest, StreamSignal } from '../core/ports.ts'
 import { fakeClock, settle } from '../testing/clock.ts'
 import { jsonReply, sent, stubFetch, stubResponses, textReply } from '../testing/http.ts'
@@ -1663,7 +1664,7 @@ describe('openaiCompatible and the window its server loaded', () => {
     })
     try {
       const clock = fakeClock()
-      const pending = readServer(openaiCompatible({ ...base, baseUrl: `${server.url}/v1`, server: 'unnamed' }), { stop: abort, clock })
+      const pending = readServer(targetOf(openaiCompatible({ ...base, baseUrl: `${server.url}/v1`, server: 'unnamed' })), { stop: abort, clock })
       await asked.promise
       // The abort comes at the grace before the bound, and the adapter's own answer is heard, so the 10 s bound never fires.
       expect(await settle(clock, pending)).toEqual({ kind: 'read' })
@@ -1671,7 +1672,7 @@ describe('openaiCompatible and the window its server loaded', () => {
       expect(clock.pending()).toBe(0)
       // A window read of the same hang is a gap: its failure is a `timeout`.
       const windowClock = fakeClock()
-      const reading = readServer(openaiCompatible({ ...base, baseUrl: `${server.url}/v1`, server: 'llamacpp' }), { stop: abort, clock: windowClock })
+      const reading = readServer(targetOf(openaiCompatible({ ...base, baseUrl: `${server.url}/v1`, server: 'llamacpp' })), { stop: abort, clock: windowClock })
       expect(await settle(windowClock, reading)).toEqual({ kind: 'unread', failure: 'timeout' })
       expect(windowClock.now()).toBe(READ_TIMEOUT_MS - READ_GRACE_MS)
     } finally {

@@ -133,6 +133,12 @@ A server can load a model at less than the `contextTokens` you state, and quorum
 local: the server loaded a window of 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it
 ```
 
+Ollama reports the model's trained context, the most it loads for the `num_ctx` quorum sends, and no window it holds now, so its line words it as the model's own:
+
+```text
+local: the model's trained context is 8192 tokens, less than contextTokens 32768: the review counts 8192; set contextTokens to it
+```
+
 What each server reports, and how to load a model at a window large enough:
 
 | Server | What it reports | To load a larger window |
@@ -147,10 +153,16 @@ A read that fails says so once, and the review counts `contextTokens`:
 - **`the server's loaded window could not be read (http 404)`**: the server or a gateway in front of it answers its own API with a refusal. `http 401` or `403` is a server that wants the provider's key, which a read sends as every request does. `network` is a server that is down, `timeout` one that did not answer in 10 seconds and `unreadable` an answer without a window. If the window is as stated, set `loadedWindow: off` to skip the read.
 - **`the model is not loaded on the server`**: LM Studio with the model unloaded, or a llama.cpp router with no instance of the model. Load it with a window of at least `contextTokens`: the line names it.
 
-A window the server loaded that leaves a profile less than 1,024 tokens of diff refuses the review at exit `2`, before any call, and names the loaded window first:
+A window the server loaded that leaves a profile less than 1,024 tokens of diff refuses the review at exit `2`, before any call, and names the loaded window first, at each provider whose room fails and at no other:
 
 ```text
-Error: providers.local: the server loaded a window of 4096 tokens, less than contextTokens 32768: load the model with a window of at least 32768 tokens
+Error: providers.local: the server loaded a window of 4096 tokens, less than contextTokens 32768: load the model with a larger window; one of 32768 tokens, as contextTokens states, is enough
+```
+
+A model whose trained context is that short cannot be loaded with more, so the refusal for an Ollama server asks for another model:
+
+```text
+Error: providers.local: the model's trained context is 4096 tokens, less than contextTokens 32768: use a model trained on a larger context; one of 32768 tokens, as contextTokens states, is enough
 ```
 
 ## A hunk the byte bound cannot hold
