@@ -288,6 +288,23 @@ export default antfu(
     },
   },
   {
+    // `quorum post`'s GitHub side builds on the core, the report layer and the providers' one request path, and nothing else. Its one
+    // door to the network is `send`, and its time is the `GitHubTime` it is given: it reads no global of the environment, nor `Date`.
+    files: ['src/github/**/*.ts'],
+    ignores: ['src/**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { regex: '^(?!\\./(?!.*\\.\\.)|\\.\\./(core|report)/(?!.*\\.\\.)|\\.\\./providers/http\\.ts$|zod$)', message: 'A GitHub module imports only its own modules, the core, the report layer, providers/http.ts and zod.' },
+          ],
+        },
+      ],
+      'no-restricted-globals': ['error', ...ENVIRONMENT_GLOBALS, 'Date'],
+    },
+  },
+  {
     // The git runner is the one module that runs git: it starts a process, and reads neither files nor the
     // environment (the caller hands it one), the config layer nor the sources.
     files: ['src/git/**/*.ts'],
