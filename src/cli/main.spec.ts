@@ -2786,17 +2786,14 @@ describe('--print-config', () => {
     expect(await runCli(env.io)).toBe(EXIT.usage)
     expect(env.stdout()).toBe('')
     expect(env.stderr()).toBe(NO_CONTEXT)
+    const config = write('no-context.yaml', 'providers:\n  a: {preset: ollama, model: m}\n')
     const file = harness({
-      argv: [
-        '--print-config',
-        '--config',
-        write('no-context.yaml', 'providers:\n  a: {preset: ollama, model: m}\n'),
-      ],
+      argv: ['--print-config', '--config', config],
       cwd: dir,
     })
     expect(await runCli(file.io)).toBe(EXIT.usage)
     expect(file.stdout()).toBe('')
-    expect(file.stderr()).toBe('Error: providers.a.contextTokens: is required: the model\'s context window in tokens, which quorum checks every request against\n')
+    expect(file.stderr()).toBe(`Error: ${config}: providers.a.contextTokens: is required: the model's context window in tokens, which quorum checks every request against\n`)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

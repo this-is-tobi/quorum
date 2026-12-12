@@ -226,7 +226,7 @@ export async function runMcp(io: CliIO, argv: readonly string[]): Promise<number
     const selection = values.profile === undefined
       ? undefined
       : { ids: values.profile, path: '--profile' }
-    const config = resolveConfig(input, { env: io.env, selection })
+    const config = resolveConfig(input, { env: io.env, selection, source: path })
     // A document of the repository is read from a commit the calling agent can write, so no profile of the server may list one.
     const reads = config.profiles.flatMap(({ repository }) => repository)
     if (reads.length > 0) throw new ConfigError(reads.map(({ at }) => ({ path: at, message: REPOSITORY_MESSAGE })))

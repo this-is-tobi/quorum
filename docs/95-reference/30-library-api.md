@@ -107,7 +107,7 @@ A provider that states `counts` answers the server's own count of the tokens a r
 | Path | Message |
 | --- | --- |
 | `options`, `ports` | `must be an object` |
-| `profiles` | `must be an array of profiles`, or `must hold at least one profile` |
+| `profiles` | `must be an array of profiles`, `must hold at most 256 profiles` or `must hold at least one profile`; more than 256 are refused before any is read, and no port is checked against them |
 | `profiles.<index>`, `<id>` and below | The profile's own issues: [The checks](../20-using/40-profiles.md#the-checks) |
 | `profiles.<index>.id` | `repeats the profile id "security"` |
 | `<id>.maxFindings` | A profile's own `maxFindings`: `must be a positive integer, got 0`, the value quoted when it is a number, else `must be a positive integer` |
@@ -1217,6 +1217,7 @@ A provider's key is the first of:
 | `QUORUM_RESEARCH_MODEL`, and the other variables of a role | `cannot change providers.mine, an object implementing Provider` | A variable set for a role bound to a provider object |
 | `providers.voter` | `is the name the voter variables give the provider they derive: rename this provider` | The voter variables derive a provider, and one is already named `voter` |
 | `profiles` | `must hold at least one profile, or be left out` | `profiles: {}` with no `QUORUM_PROFILES` |
+| `profiles` | `must hold at most 256 profiles` | A file that defines more than 256 profiles, run or not, named by the file: `quorum.yaml: profiles: ...` |
 | `profiles.<id>.prompts.research`, `profiles.<id>.prompts.vote`, `profiles.<id>.lenses` | `is required: the profile extends no built-in profile` | A profile of its own without prompts or lenses |
 | `profiles.<id>` | `is named after the built-in <id> profile and brings its own research template and lenses: set extends: <id> to start from the built-in, or rename the profile to keep it your own` | An entry with no `extends`, named `code-review`, `best-practices` or `performance`, that sets both its own `prompts.research` and its own `lenses`: [Changing one](../20-using/40-profiles.md#changing-one) |
 | `roles.research`, `roles.voter`, `profiles.<id>.roles.research`, `profiles.<id>.roles.voter`, `profiles.<id>.lenses.<index>.provider` | `unknown provider "claud" (did you mean "claude"?)`, or `unknown provider "x": the providers are a and b` | A reference to a provider that is not defined: the defined name one or two edits away, else the names. A name that is not a safe name is not repeated: `names an unknown provider` |
@@ -1233,7 +1234,7 @@ A provider's key is the first of:
 | `providers.<name>` | `claude CLI not found; install Claude Code or set QUORUM_CLAUDE_CODE_COMMAND` | A `claude-code` provider a profile uses, and no command and no `claude` in an absolute entry of `PATH` |
 | `QUORUM_CLAUDE_CODE_COMMAND` | `must be an absolute path, or a name to find on PATH`, `is a Windows script, which runs only through a shell: name claude.exe instead`, or `names no executable file` | A relative path, a `.cmd` or `.bat` file, or a command that is no executable file. A code config's `command` has the last at `providers.<name>.command` |
 | `providers.<name>.apiKeyEnv` | `names a variable that is not set` | The same, for a name that is not an upper-case variable name: a key pasted there is never printed |
-| `providers.<name>.<field>` | The builder's: [Presets as data](../20-using/30-providers.md#presets-as-data) and [Configuration errors](../20-using/30-providers.md#configuration-errors) | A provider that the builder refuses, defined or derived |
+| `providers.<name>.<field>` | The builder's: [Presets as data](../20-using/30-providers.md#presets-as-data) and [Configuration errors](../20-using/30-providers.md#configuration-errors) | A provider that the builder refuses, defined or derived. `loadConfig` puts the path of the file as given first on an issue of a field the file sets, `quorum.yaml: providers.local.tokenCount: is server, but ...`, as the schema's issues carry it; a field a variable set keeps the variable's name, and the built-in provider's issue keeps its words |
 | `QUORUM_RESEARCH_PRESET` and the other variables of a role: the preset, the protocol, the base URL, the model, the context size, the deadline, the stall window, the retries and the key | The builder's, such as `must be one of ollama, ollama-cloud, ...` | A provider that the builder refuses on a field a variable set: the issue names the variable, never the provider the variables built |
 | `providers.<name>.model` | `must be a string` | A provider object whose model is not a string |
 | `providers.<name>.timeoutMs`, `providers.<name>.stallTimeoutMs`, `providers.<name>.retries` | `must be a whole number of milliseconds from 1000 to 518400000`, `must be a whole number of milliseconds from 1000 to 86400000` (`stallTimeoutMs`), or `must be a whole number from 0 to 5` | A provider object that states one out of range, as an own data property |

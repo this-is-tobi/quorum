@@ -151,7 +151,7 @@ profiles:
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `id` | `string` | Matches `^[a-z][a-z0-9_-]*$`, and no other profile of the review has it |
+| `id` | `string` | Matches `^[a-z][a-z0-9_-]*$`, at most 4096 characters, and no other profile of the review has it |
 | `prompts.research` | `string` | Not blank, and takes no `{{…}}` variable: the diff is appended as fenced data |
 | `prompts.vote` | `string` | Not blank, and takes `{{lens.id}}`, `{{lens.question}}` and `{{panel.size}}` only |
 | `lenses` | `{ id: string, question: string, testCoverage?: boolean, relatedCode?: boolean }[]` | At least one. Each `id` matches the same pattern and is unique in the profile; each `question` is a string that is not blank; a lens's own `testCoverage` is optional, `false` when unset: its votes carry the cited file's line of the test-coverage block, when the profile reads test coverage ([Test coverage in a lens](./50-lenses-and-policy.md#test-coverage-in-a-lens)); a lens's own `relatedCode` is optional, `false` when unset: its votes are given related code, when the quorum's `relatedCode` is on ([Related code in a lens](./50-lenses-and-policy.md#related-code-in-a-lens)) |
@@ -205,10 +205,10 @@ With two lenses, that policy makes 2 of 2 kept votes `high` and 1 of 2 `medium`.
 | Path | Message |
 | --- | --- |
 | `profiles.<index>` | `must be an object` |
-| `profiles.<index>.id` | `must match ^[a-z][a-z0-9_-]*$, got "Security"`, or `repeats the profile id "security"` |
-| `<id>.lenses` | `must be an array of lenses`, or `at least one lens is required` |
+| `profiles.<index>.id` | `must match ^[a-z][a-z0-9_-]*$, got "Security"`, `must be at most 4096 characters, got 4097` (the length, never the id), or `repeats the profile id "security"` |
+| `<id>.lenses` | `must be an array of lenses`, `must hold at most 256 lenses` or `at least one lens is required`; more than 256 are refused before any is read |
 | `<id>.lenses.<index>` | `must be an object with an id and a question` |
-| `<id>.lenses.<index>.id` | `must match ^[a-z][a-z0-9_-]*$, got "Scope"`, or `repeats the lens id "meaning"` |
+| `<id>.lenses.<index>.id` | `must match ^[a-z][a-z0-9_-]*$, got "Scope"`, `must be at most 4096 characters, got 4097`, or `repeats the lens id "meaning"` |
 | `<id>.lenses.<index>.question` | `must be a string`, or `must not be empty` |
 | `<id>.policy` | `must be an object with high, medium and low rules`, or `at least one confidence level must be enabled` |
 | `<id>.policy.<level>` | A rule that is malformed, or that needs more votes than a level above it: [Validation](./50-lenses-and-policy.md#validation) |

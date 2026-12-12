@@ -9,7 +9,7 @@ import { presetOf, withoutPrototype } from '../providers/presets.ts'
 import type { Preset } from '../providers/presets.ts'
 import { billingWarnings, claudeCodeCommand } from './claude-code.ts'
 import type { CommandLookup } from './claude-code.ts'
-import { applyRoleOverrides, atVariables, baseUrlOf, envValue, namesModelOrEndpoint, PROFILE_ID, readEnv, setsContextSize, setsOnlyBaseUrl, VARIABLE_NAME } from './env.ts'
+import { applyRoleOverrides, atVariables, baseUrlOf, envValue, namesModelOrEndpoint, PROFILE_ID, readEnv, setsContextSize, setsOnlyBaseUrl, startedAfresh, VARIABLE_NAME } from './env.ts'
 import type { Env, EnvLayer, ProviderEntry, RoleBinding, RoleOverrides } from './env.ts'
 import { own, resolveProfiles } from './profiles.ts'
 import type { FailOnOverride, ProfileSelection, ResolvedProfile } from './profiles.ts'
@@ -445,6 +445,19 @@ function bindRoles(roles: ConfigInput['roles'], names: readonly string[]): { rea
 }
 
 /**
+ * `issues` with `source` first on each one that still names a field of a provider the file sets, as the schema's issues carry the file's path: a provider
+ * of the file's own `providers` that no variable started afresh. The built-in `default`, a voter the variables derive and a provider they restarted
+ * keep their words, since the file does not set the field the issue names. None changes without a source.
+ */
+function atFile(issues: readonly ConfigIssue[], source: string | undefined, owned: readonly string[]): ConfigIssue[] {
+  if (source === undefined) return [...issues]
+  const prefixes = owned.map(name => configPath(['providers', name]))
+  return issues.map(issue => prefixes.some(prefix => issue.path === prefix || issue.path.startsWith(`${prefix}.`))
+    ? { ...issue, path: `${source}: ${issue.path}` }
+    : issue)
+}
+
+/**
  * Resolve a config and the environment into the providers and profiles a run uses: the `QUORUM_*`
  * variables over the config, the built-in `default` provider when the config defines none, the roles,
  * the profiles that run, and the key of each provider they use. Every provider is checked by the builder,
@@ -461,10 +474,14 @@ function bindRoles(roles: ConfigInput['roles'], names: readonly string[]): { rea
  * `options.failOn`, when given, sets the fail-on level of the profiles that run, over the config's (see
  * `resolveProfiles`); a profile it names that does not run is an issue. `options.relatedCode`, when given, is the switch of related code over
  * the config's `relatedCode`, which no variable sets; it resolves as `relatedCode: true` when on and as no field when off.
+ * `options.source`, when given, is the path of the config file as the caller named it: every issue of a provider's field the file
+ * sets names it first, as the schema's issues do (`quorum.yaml: providers.local.tokenCount: ...`). An issue of a field a variable set
+ * keeps the variable's name, and so do the words of an issue on a provider the file does not set the field of: the built-in default, which a config
+ * that defines none leaves to the variables, a voter they derive, and a provider a preset or protocol variable started afresh.
  *
  * @throws ConfigError with every issue at once, none of which repeats a value
  */
-export function resolveConfig(input: ConfigInput | ResolvedConfig, options: { readonly env: Env, readonly selection?: ProfileSelection, readonly failOn?: FailOnOverride, readonly relatedCode?: boolean }): ResolvedConfig {
+export function resolveConfig(input: ConfigInput | ResolvedConfig, options: { readonly env: Env, readonly selection?: ProfileSelection, readonly failOn?: FailOnOverride, readonly relatedCode?: boolean, readonly source?: string }): ResolvedConfig {
   if (isResolvedConfig(input)) return input
   const { env, selection, failOn } = options
   const layer = readEnv(env)
@@ -527,10 +544,11 @@ export function resolveConfig(input: ConfigInput | ResolvedConfig, options: { re
     derived,
     layer,
   })
+  const restarted = new Set(startedAfresh(applied.roles, layer))
   const issues = [
     ...applied.issues,
     ...profiles.issues,
-    ...atVariables(reported, applied.roles, layer),
+    ...atFile(atVariables(reported, applied.roles, layer), options.source, defined.map(([name]) => name).filter(name => !restarted.has(name))),
   ]
   if (issues.length > 0) throw new ConfigError(issues)
 

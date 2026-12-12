@@ -317,7 +317,7 @@
       }
     },
     "profiles": {
-      "description": "The review profiles, by id: a built-in profile, one that extends it, or one of your own. The ones --profile names run, else the ones QUORUM_PROFILES names, else every one listed here, else the security profile alone",
+      "description": "The review profiles, at most 256, by id: a built-in profile, one that extends it, or one of your own. The ones --profile names run, else the ones QUORUM_PROFILES names, else every one listed here, else the security profile alone",
       "type": "object",
       "propertyNames": {
         "type": "string",
@@ -587,8 +587,9 @@
             "type": "boolean"
           },
           "lenses": {
-            "description": "The angles of the panel: at least one",
+            "description": "The angles of the panel: at least one, at most 256",
             "minItems": 1,
+            "maxItems": 256,
             "type": "array",
             "items": {
               "type": "object",

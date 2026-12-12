@@ -4,6 +4,7 @@ import { publicView } from '../report/view.ts'
 import { corpusResult } from '../testing/github-corpus.ts'
 import { blankResult, cast, contextReport, reportMeta, reportResult, SETTINGS, SQL, TOKEN, UPLOAD } from '../testing/report.ts'
 import { PROVIDER_ERROR_KINDS } from './errors.ts'
+import { MAX_LENSES, MAX_PROFILES } from './profile.ts'
 import { publicViewSchema, resultSchema, settingsSchema } from './result-schema.ts'
 import type { ContextReport, PublicView, QuorumResult, Verdict } from './types.ts'
 
@@ -2474,6 +2475,66 @@ describe('the schemas of a result', () => {
         },
       },
     }).success).toBe(true)
+  })
+
+  it('refuses meta.budgets of 257 profiles, or a profile\'s 257 lenses', () => {
+    const full = saved(reportResult({
+      meta: {
+        ...reportResult().meta,
+        budgets: {},
+      },
+    }))
+    const research = {
+      provider: 'api',
+      findings: 3,
+      findingsWithoutThinking: 7,
+      maxFindings: 50,
+    }
+    const named = (count: number, entry: (index: number) => unknown): Forged => Object.fromEntries(Array.from({ length: count }, (_, index) => [
+      `p${index}`,
+      entry(index),
+    ]))
+    const accepts = (budgets: unknown): boolean => resultSchema.safeParse({
+      ...full,
+      meta: { ...full.meta, budgets },
+    }).success
+    expect(accepts(named(256, () => ({ research, lenses: {} })))).toBe(true)
+    expect(accepts(named(257, () => ({ research, lenses: {} })))).toBe(false)
+    const lenses = (count: number): Forged => ({
+      security: {
+        research,
+        lenses: named(count, () => ({ provider: 'api' })),
+      },
+    })
+    expect(accepts(lenses(256))).toBe(true)
+    expect(accepts(lenses(257))).toBe(false)
+  })
+
+  it('bounds profiles and lenses at the settings record\'s 256', () => {
+    const security = SETTINGS.profiles.security
+    const named = (count: number, entry: unknown): Forged => Object.fromEntries(Array.from({ length: count }, (_, index) => [`p${index}`, entry]))
+    const accepts = (changes: Forged): boolean => settingsSchema.safeParse({
+      ...SETTINGS,
+      ...changes,
+    }).success
+    expect(MAX_PROFILES).toBe(256)
+    expect(MAX_LENSES).toBe(256)
+    expect(accepts({
+      profiles: named(MAX_PROFILES, security),
+    })).toBe(true)
+    expect(accepts({
+      profiles: named(MAX_PROFILES + 1, security),
+    })).toBe(false)
+    const lenses = (count: number): Forged => ({
+      profiles: {
+        security: {
+          ...security,
+          lenses: named(count, security.lenses.reachability),
+        },
+      },
+    })
+    expect(accepts(lenses(MAX_LENSES))).toBe(true)
+    expect(accepts(lenses(MAX_LENSES + 1))).toBe(false)
   })
 
   it('reads reply-cut-off as a gap and a coverage reason, and meta.profiles.<id>.recovery strictly, in the public view too', () => {

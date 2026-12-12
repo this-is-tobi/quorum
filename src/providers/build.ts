@@ -104,8 +104,8 @@ function ownRecord(value: unknown): unknown {
     : value
 }
 
-/** The fields of a spec as the builder reads them: whatever a caller or a config put in each. */
-type Fields = Readonly<Partial<Record<keyof ProviderSpec, unknown>>>
+/** The fields of a spec as the builder reads them: whatever a caller or a config put in each, but the id, which is the name the spec is built under. */
+type Fields = Readonly<Partial<Record<Exclude<keyof ProviderSpec, 'id'>, unknown>> & Pick<ProviderSpec, 'id'>>
 
 /** The fields that make the builder's own decisions: the adapter is handed the others, `maxTokensField` and `lowersThinkingTo` (the preset's, never the spec's) and `server` (the preset's, `unnamed` for an openai-compatible provider with no preset, or the ollama protocol's own, never the spec's) only when it takes them. */
 const BUILDER_FIELDS: ReadonlySet<string> = new Set([
@@ -199,7 +199,7 @@ export function buildProvider(spec: ProviderSpec, context: BuildContext = {}): P
     }
   }
   // The CLI has no token count, and no adapter of it to say so: a value is checked here, then dropped with the other options it takes none of.
-  if (cli) issues.push(...tokenCountIssues(id as string, own.tokenCount, 'the claude-code protocol has no token count: set bytes, or remove it'))
+  if (cli) issues.push(...tokenCountIssues(id, own.tokenCount, 'the claude-code protocol has no token count: set bytes, or remove it'))
   const usableModel = typeof model === 'string' && model !== '' && !NOT_VISIBLE_ASCII.test(model)
   if (model === undefined) issues.push({ path: `${id}.model`, message: 'is required' })
   else if (!usableModel) issues.push({ path: `${id}.model`, message: 'must be a model id of visible ASCII characters, with no space' })

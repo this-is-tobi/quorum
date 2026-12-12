@@ -972,7 +972,7 @@ describe('quorum bench, its choices and its run directory', () => {
     ], {
       env: { QUORUM_VOTER_MODLE: 'v' },
     })
-    expect([code, stdout, stderr]).toEqual([2, '', 'warning: QUORUM_VOTER_MODLE is not a variable quorum reads\nError: providers.hosted: OPENAI_API_KEY is not set\n'])
+    expect([code, stdout, stderr]).toEqual([2, '', 'warning: QUORUM_VOTER_MODLE is not a variable quorum reads\nError: hosted.yaml: providers.hosted: OPENAI_API_KEY is not set\n'])
     expect(fetch).not.toHaveBeenCalled()
     expect(existsSync(join(root, 'quorum-bench'))).toBe(false)
   })

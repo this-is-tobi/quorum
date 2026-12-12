@@ -8,6 +8,13 @@ import type { FailOn, Profile, Thresholds } from './types.ts'
 /** What a profile id matches: the core's own pattern. */
 export const PROFILE_ID_PATTERN = /^[a-z][a-z0-9_-]*$/
 
+/** The most profiles a run, or a config, holds: the bound of the settings record's profiles, which `meta.budgets` shares. */
+export const MAX_PROFILES = 256
+/** The most lenses a profile holds: the bound of the settings record's lenses, which `meta.budgets` shares. */
+export const MAX_LENSES = 256
+/** The most characters of a profile id or a lens id: the bound of a key of the settings record, which `meta.budgets` shares, so a result a review wrote is one `readResult` reads. */
+export const MAX_PROFILE_ID = 4096
+
 /** The fail-on levels, strictest first: `high`, `medium` and `low` are the confidences a kept finding reaches, and `none` is the advisory profile. */
 export const FAIL_ON_LEVELS = ['high', 'medium', 'low', 'none'] as const satisfies readonly FailOn[]
 
@@ -21,7 +28,7 @@ const OPEN_PART_ISSUE = 'holds a {{ that opens no placeholder: write \\{{ for a 
 /**
  * Every problem that keeps a profile from running, all at once. Each field is checked by shape
  * first, because an untyped caller can hand over anything and a `TypeError` is no report: the
- * profile itself, the id, the lenses (and each lens, its `testCoverage` and its `relatedCode` too), the policy, both prompts, `failOn`, `gating`, `requireRule`, `changedLinesOnly`, `testCoverage`, `maxFindings` and
+ * profile itself, the id, the lenses (at most `MAX_LENSES`, refused before any is read, and each lens, its `testCoverage` and its `relatedCode` too), the policy, both prompts, `failOn`, `gating`, `requireRule`, `changedLinesOnly`, `testCoverage`, `maxFindings` and
  * the documents (`guidelines`, `doNotReport`, `rules` and `documents`, which are cleaned as a review sends them and refused
  * over their caps, too deep to clean or, for the rules, a repeated id: see `profileDocumentIssues`). What follows the shape
  * is the policy for the lens count and both templates, so a library caller gets the checks a config file gets, and a typo
@@ -115,21 +122,30 @@ export function positiveIntegerProblem(value: unknown): string | undefined {
 }
 
 function isValidId(id: unknown): id is string {
-  return typeof id === 'string' && PROFILE_ID_PATTERN.test(id)
+  return typeof id === 'string' && id.length <= MAX_PROFILE_ID && PROFILE_ID_PATTERN.test(id)
 }
 
-/** `unknown` on purpose: an untyped caller can hand over a missing id, and `RegExp.test` would read it as the text "undefined". */
+/**
+ * `unknown` on purpose: an untyped caller can hand over a missing id, and `RegExp.test` would read it as the text "undefined".
+ * An id over `MAX_PROFILE_ID` is refused by its length alone, so the refusal never repeats it.
+ */
 function idProblem(id: unknown): string | undefined {
-  return isValidId(id)
-    ? undefined
+  if (isValidId(id)) return undefined
+  return typeof id === 'string' && id.length > MAX_PROFILE_ID
+    ? `must be at most ${MAX_PROFILE_ID} characters, got ${id.length}`
     : `must match ${PROFILE_ID_PATTERN.source}, got ${JSON.stringify(id)}`
 }
 
-/** `Array.from` reads a hole in an untyped array as `undefined`, so it is reported like any other lens that is not an object. */
+/** `Array.from` reads a hole in an untyped array as `undefined`, so it is reported like any other lens that is not an object. More than `MAX_LENSES` are refused before any is read. */
 function lensIssues(lenses: unknown, root: string): ConfigIssue[] {
   if (!Array.isArray(lenses)) {
     return [
       { path: `${root}.lenses`, message: 'must be an array of lenses' },
+    ]
+  }
+  if (lenses.length > MAX_LENSES) {
+    return [
+      { path: `${root}.lenses`, message: `must hold at most ${MAX_LENSES} lenses` },
     ]
   }
   const issues: ConfigIssue[] = []

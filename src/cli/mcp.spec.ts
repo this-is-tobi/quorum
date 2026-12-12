@@ -411,6 +411,19 @@ describe('quorum mcp', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('names the config file first in a builder\'s refusal, as the other commands do', async () => {
+    const fetchMock = stubModels({})
+    const config = write(directory(), 'q.yaml', 'providers:\n  local: {preset: ollama, model: m, contextTokens: 131072, tokenCount: server}\n')
+    const root = directory()
+    const streams = streamIO({ cwd: root, git: fakeRepository(root).seam })
+    const run = runMcp(streams.io, ['--config', config])
+    streams.input.end()
+    expect(await run).toBe(EXIT.usage)
+    expect(streams.lines()).toEqual([])
+    expect(streams.stderr()).toBe(`Error: ${config}: providers.local.tokenCount: is server, but the ollama protocol has no token count: set bytes, or remove it\n`)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('refuses to launch with a profile that reads a repository document, at its entry, before it serves anything and with no call', async () => {
     const fetchMock = stubModels({})
     const kept = directory()

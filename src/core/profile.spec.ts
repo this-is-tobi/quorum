@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { securityProfile } from '../profiles/security.ts'
 import { defaultPolicy } from './policy.ts'
-import { profileIssues, profileWarnings, thresholdsFor } from './profile.ts'
+import { MAX_LENSES, MAX_PROFILE_ID, profileIssues, profileWarnings, thresholdsFor } from './profile.ts'
 import type { Profile } from './types.ts'
 
 const valid: Profile = {
@@ -79,6 +79,60 @@ describe('profileIssues', () => {
       { path: 'p.lenses.2.id', message: 'repeats the lens id "a"' },
       { path: 'p.lenses.2.question', message: 'must not be empty' },
     ])
+  })
+
+  it('accepts a profile id and a lens id of 4096 characters', () => {
+    const id = 'a'.repeat(MAX_PROFILE_ID)
+    expect(profileIssues({
+      ...valid,
+      id,
+      lenses: [
+        { id, question: 'Q?' },
+      ],
+    })).toEqual([])
+  })
+
+  it('refuses a profile id of 4097 characters by its length, without repeating it', () => {
+    const id = 'a'.repeat(MAX_PROFILE_ID + 1)
+    expect(profileIssues({ ...valid, id })).toEqual([
+      { path: 'profile.id', message: 'must be at most 4096 characters, got 4097' },
+    ])
+  })
+
+  it('refuses a lens id of 4097 characters by its length, without repeating it', () => {
+    const id = 'a'.repeat(MAX_PROFILE_ID + 1)
+    expect(profileIssues({
+      ...valid,
+      lenses: [
+        { id, question: 'Q?' },
+        { id, question: 'Q?' },
+      ],
+    })).toEqual([
+      { path: 'p.lenses.0.id', message: 'must be at most 4096 characters, got 4097' },
+      { path: 'p.lenses.1.id', message: 'must be at most 4096 characters, got 4097' },
+    ])
+  })
+
+  it('refuses 257 lenses before checking any of them', () => {
+    let reads = 0
+    const lenses = Array.from({ length: 100_000 }, () => ({
+      get id(): string {
+        reads += 1
+        return 'a'
+      },
+      question: 'A?',
+    }))
+    expect(profileIssues({ ...valid, lenses })).toEqual([
+      { path: 'p.lenses', message: 'must hold at most 256 lenses' },
+    ])
+    expect(reads).toBe(0)
+    expect(profileIssues({
+      ...valid,
+      lenses: lenses.slice(0, MAX_LENSES + 1),
+    })).toEqual([
+      { path: 'p.lenses', message: 'must hold at most 256 lenses' },
+    ])
+    expect(reads).toBe(0)
   })
 
   it('refuses a policy that does not resolve for the lens count', () => {
