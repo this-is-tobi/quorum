@@ -155,6 +155,30 @@ export default antfu(
     },
   },
   {
+    // The count asks again under the core's own retry policy, inside the attempt (Decision 4 of the count's retry), so it reads that
+    // policy, the failure facts it reads and the core's wait rather than copying them; it keeps every other rule of the providers.
+    files: ['src/providers/count.ts'],
+    ignores: ['src/**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { regex: '^(?!\\./(?!.*\\.\\.)|\\.\\./core/(ports|errors|types|tokens|retry|clock|facts)\\.ts$)', message: 'The count imports only its own modules and core/ports.ts, core/errors.ts, core/types.ts, core/tokens.ts, core/retry.ts, core/clock.ts and core/facts.ts.' },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        'process',
+        'Bun',
+        'globalThis',
+        'global',
+        'self',
+      ],
+    },
+  },
+  {
     // The adapter runs the claude CLI, so it alone may spawn a process, make and remove a temporary directory
     // (`node:fs` for the removal when quorum exits) and read the process's environment; it keeps every other
     // rule of the providers.

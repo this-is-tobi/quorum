@@ -1342,7 +1342,7 @@ describe('anthropic and the server\'s own count', () => {
     stubResponses(counted(3500))
     await expect(anthropic(base).complete(large(6000))).rejects.toThrow('claude: may need 5012 tokens by the server\'s count, more than contextTokens (4096)')
     stubResponses(jsonReply({ error: 'busy' }, 500))
-    await expect(anthropic(base).complete(large(6000))).rejects.toThrow(/; the server's count failed \(http 500\)$/)
+    await expect(anthropic({ ...base, retries: 0 }).complete(large(6000))).rejects.toThrow(/; the server's count failed \(http 500\)$/)
     const past = stubResponses(counted(1))
     await expect(anthropic(base).complete(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
     expect(past).not.toHaveBeenCalled()
@@ -1360,6 +1360,11 @@ describe('anthropic and the server\'s own count', () => {
     const response = await anthropic({ ...other, tokenCount: 'server' }).complete(large(6000))
     expect(response.counted).toBe('set')
     expect(sent(fetchMock, 0).url).toBe('https://gateway.example.com/v1/messages/count_tokens')
+  })
+
+  it('asks no count of a look-alike origin by itself', async () => {
+    const lookAlike = anthropic({ ...base, baseUrl: `${new URL(own).origin}.example.com` })
+    expect(lookAlike).not.toHaveProperty('counts')
   })
 
   it('never counts with tokenCount bytes, even at its own origin', async () => {

@@ -91,6 +91,42 @@ const CASES: Array<[string, string, string, string[]]> = [
     ['no-restricted-globals'],
   ],
   [
+    'the count reads the core\'s retry policy, its failure facts and its clock',
+    'src/providers/count.ts',
+    'import { systemClock } from \'../core/clock.ts\'\nimport { failureFacts } from \'../core/facts.ts\'\nimport { retryWait } from \'../core/retry.ts\'\n\nexport const probe = [systemClock, failureFacts, retryWait]\n',
+    [],
+  ],
+  [
+    'the count refuses another core module',
+    'src/providers/count.ts',
+    'import { defaultPolicy } from \'../core/policy.ts\'\n\nexport const probe = defaultPolicy\n',
+    ['no-restricted-imports'],
+  ],
+  [
+    'the count refuses process',
+    'src/providers/count.ts',
+    'export const probe = process.env\n',
+    ['no-restricted-globals'],
+  ],
+  [
+    'another provider refuses the core\'s retry policy',
+    'src/providers/probe.ts',
+    'import { retryWait } from \'../core/retry.ts\'\n\nexport const probe = retryWait\n',
+    ['no-restricted-imports'],
+  ],
+  [
+    'another provider refuses the core\'s clock',
+    'src/providers/probe.ts',
+    'import { systemClock } from \'../core/clock.ts\'\n\nexport const probe = systemClock\n',
+    ['no-restricted-imports'],
+  ],
+  [
+    'another provider refuses the core\'s failure facts',
+    'src/providers/probe.ts',
+    'import { failureFacts } from \'../core/facts.ts\'\n\nexport const probe = failureFacts\n',
+    ['no-restricted-imports'],
+  ],
+  [
     'the claude-code adapter spawns a process',
     'src/providers/claude-code.ts',
     'import { spawn } from \'node:child_process\'\n\nexport const probe = spawn\n',
