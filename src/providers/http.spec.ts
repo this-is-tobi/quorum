@@ -4,7 +4,7 @@ import type { CompletionResponse, StreamSignal } from '../core/ports.ts'
 import { REDACTED } from '../core/result-schema.ts'
 import { brokenReply, jsonReply, streamedReply, textReply } from '../testing/http.ts'
 import { fakeServer } from '../testing/server.ts'
-import { endpointUrl, exchangeJson, httpOrigin, originOf, postStream, rateLimitOf, redactionsOf, replyOf, retryAfterHint, snippet } from './http.ts'
+import { endpointUrl, exchangeJson, httpDateMs, httpOrigin, originOf, postStream, rateLimitOf, readWhole, redactionsOf, replyOf, retryAfterHint, send, snippet } from './http.ts'
 import type { ErrorHints } from './http.ts'
 import type { StreamItem } from './stream.ts'
 
@@ -332,6 +332,28 @@ describe('retryAfterHint', () => {
     ['no header', []],
   ])('reads no hint from %s', (_name, headers) => {
     expect(retryAfterHint(new Headers(headers), now)).toBeUndefined()
+  })
+})
+
+describe('httpDateMs', () => {
+  it('reads an HTTP date written as an IMF-fixdate as milliseconds since the epoch', () => {
+    expect(httpDateMs('Sat, 14 Nov 2026 12:00:00 GMT')).toBe(Date.UTC(2026, 10, 14, 12, 0, 0))
+    expect(httpDateMs('Thu, 01 Jan 1970 00:00:00 GMT')).toBe(0)
+  })
+
+  it.each<[string, string | null]>([
+    ['null', null],
+    ['an empty value', ''],
+    ['a number of seconds', '120'],
+    ['an RFC 3339 date', '2026-11-14T12:00:00Z'],
+    ['an RFC 850 date', 'Saturday, 14-Nov-26 12:00:00 GMT'],
+    ['an asctime date', 'Sat Nov 14 12:00:00 2026'],
+    ['a date with a numeric zone', 'Sat, 14 Nov 2026 12:00:00 +0100'],
+    ['a date with a trailing space', 'Sat, 14 Nov 2026 12:00:00 GMT '],
+    ['a date with a day no month has', 'Sat, 99 Nov 2026 12:00:00 GMT'],
+    ['a word', 'soon'],
+  ])('reads no date from %s', (_name, value) => {
+    expect(httpDateMs(value)).toBeUndefined()
   })
 })
 
@@ -1565,5 +1587,73 @@ describe('exchangeJson', () => {
     expect(failure).toMatchObject({ kind: 'http', status: 401 })
     expect((failure as Error).message).toContain('[redacted]')
     expect((failure as Error).message).not.toContain('local-key')
+  })
+})
+
+describe('send', () => {
+  const open: Array<{ close: () => Promise<void> }> = []
+
+  afterEach(async () => {
+    await Promise.all(open.splice(0).map(async server => server.close()))
+  })
+
+  async function serve(handle: Parameters<typeof fakeServer>[0]): ReturnType<typeof fakeServer> {
+    const server = await fakeServer(handle)
+    open.push(server)
+    return server
+  }
+
+  it('sends a PATCH with its JSON body and follows no redirect', async () => {
+    let hits = 0
+    const target = await serve((_incoming, response) => {
+      hits += 1
+      response.end('{}')
+    })
+    const seen: Array<{ method?: string, contentType?: string, authorization?: string, body: string }> = []
+    const server = await serve(async (incoming, response) => {
+      let body = ''
+      for await (const part of incoming) body += String(part)
+      seen.push({
+        method: incoming.method,
+        contentType: incoming.headers['content-type'],
+        authorization: incoming.headers.authorization,
+        body,
+      })
+      response.writeHead(301, { location: `${target.url}/elsewhere` })
+      response.end()
+    })
+    const response = await send({
+      providerId: 'local',
+      url: `${server.url}/comments/1`,
+      headers: { authorization: 'Bearer local-key' },
+      body: { body: 'edited' },
+    }, 'PATCH')
+    expect(response.status).toBe(301)
+    expect(response.headers.get('location')).toBe(`${target.url}/elsewhere`)
+    expect(seen).toEqual([
+      {
+        method: 'PATCH',
+        contentType: 'application/json',
+        authorization: 'Bearer local-key',
+        body: '{"body":"edited"}',
+      },
+    ])
+    expect(hits).toBe(0)
+  })
+})
+
+describe('readWhole', () => {
+  it('reads a reply as JSON under its cap, and refuses one over it and one that is no JSON as invalid-response', async () => {
+    const lost = { providerId: 'local', url: 'http://127.0.0.1:9/x' }
+    await expect(readWhole(lost, new Response('{"ok":true}'))).resolves.toEqual({ ok: true })
+    await expect(readWhole(lost, new Response('{"ok":true}'), 16)).resolves.toEqual({ ok: true })
+    for (const response of [
+      new Response('{"text":"xxxxxxxxxxxxxxxx"}'),
+      new Response('not json'),
+    ]) {
+      const failure = await readWhole(lost, response, 16).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(ProviderError)
+      expect(failure).toMatchObject({ providerId: 'local', kind: 'invalid-response' })
+    }
   })
 })

@@ -12,6 +12,7 @@
 
 import type { Outcome, OutcomeStatus } from '../core/outcome.ts'
 import { codeSpan, inertJson, inertLine } from '../core/sanitize.ts'
+import { FINGERPRINT_PATTERN } from '../core/stages/research.ts'
 import type { Confidence, ProfileMeta, PublicProfileMeta, PublicVerdict, PublicView } from '../core/types.ts'
 import { commitOf, isFileLevel, levelWord, placedFindings, profileMetaOf, votesWords } from './lines.ts'
 import { ruleSpan, scannerSpan, summaryMarkdown, suppressedClause, testCoverageClause } from './markdown.ts'
@@ -46,6 +47,22 @@ export interface ActionPayload {
   readonly unplaced: number
 }
 
+/** The first line of a finding's comment: raw HTML a reader of the pull request never sees, which holds the fingerprint that names the finding across pushes. */
+export function findingMarker(fingerprint: string): string {
+  return `<!-- quorum:finding:v1 ${fingerprint} -->`
+}
+
+/** A finding's marker line whole, and nothing around it: the fingerprint is `FINGERPRINT_PATTERN`'s, which this builds from, less its anchors. */
+const FINDING_MARKER = new RegExp(`^<!-- quorum:finding:v1 (${FINGERPRINT_PATTERN.source.slice(1, -1)}) -->$`)
+
+/**
+ * The fingerprint a finding's marker holds, or nothing when `firstLine` is not that marker whole: a line that holds more or
+ * less than the marker, a fingerprint of another form, another version, or the summary's marker.
+ */
+export function markedFingerprint(firstLine: string): string | undefined {
+  return FINDING_MARKER.exec(firstLine)?.[1]
+}
+
 /**
  * The body of a finding's line comment: the marker, then its level, profile, category, the review rule it cites when it
  * cites one, the scanner that gave it when one did and `marked suppressed` when its report marks the issue so, its votes and, for a
@@ -58,34 +75,46 @@ export interface ActionPayload {
  */
 export function commentBody(verdict: PublicVerdict, profile: ProfileMeta | PublicProfileMeta | undefined): string {
   return [
-    `<!-- quorum:finding:v1 ${verdict.fingerprint} -->`,
+    findingMarker(verdict.fingerprint),
     `**${levelWord(verdict)}** ${verdict.profile} · ${codeSpan(verdict.category)}${ruleSpan(verdict)}${scannerSpan(verdict)}${suppressedClause(verdict)} · ${votesWords(verdict)}${testCoverageClause(verdict, profile)}`,
     '',
     codeSpan(verdict.summary),
   ].map(inertLine).join('\n')
 }
 
+/** A finding of a public view as the line comment the payload carries for it. */
+function commentOf(view: PublicView, verdict: PublicVerdict): ActionComment {
+  return {
+    fingerprint: verdict.fingerprint,
+    profile: verdict.profile,
+    confidence: levelWord(verdict).toLowerCase() as ActionComment['confidence'],
+    path: verdict.file,
+    line: verdict.line,
+    side: 'RIGHT',
+    subject: isFileLevel(verdict)
+      ? 'file'
+      : 'line',
+    body: commentBody(verdict, profileMetaOf(view.meta, verdict)),
+  }
+}
+
+/** The line comments of a public view, each with the finding it is about, in the order `placedFindings` places them: the comments the payload lists. */
+export function actionComments(view: PublicView): ReadonlyArray<{ readonly comment: ActionComment, readonly verdict: PublicVerdict }> {
+  return placedFindings(view).placed.map(verdict => ({
+    comment: commentOf(view, verdict),
+    verdict,
+  }))
+}
+
 /** The document of a public view: a finding is a comment when `placedFindings` places it, and counted in `unplaced` otherwise. */
-function payloadOf(view: PublicView, outcome: Outcome): ActionPayload {
-  const { placed, unplaced } = placedFindings(view)
+export function actionPayload(view: PublicView, outcome: Outcome): ActionPayload {
   return {
     version: 2,
     head: commitOf(view.meta.source),
     conclusion: outcome.status,
     summary: summaryMarkdown(view, outcome),
-    comments: placed.map(verdict => ({
-      fingerprint: verdict.fingerprint,
-      profile: verdict.profile,
-      confidence: levelWord(verdict).toLowerCase() as ActionComment['confidence'],
-      path: verdict.file,
-      line: verdict.line,
-      side: 'RIGHT',
-      subject: isFileLevel(verdict)
-        ? 'file'
-        : 'line',
-      body: commentBody(verdict, profileMetaOf(view.meta, verdict)),
-    })),
-    unplaced,
+    comments: actionComments(view).map(({ comment }) => comment),
+    unplaced: placedFindings(view).unplaced,
   }
 }
 
@@ -97,6 +126,6 @@ function payloadOf(view: PublicView, outcome: Outcome): ActionPayload {
 export const payload: Reporter = {
   publicOnly: true,
   render: (input, { outcome }) => {
-    return `${inertJson(payloadOf(publicView(input), outcome))}\n`
+    return `${inertJson(actionPayload(publicView(input), outcome))}\n`
   },
 }

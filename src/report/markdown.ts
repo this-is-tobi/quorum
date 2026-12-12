@@ -56,7 +56,8 @@ export const SUMMARY_BUDGET = 60_000
 /** How many of the files left out, of the flags, of the scanner and coverage reports, of the dismissed scanner issues and of the documents read, the summary lists; the JSON result lists every one. */
 export const LISTED = 20
 
-const MARKER = '<!-- quorum:summary:v1 -->'
+/** The first line of the summary: raw HTML a reader of the pull request never sees, by which the one summary comment is found and updated in place. */
+export const SUMMARY_MARKER = '<!-- quorum:summary:v1 -->'
 
 const TABLE_HEAD = '| Profile | Fail-on | Kept | Unreviewed | Discarded | Outside the diff | Coverage |'
 const TABLE_RULE = '| --- | --- | ---: | ---: | ---: | ---: | --- |'
@@ -391,7 +392,7 @@ const evidenceNote = (count: number): string => written(`The evidence of ${plura
  * fenced block is whole or gone, and the work is linear in what the view holds.
  */
 export function summaryMarkdown(view: PublicView, outcome: Outcome, budget = SUMMARY_BUDGET): string {
-  const head = `${written(MARKER)}\n${written(view.meta.judged === undefined
+  const head = `${written(SUMMARY_MARKER)}\n${written(view.meta.judged === undefined
     ? '### quorum review'
     : '### quorum judgment')}`
   const verdict = [

@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { Outcome } from '../core/outcome.ts'
 import { PROFILE_ID_PATTERN } from '../core/profile.ts'
+import { inertJson } from '../core/sanitize.ts'
 import { FINGERPRINT_PATTERN } from '../core/stages/research.ts'
 import type { LineTestCoverage, PublicVerdict, PublicView, QuorumResult, ReviewSource, Verdict } from '../core/types.ts'
 import { codeFree, expectCodeWritten, HOSTILE, RLO } from '../testing/markdown.ts'
 import { blankResult, cast, coverageProfile, coverageRecord, FINDINGS, foundByScanner, INCOMPLETE, INTERRUPTED, LIFTED, PASS, RANGE, relatedResult, reportResult, SCANNED_CONTEXT, scannedResult, SERVED_AS_TWO, SQL, TOKEN, TRIVY, withoutRelatedCode } from '../testing/report.ts'
-import { profileMetaOf } from './lines.ts'
-import { summaryMarkdown } from './markdown.ts'
-import { commentBody, payload } from './payload.ts'
+import { placedFindings, profileMetaOf } from './lines.ts'
+import { SUMMARY_MARKER, summaryMarkdown } from './markdown.ts'
+import { actionComments, actionPayload, commentBody, findingMarker, markedFingerprint, payload } from './payload.ts'
 import { publicView } from './view.ts'
 
 /** The head of the main fixture's range. */
@@ -612,6 +613,89 @@ describe('payload', () => {
     }
   })
 
+  it('builds the same payload as -f payload writes', () => {
+    const scanned = scannedResult()
+    scanned.meta.profiles.security.coverage = [
+      { file: 'package-lock.json', status: 'reviewed' },
+    ]
+    const cases: Array<[string, QuorumResult, Outcome]> = [
+      [
+        'the main fixture',
+        reportResult(),
+        FINDINGS,
+      ],
+      [
+        'an incomplete one',
+        reportResult(),
+        INCOMPLETE,
+      ],
+      [
+        'a passing one',
+        reportResult(),
+        PASS,
+      ],
+      [
+        'a lifted one',
+        reportResult(),
+        LIFTED,
+      ],
+      [
+        'one with no finding',
+        blankResult(),
+        PASS,
+      ],
+      [
+        'a hostile finding',
+        hostileResult([HOSTILE]),
+        FINDINGS,
+      ],
+      ['a scanner\'s finding', scanned, FINDINGS],
+      [
+        'related code',
+        relatedResult(),
+        FINDINGS,
+      ],
+    ]
+    for (const [name, result, outcome] of cases) {
+      const written = render(result, outcome)
+      expect(written.endsWith('\n'), name).toBe(true)
+      expect(inertJson(actionPayload(publicView(result), outcome)), name).toBe(written.slice(0, -1))
+    }
+  })
+
+  it('gives each comment with the finding it is about, in the order the payload lists them', () => {
+    const at = (verdict: Verdict, file: string, line: number, fingerprint: string): Verdict => ({ ...verdict, file, line, fingerprint })
+    const result = reportResult({
+      kept: [
+        at(SQL, 'src/b.ts', 3, 'a1a1a1a1a1a1a1a1:1'),
+        at(SQL, 'src/a.ts', 12, 'b2b2b2b2b2b2b2b2:1'),
+        at(SQL, 'src/b.ts', 1, 'c3c3c3c3c3c3c3c3:1'),
+        at(SQL, 'the finder\'s name', 1, 'd4d4d4d4d4d4d4d4:1'),
+      ],
+      unreviewed: [
+        at(TOKEN, 'src/a.ts', 2, 'e5e5e5e5e5e5e5e5:1'),
+      ],
+    })
+    result.meta.profiles.security.coverage = ['src/a.ts', 'src/b.ts'].map(file => ({ file, status: 'reviewed' }))
+    const view = publicView(result)
+    const pairs = actionComments(view)
+    expect(pairs.map(({ comment }) => comment.fingerprint)).toEqual([
+      'e5e5e5e5e5e5e5e5:1',
+      'b2b2b2b2b2b2b2b2:1',
+      'c3c3c3c3c3c3c3c3:1',
+      'a1a1a1a1a1a1a1a1:1',
+    ])
+    expect(pairs.map(({ verdict }) => verdict)).toEqual(placedFindings(view).placed)
+    for (const { comment, verdict } of pairs) {
+      expect(comment.fingerprint).toBe(verdict.fingerprint)
+      expect(comment.path).toBe(verdict.file)
+      expect(comment.body.split('\n')[0]).toBe(findingMarker(verdict.fingerprint))
+    }
+    expect(actionPayload(view, FINDINGS).comments).toEqual(pairs.map(({ comment }) => comment))
+    expect(actionPayload(view, FINDINGS).unplaced).toBe(1)
+    expect(actionComments(publicView(blankResult()))).toEqual([])
+  })
+
   it('carries a review\'s related code in its summary alone, and no line comment says any', () => {
     const read = document(relatedResult())
     const bare = document(withoutRelatedCode(relatedResult()))
@@ -623,5 +707,49 @@ describe('payload', () => {
     expect(read.comments[0].body).not.toContain('related')
     expect({ ...read, summary: '' }).toEqual({ ...bare, summary: '' })
     expect(payloadSchema.parse(read)).toBeDefined()
+  })
+})
+
+describe('the markers of a comment', () => {
+  it('writes a finding\'s marker as the first line of its comment, and the summary\'s as the first line of the summary', () => {
+    expect(findingMarker(SQL.fingerprint)).toBe('<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 -->')
+    expect(SUMMARY_MARKER).toBe('<!-- quorum:summary:v1 -->')
+    const { comments, summary } = document(reportResult())
+    expect(comments.map(({ body }) => body.split('\n')[0])).toEqual([
+      findingMarker(SQL.fingerprint),
+      findingMarker(TOKEN.fingerprint),
+    ])
+    expect(summary.split('\n')[0]).toBe(SUMMARY_MARKER)
+  })
+
+  it('reads back the fingerprint of every marker it writes', () => {
+    for (const fingerprint of ['a1b2c3d4e5f60718:1', '0000000000000000:12', 'ffffffffffffffff:999']) {
+      expect(markedFingerprint(findingMarker(fingerprint))).toBe(fingerprint)
+    }
+    for (const comment of document(hostileResult([HOSTILE])).comments) {
+      expect(markedFingerprint(comment.body.split('\n')[0])).toBe(comment.fingerprint)
+    }
+  })
+
+  it.each<[string, string, string | undefined]>([
+    ['a valid marker', '<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 -->', 'a1b2c3d4e5f60718:1'],
+    ['a rank of two digits', '<!-- quorum:finding:v1 a1b2c3d4e5f60718:12 -->', 'a1b2c3d4e5f60718:12'],
+    ['a marker with a trailing space', '<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 --> ', undefined],
+    ['a marker with a trailing line feed', '<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 -->\n', undefined],
+    ['a marker with a leading space', ' <!-- quorum:finding:v1 a1b2c3d4e5f60718:1 -->', undefined],
+    ['a marker with a rank of 0', '<!-- quorum:finding:v1 a1b2c3d4e5f60718:0 -->', undefined],
+    ['a marker with a rank that starts with 0', '<!-- quorum:finding:v1 a1b2c3d4e5f60718:01 -->', undefined],
+    ['a marker with 15 hex digits', '<!-- quorum:finding:v1 a1b2c3d4e5f6071:1 -->', undefined],
+    ['a marker with 17 hex digits', '<!-- quorum:finding:v1 a1b2c3d4e5f607189:1 -->', undefined],
+    ['a marker with upper-case hex digits', '<!-- quorum:finding:v1 A1B2C3D4E5F60718:1 -->', undefined],
+    ['a marker with no rank', '<!-- quorum:finding:v1 a1b2c3d4e5f60718 -->', undefined],
+    ['a marker of another version', '<!-- quorum:finding:v2 a1b2c3d4e5f60718:1 -->', undefined],
+    ['a marker with two fingerprints', '<!-- quorum:finding:v1 a1b2c3d4e5f60718:1 b1c2d3e4f5061728:1 -->', undefined],
+    ['a marker inside a line of prose', 'see <!-- quorum:finding:v1 a1b2c3d4e5f60718:1 --> here', undefined],
+    ['the summary\'s marker', '<!-- quorum:summary:v1 -->', undefined],
+    ['a line that is not a marker', '**HIGH** security', undefined],
+    ['an empty line', '', undefined],
+  ])('reads the fingerprint of a finding marker, and nothing of a look-alike: %s', (_name, line, fingerprint) => {
+    expect(markedFingerprint(line)).toBe(fingerprint)
   })
 })

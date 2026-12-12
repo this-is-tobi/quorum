@@ -104,7 +104,7 @@ export interface RequestOptions {
 type FailureOptions = Pick<RequestOptions, 'providerId' | 'redact' | 'errorHints' | 'formatFields' | 'streamWords'>
 
 /** What a lost request or reply is named from: the provider's id, the URL's origin and the attempt's signal. */
-type LostOptions = Pick<RequestOptions, 'providerId' | 'url' | 'signal'>
+export type LostOptions = Pick<RequestOptions, 'providerId' | 'url' | 'signal'>
 
 /** What `exchangeJson` sends: a GET or a POST, and the most bytes of reply it reads. */
 export interface ExchangeOptions {
@@ -341,11 +341,25 @@ function scaled(value: string | null, unit: number): number | undefined {
     : undefined
 }
 
+/**
+ * An HTTP date written as an IMF-fixdate, as milliseconds since the epoch. Nothing for `null`, for any other form (the
+ * runtimes read a bare `1` as a year and the other date forms as local time), and for a text of the form whose date
+ * does not exist, such as day 99.
+ */
+export function httpDateMs(value: string | null): number | undefined {
+  if (value === null || !IMF_FIXDATE.test(value)) return undefined
+  const at = Date.parse(value)
+  return Number.isNaN(at)
+    ? undefined
+    : at
+}
+
 /** The wait, in milliseconds, until an HTTP date written as an IMF-fixdate, given the wall clock `now`. */
 function untilDate(value: string | null, now: number): number | undefined {
-  return value !== null && IMF_FIXDATE.test(value)
-    ? positiveOrUndefined(Date.parse(value) - now)
-    : undefined
+  const at = httpDateMs(value)
+  return at === undefined
+    ? undefined
+    : positiveOrUndefined(at - now)
 }
 
 /**
@@ -549,7 +563,7 @@ function lostOf(options: LostOptions): (what: string, error: unknown) => Provide
  * be a failure: the caller reads its status. Only the request itself failing throws, as `aborted` or `network`. The
  * body is sent as JSON with its content type when there is one, and a request with none sends neither.
  */
-async function send(options: LostOptions & { readonly headers?: Readonly<Record<string, string>>, readonly body?: unknown }, method: 'GET' | 'POST'): Promise<Response> {
+export async function send(options: LostOptions & { readonly headers?: Readonly<Record<string, string>>, readonly body?: unknown }, method: 'GET' | 'POST' | 'PATCH'): Promise<Response> {
   const { url, headers, body, signal } = options
   // Outside the try: a body that cannot be serialized is a programming error, not a network failure to retry.
   const payload = body === undefined
@@ -591,7 +605,7 @@ function capWords(max: number): string {
 }
 
 /** The body of a response as JSON, read under the cap `max`: an `invalid-response` when it is over it or is none. */
-async function readWhole<T>(options: LostOptions, response: Response, max: number = MAX_REPLY_BYTES): Promise<T> {
+export async function readWhole<T>(options: LostOptions, response: Response, max: number = MAX_REPLY_BYTES): Promise<T> {
   const fail = (message: string): ProviderError => new ProviderError({ providerId: options.providerId, kind: 'invalid-response', message })
   let reply: { text: string, complete: boolean }
   try {
