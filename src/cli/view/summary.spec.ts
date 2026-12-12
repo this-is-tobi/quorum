@@ -1149,7 +1149,7 @@ describe('summaryLines', () => {
       [
         {
           type: 'incomplete',
-          entry: { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1800000 ms stopped its research' },
+          entry: { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 30m00s stopped its research' },
         },
       ],
       '1 part(s) review-deadline: raise reviewTimeoutMs',

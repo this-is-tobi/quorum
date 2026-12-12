@@ -3,7 +3,7 @@ import { gapReason } from '../core/result-schema.ts'
 import { inertLine } from '../core/sanitize.ts'
 import type { ContextDocument, ContextReport, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RelatedCode, RelatedCodeMeta, RelatedDropped, RelatedExcerpt, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
 import { cast, contextDocument, contextReport, coverageProfile, coverageRecord, RANGE, relatedResult, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
-import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, durationText, GAP_WORDS, judgedWords, modelLines, pathText, profileMetaOf, relatedBasisWords, relatedLeftOutWords, relatedReasonWords, relatedTotalsWords, relatedWords, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
+import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, GAP_WORDS, judgedWords, modelLines, pathText, profileMetaOf, relatedBasisWords, relatedLeftOutWords, relatedReasonWords, relatedTotalsWords, relatedWords, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
 import { publicView } from './view.ts'
 
 /** A failed vote of the lens `angle`, which failed with `failure`. */
@@ -688,28 +688,6 @@ describe('tokenWords', () => {
     [9_864_619, '9.86M'],
   ])('writes %s tokens as %s', (tokens, words) => {
     expect(tokenWords(tokens)).toBe(words)
-  })
-})
-
-describe('durationText', () => {
-  it.each<[number, string]>([
-    [-5, '0.0s'],
-    [0, '0.0s'],
-    [850, '0.9s'],
-    [999, '1.0s'],
-    [4300, '4.3s'],
-    [9949, '9.9s'],
-    [9950, '10s'],
-    [42_400, '42s'],
-    [59_500, '1m00s'],
-    [59_950, '1m00s'],
-    [60_000, '1m00s'],
-    [134_000, '2m14s'],
-    [468_000, '7m48s'],
-    [3_729_000, '1h02m09s'],
-    [86_400_000, '24h00m00s'],
-  ])('writes %i ms as %s, one form for every line a person reads', (ms, words) => {
-    expect(durationText(ms)).toBe(words)
   })
 })
 

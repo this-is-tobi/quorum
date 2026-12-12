@@ -1,4 +1,5 @@
 import { attemptCeiling, grownCeiling } from '../clocks.ts'
+import { durationText } from '../duration.ts'
 import { ProviderError } from '../errors.ts'
 import type { LaneAttempt } from '../lanes.ts'
 import type { CompletionRequest, CompletionResponse } from '../ports.ts'
@@ -82,7 +83,7 @@ export function attempt(ctx: RunContext, target: Target, request: CompletionRequ
       const error = new ProviderError({
         providerId: target.ref.id,
         kind: 'timeout',
-        message: `no reply progress within ${window} ms`,
+        message: `no reply progress within ${durationText(window)}`,
         stalledMs: window,
       })
       controller.abort(error)
@@ -148,7 +149,7 @@ export function attempt(ctx: RunContext, target: Target, request: CompletionRequ
       const error = new ProviderError({
         providerId: target.ref.id,
         kind: 'timeout',
-        message: `no reply within ${ceiling} ms`,
+        message: `no reply within ${durationText(ceiling)}`,
         ...ceiling > derived
           ? { ceilingMs: ceiling }
           : {},

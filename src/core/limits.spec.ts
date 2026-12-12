@@ -223,18 +223,28 @@ describe('the gaps of a limit', () => {
     ], limits)).toEqual([])
     expect(limitGaps('security', ['reviewed'], [], limits)).toEqual([])
     expect(limitGaps('security', ['review-deadline'], [], limits)).toEqual([
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped its research' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped its research' },
     ])
     expect(limitGaps('security', ['reviewed'], [
       voted('review-deadline', null, 'review-deadline', 'review-deadline'),
     ], limits)).toEqual([
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped 3 vote(s)' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped 3 vote(s)' },
     ])
     expect(limitGaps('security', ['review-deadline'], [
       voted('token-cap', 'review-deadline', null, 'token-cap'),
     ], limits)).toEqual([
       { profile: 'security', reason: 'token-cap', detail: 'the review\'s token cap of 100 tokens stopped 2 vote(s)' },
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped its research and 1 vote(s)' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped its research and 1 vote(s)' },
+    ])
+  })
+
+  it('words the deadline\'s gap as a duration', () => {
+    const seven = voted(...Array.from({ length: 7 }, () => 'review-deadline' as const))
+    expect(limitGaps('security', ['reviewed'], [seven], { cap: 100, deadlineMs: 1_800_000 })).toEqual([
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 30m00s stopped 7 vote(s)' },
+    ])
+    expect(limitGaps('security', ['reviewed'], [seven], { cap: 100, deadlineMs: 4300 })).toEqual([
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 4.3s stopped 7 vote(s)' },
     ])
   })
 
@@ -247,13 +257,13 @@ describe('the gaps of a limit', () => {
     ]
     expect(limitGaps('security', outcomes, [], limits)).toEqual([
       { profile: 'security', reason: 'token-cap', detail: 'the review\'s token cap of 100 tokens stopped 2 of its 4 research parts' },
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped 1 of its 4 research parts' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped 1 of its 4 research parts' },
     ])
     expect(limitGaps('security', outcomes, [
       voted('token-cap', 'token-cap', 'token-cap'),
     ], limits)).toEqual([
       { profile: 'security', reason: 'token-cap', detail: 'the review\'s token cap of 100 tokens stopped 2 of its 4 research parts and 3 vote(s)' },
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped 1 of its 4 research parts' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped 1 of its 4 research parts' },
     ])
     expect(limitGaps('security', ['request-too-large', 'research-failed', 'reviewed'], [], limits)).toEqual([])
     expect(limitGaps('security', [], [], limits)).toEqual([])
@@ -272,7 +282,7 @@ describe('the gaps of a limit', () => {
       voted('interrupted', 'interrupted', null, 'token-cap'),
     ], limits)).toEqual([
       { profile: 'security', reason: 'token-cap', detail: 'the review\'s token cap of 100 tokens stopped 1 of its 6 research parts and 1 vote(s)' },
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped 1 of its 6 research parts' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped 1 of its 6 research parts' },
       { profile: 'security', reason: 'interrupted', detail: 'the interrupt stopped 3 of its 6 research parts and 2 vote(s)' },
     ])
     expect(limitGaps('security', ['interrupted'], [], limits)).toEqual([
