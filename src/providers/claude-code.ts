@@ -209,6 +209,12 @@ const CREDENTIAL_VARIABLES: ReadonlySet<string> = new Set([
   'ANTHROPIC_CUSTOM_HEADERS',
   'ANTHROPIC_UNIX_SOCKET',
 ])
+/** The tokens that let `claude` run as a login rather than on a key: the auth token, and the login's own token and its refresh token. */
+export const CLAUDE_TOKEN_VARIABLES: readonly string[] = [
+  'ANTHROPIC_AUTH_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+]
 /**
  * The variables whose values no quoted text may repeat, whichever the mode keeps in the child's environment:
  * the credentials `login` and `api-key` remove, the Claude Code login's own token and its refresh token, the
@@ -216,9 +222,8 @@ const CREDENTIAL_VARIABLES: ReadonlySet<string> = new Set([
  * that comes back from `claude` can echo any of them.
  */
 const REDACTED_VARIABLES: ReadonlySet<string> = new Set([
+  ...CLAUDE_TOKEN_VARIABLES,
   'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'CLAUDE_CODE_OAUTH_TOKEN',
   'ANTHROPIC_CUSTOM_HEADERS',
   'AWS_BEARER_TOKEN_BEDROCK',
   'ANTHROPIC_AWS_API_KEY',
@@ -226,7 +231,6 @@ const REDACTED_VARIABLES: ReadonlySet<string> = new Set([
   'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
   'AWS_SECRET_ACCESS_KEY',
   'AWS_SESSION_TOKEN',
-  'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
   'CLAUDE_CODE_CLIENT_KEY_PASSPHRASE',
 ])
 const CLOUD_PROVIDER_PREFIX = 'CLAUDE_CODE_USE_'

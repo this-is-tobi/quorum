@@ -129,8 +129,8 @@ const LIMIT_VARIABLES: ReadonlyArray<{ readonly field: 'maxReviewTokens' | 'revi
 ]
 
 /**
- * Every variable the environment layer reads: `QUORUM_CONFIG`, `QUORUM_PROFILES`, `QUORUM_PROGRESS` (which the CLI
- * reads itself), `QUORUM_CLAUDE_CODE_COMMAND`, `QUORUM_STRICT`, the review's three limits, the `QUORUM_` form of each role's variables and the deprecated aliases of those that have one.
+ * Every variable the environment layer reads: `QUORUM_CONFIG`, `QUORUM_PROFILES`, `QUORUM_PROGRESS`, `QUORUM_GITHUB_API_URL` and
+ * `QUORUM_POST_TIMEOUT_MS` (which the CLI reads itself), `QUORUM_CLAUDE_CODE_COMMAND`, `QUORUM_STRICT`, the review's three limits, the `QUORUM_` form of each role's variables and the deprecated aliases of those that have one.
  * The one list: a variable added to `VARIABLES` or `LIMIT_VARIABLES` joins it.
  */
 export const READ_VARIABLES: ReadonlySet<string> = new Set([
@@ -138,6 +138,9 @@ export const READ_VARIABLES: ReadonlySet<string> = new Set([
   'QUORUM_PROFILES',
   // Read by the CLI alone (`progressMode`), which takes the environment itself.
   'QUORUM_PROGRESS',
+  // Read by the CLI alone (`quorum post`): the API URL its requests go to, and its own deadline.
+  'QUORUM_GITHUB_API_URL',
+  'QUORUM_POST_TIMEOUT_MS',
   CLAUDE_CODE_COMMAND,
   STRICT,
   ...LIMIT_VARIABLES.map(({ name }) => name),
@@ -172,6 +175,21 @@ function readNumber(name: string, value: string, rule: NumberRule): { readonly n
         issue: { path: name, message: rule.message },
       }
 }
+
+/**
+ * The number a deadline variable holds, read as the review's and a role's are: milliseconds in decimal digits, from
+ * `MIN_TIMEOUT_MS` to `MAX_TIMEOUT_MS`, which is under the longest delay a timer takes. Or the issue at `name`, which
+ * never repeats the value. `quorum post`'s own deadline is read by it.
+ */
+export function deadlineRule(name: string, value: string): { readonly number: number } | { readonly issue: ConfigIssue } {
+  return readNumber(name, value, TIMEOUT_RULE)
+}
+
+/** The variables that hold a role's key: the `QUORUM_` form of each role, and its deprecated alias. */
+export const KEY_VARIABLES: readonly string[] = ROLES.flatMap(role => [
+  canonicalName(role, 'API_KEY'),
+  `${role}_API_KEY`,
+])
 
 /**
  * The variables of one role that are set, each as its field and value: the `QUORUM_` form, else its alias. A
