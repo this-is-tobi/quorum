@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.20.0](https://github.com/this-is-tobi/quorum/compare/v0.19.0...v0.20.0) (2026-12-12)
+
+
+### Features
+
+* emit quorum check's progress as events of the progress schema ([e0f5e43](https://github.com/this-is-tobi/quorum/commit/e0f5e436a19f15b04579b9d874386bffd01fa1b6))
+* show quorum check live: each provider's lines as it ends, and a panel of what each waits on ([30e43a3](https://github.com/this-is-tobi/quorum/commit/30e43a38e0bbc068fbab2e398f7e4f289848d666))
+
+
+### Bug Fixes
+
+* ask a server's token count again after a network failure or a 5xx, as a request is ([058ccb5](https://github.com/this-is-tobi/quorum/commit/058ccb5e3913e088f5806c34cb4d8e545160ca00))
+* bound meta.budgets at 256 entries, refuse more profiles or lenses at load, and name the file ([cc9ac02](https://github.com/this-is-tobi/quorum/commit/cc9ac0247f9c7f16af27e26be38d496d455894b5))
+* end a once-more refused by the down rule as provider-down, and count no hidden quote character ([2a19bd3](https://github.com/this-is-tobi/quorum/commit/2a19bd37a1c30e5172a6061940c2ef13d410ab4d))
+* make quorum check's lines say what it found, the mode and request that failed included ([541ea14](https://github.com/this-is-tobi/quorum/commit/541ea141d49e86ae89554b783bd325f593a78c6d))
+* name only the providers whose room a loaded window leaves short, and what window is enough ([befe69b](https://github.com/this-is-tobi/quorum/commit/befe69b6838aae5a53edfa3d90fee1e762fca537))
+* name the configuration in bench comparisons, and write latency and failures as a review does ([75cdab0](https://github.com/this-is-tobi/quorum/commit/75cdab026000c9782e4098241ae8550fdb625698))
+* read LM Studio's malformed model entry as unreadable, and mark Ollama's trained context ([15adf0c](https://github.com/this-is-tobi/quorum/commit/15adf0c46c9ffdd8bd304e3e8a07945aff4e7dd8))
+* refuse an over-long profile id once, and say which file it came from ([5fe77ba](https://github.com/this-is-tobi/quorum/commit/5fe77ba2051cf7cb451f19e43064cbf278cd066c))
+* write the deadline and the timeouts as durations, and the calls row in quorum's words ([95188fe](https://github.com/this-is-tobi/quorum/commit/95188fe3d8a2f02e6f6f4cb9bdcff4d6990c844a))
+
+
+### Code Refactoring
+
+* move the live view's terminal mechanics into a block a second view can draw ([d4ee481](https://github.com/this-is-tobi/quorum/commit/d4ee48153bdf475efbac6a82476cb04de7c4df8a))
+
+
+### Dependencies
+
+* **deps:** update gcr.io/distroless/cc-debian13:nonroot docker digest to 1472269 ([8da6c05](https://github.com/this-is-tobi/quorum/commit/8da6c0578f30a419cedaae597901d6234bda37b0))
+
 ## [0.19.0](https://github.com/this-is-tobi/quorum/compare/v0.18.0...v0.19.0) (2026-12-06)
 
 
