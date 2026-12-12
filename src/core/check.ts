@@ -449,7 +449,7 @@ export async function checkProvider(provider: Provider, options: { readonly sign
   const target = targetOf(provider)
   const discovery = target.discover === undefined
     ? undefined
-    : await readServer(provider, { stop: signal ?? new AbortController().signal, clock })
+    : await readServer(target, { stop: signal ?? new AbortController().signal, clock })
   const session: Session = {
     target,
     clock,

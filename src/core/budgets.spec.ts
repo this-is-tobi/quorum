@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { securityProfile } from '../profiles/security.ts'
-import { profileBudgets, replyBudget, roomIssues } from './budgets.ts'
+import { profileBudgets, replyBudget, roomIssues, shortRooms } from './budgets.ts'
 import type { BudgetSettings, ReplyFacts } from './budgets.ts'
 import type { CompletionRequest, Provider } from './ports.ts'
 import { thresholdsFor } from './profile.ts'
@@ -239,6 +239,8 @@ describe('profileBudgets', () => {
     const unlowered = refusalOf(run.research)
     expect(unlowered).toBe('the research request on local leaves 0 tokens for the diff, less than the 1024 a hunk may need: contextTokens 4303 counts 1791 for the instructions, 512 for the chat template and 2000 for the reply: lower maxTokens, or state a larger window')
     expect(refusalOf({ ...run.research, loaded: 4303 })).toBe('the research request on local leaves 0 tokens for the diff, less than the 1024 a hunk may need: the server\'s loaded window 4303 counts 1791 for the instructions, 512 for the chat template and 2000 for the reply: lower maxTokens, or load the model with a larger window')
+    // A window that is the model's trained context is no window a server loaded: the words name it, and the fix is a model trained on a larger one.
+    expect(refusalOf({ ...run.research, loaded: 4303, trained: true })).toBe('the research request on local leaves 0 tokens for the diff, less than the 1024 a hunk may need: the model\'s trained context 4303 counts 1791 for the instructions, 512 for the chat template and 2000 for the reply: lower maxTokens, or use a model trained on a larger context')
   })
 
   it('names the loaded window and the way to raise it in a vote refusal of a lowered lens, and keeps contextTokens for another', () => {
@@ -254,7 +256,8 @@ describe('profileBudgets', () => {
     const messages = roomIssues('security', profileBudgets(lowered, target => target.window, settings), lowered, lowered.maxFindings).map(issue => issue.message)
     expect(messages).toHaveLength(3)
     expect(messages[0]).toMatch(/^the vote request on small for the longest finding leaves no tokens for the diff, its other tokens \d+ over the window, where a hunk may need 1024: the server's loaded window 1000 counts \d+ for the instructions and the finding, 512 for the chat template and \d+ for the reply: lower maxTokens, or load the model with a larger window$/)
-    for (const message of messages.slice(1)) expect(message).toMatch(/^the vote request on small for the longest finding .*: contextTokens 1000 counts .*: lower maxTokens, or state a larger window$/)
+    expect(messages[1]).toBe('the vote request on small for the longest finding leaves no tokens for the diff, its other tokens 3736 over the window, where a hunk may need 1024: contextTokens 1000 counts 3974 for the instructions and the finding, 512 for the chat template and 250 for the reply: lower maxTokens, or state a larger window')
+    for (const message of messages.slice(2)) expect(message).toMatch(/^the vote request on small for the longest finding .*: contextTokens 1000 counts .*: lower maxTokens, or state a larger window$/)
   })
 
   it('says there are no tokens for the diff, and how far over the window the other tokens are, below a room of 0', () => {
@@ -279,6 +282,65 @@ describe('profileBudgets', () => {
     const messages = roomIssues('security', profileBudgets(run, target => target.window, settings), run, run.maxFindings).map(issue => issue.message)
     expect(messages).toHaveLength(3)
     for (const message of messages) expect(message).toMatch(/^the vote request on small for the longest finding leaves no tokens for the diff, its other tokens \d+ over the window, where a hunk may need 1024: contextTokens 1000 counts \d+ for the instructions and the finding, 512 for the chat template and \d+ for the reply: lower maxTokens, or state a larger window$/)
+  })
+
+  it('names the short rooms roomIssues refuses', () => {
+    const lensIds = securityProfile.lenses.map(lens => lens.id)
+    /** The short rooms of `run` at its stated windows, and the kinds of request its refusals name. */
+    const shortOf = (run: ProfileRun): { readonly research: boolean, readonly lenses: string[], readonly refused: string[] } => {
+      const budgets = profileBudgets(run, target => target.window, settings)
+      const short = shortRooms(budgets)
+      const refused = roomIssues('security', budgets, run, run.maxFindings).map(issue => issue.message.startsWith('the research request')
+        ? 'research'
+        : 'vote')
+      return {
+        research: short.research,
+        lenses: [...short.lenses],
+        refused: [
+          ...new Set(refused),
+        ],
+      }
+    }
+    // Room enough everywhere: nothing is short and nothing is refused.
+    expect(shortOf(realRun(guarded('local', 8192), guarded('big', 200_000)))).toEqual({ research: false, lenses: [], refused: [] })
+    // A research room of 0 is short, the lenses' room is not.
+    const researchShort = realRun({
+      ...guarded('local', 4303),
+      maxTokens: 2000,
+    }, guarded('big', 200_000))
+    expect(shortOf(researchShort)).toEqual({
+      research: true,
+      lenses: [],
+      refused: ['research'],
+    })
+    // A voter's room of less than 1024 is short at each lens it serves, and only there.
+    expect(shortOf(realRun(guarded('local', 200_000), guarded('small', 1000)))).toEqual({
+      research: false,
+      lenses: lensIds,
+      refused: ['vote'],
+    })
+    const [first, ...others] = realRun(guarded('local', 200_000), guarded('big', 200_000)).lenses
+    const mixed = {
+      ...realRun(guarded('local', 200_000), guarded('big', 200_000)),
+      lenses: [
+        {
+          ...first,
+          ...targetOf(guarded('small', 1000)),
+        },
+        ...others,
+      ],
+    }
+    expect(shortOf(mixed)).toEqual({
+      research: false,
+      lenses: [first.id],
+      refused: ['vote'],
+    })
+    // A provider that states a room and no window or reply budget is checked by nothing, here as in the refusals.
+    const roomOnly: Provider = {
+      ...provider('room', {}),
+      room: () => 10,
+    }
+    expect(shortOf(realRun(roomOnly, roomOnly))).toEqual({ research: false, lenses: [], refused: [] })
   })
 
   /** A program's profile with two lenses, which the tests below give guidelines and do-not-report text. */

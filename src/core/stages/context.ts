@@ -64,6 +64,8 @@ export interface Target {
   readonly discover?: (signal: AbortSignal) => Promise<unknown>
   /** The window the provider's server loaded, in tokens, when it is lower than the stated one: a review's copy of the target holds it as its `window`, and every request sent to the provider carries it. */
   readonly loaded?: number
+  /** Set with `loaded` when that window is the model's trained context, the most its server loads, and not one the server loaded: a refusal words it so. */
+  readonly trained?: true
   /** Set when the provider states, as own data, a `counts` function: its server counts a request the byte bound refuses, so the planner may send it a unit past its room. */
   readonly counts?: true
 }
