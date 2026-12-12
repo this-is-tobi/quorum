@@ -92,6 +92,11 @@ export async function runCheck(io: CliIO, argv: readonly string[]): Promise<numb
       io.stdout.write(CHECK_USAGE)
       return EXIT.ok
     }
+    if (values.config === '') {
+      throw new ConfigError([
+        { path: '--config', message: 'must name a file' },
+      ])
+    }
     if (positionals.length > 0) throw problem(`takes no argument, and ${positionals.length} were given`)
     mode = progressMode({
       flag: values.progress,

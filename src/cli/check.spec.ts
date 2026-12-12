@@ -419,6 +419,28 @@ describe('quorum check', () => {
     expect(help.stderr).toBe('')
   })
 
+  it('refuses an empty --config with the usage, as a review does', async () => {
+    const cwd = directory()
+    const { code, stdout, stderr } = await check(['-c', ''], cwd)
+    expect(code).toBe(EXIT.usage)
+    expect(stdout).toBe('')
+    expect(stderr).toBe(`Error: --config: must name a file\n${CHECK_USAGE}`)
+
+    // It is an error of the arguments in every mode: the usage follows it as text, before any progress is shown.
+    for (const mode of [
+      'auto',
+      'live',
+      'plain',
+      'json',
+      'none',
+    ]) {
+      const refused = await check(['--progress', mode, '--config', ''], cwd)
+      expect(refused.code).toBe(EXIT.usage)
+      expect(refused.stdout).toBe('')
+      expect(refused.stderr).toBe(`Error: --config: must name a file\n${CHECK_USAGE}`)
+    }
+  })
+
   it('sends at most four chat requests per provider, of the fixed texts alone', async () => {
     const server = await llama({ refuseJsonMode: true })
     const { cwd, path } = configFor(server.url)
