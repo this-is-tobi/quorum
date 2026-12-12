@@ -3792,7 +3792,7 @@ describe('a review\'s own limits', () => {
     expect(clock.armed[0]).toBe(1000)
     expect(clock.now()).toBe(1000)
     expect(result.meta.incomplete).toEqual([
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped its research' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped its research' },
     ])
     expect(clock.pending()).toBe(0)
   })
@@ -3869,8 +3869,9 @@ describe('the review\'s deadline', () => {
     expect(result.kept).toEqual([])
     expect(result.unreviewed).toHaveLength(1)
     expect(result.unreviewed[0].votes.map(lensVote => lensVote.failure)).toEqual(Array.from({ length: 3 }).fill({ kind: 'review-deadline' }))
+    expect(result.unreviewed[0].votes.map(lensVote => lensVote.error)).toEqual(Array.from({ length: 3 }).fill('the review reached its deadline of 1.0s'))
     expect(result.meta.incomplete).toEqual([
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped 3 vote(s)' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped 3 vote(s)' },
     ])
     expect(clock.pending()).toBe(0)
     expect(events.map(event => event.type === 'stage:end'
@@ -3910,7 +3911,7 @@ describe('the review\'s deadline', () => {
     }, portsFor(securityProfile, patient('finder', never)), clock)
     const result = await settle(clock, quorum.review({ diff }))
     expect(result.meta.incomplete).toEqual([
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped its research' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped its research' },
     ])
     expect(result.kept).toEqual([])
     expect(result.unreviewed).toEqual([])
@@ -4324,7 +4325,7 @@ describe('a large change in parts', () => {
     }, portsFor(securityProfile, finder, keeps()), clock)
     const result = await settle(clock, quorum.review({ diff: partsDiff }))
     expect(result.meta.incomplete).toEqual([
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped 5 of its 6 research parts' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped 5 of its 6 research parts' },
     ])
     expect(result.meta.profiles.security.coverage).toEqual([
       { file: 'a.js', status: 'reviewed' },

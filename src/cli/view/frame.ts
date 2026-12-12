@@ -21,7 +21,7 @@ import type { ReportView } from '../../report/view.ts'
 import { partsOf, rangeWords, researchRuns } from './eta.ts'
 import type { TimeLeft } from './eta.ts'
 import type { Glyphs } from './glyphs.ts'
-import { elapsedWords, kindWords } from './lines.ts'
+import { elapsedWords, kindWords, retryShortWords } from './lines.ts'
 import { BUCKET_MS, BUCKETS } from './model.ts'
 import type { CallState, LaneState, ProfileState, ViewState } from './model.ts'
 import { cut, widthOf } from './width.ts'
@@ -206,17 +206,17 @@ function callLabel(state: ViewState, call: CallState): string {
 }
 
 /**
- * One call in flight as an item of the calls line: its label and its time, or while it waits to retry, its failure and the
- * seconds left. A streamed call has a spinner before it, which turns only when its output grows, so a still one is a silent
- * call, and after its time the tokens it has shown (not under the public view) or that only keep-alives came, once it has progressed,
- * both left out when `detailed` is false.
+ * One call in flight as an item of the calls line: its label and its time, or while it waits to retry, its failure in
+ * `retryShortWords` and the seconds left. A streamed call has a spinner before it, which turns only when its output
+ * grows, so a still one is a silent call, and after its time the tokens it has shown (not under the public view) or
+ * that only keep-alives came, once it has progressed, both left out when `detailed` is false.
  */
 function callItem(state: ViewState, call: CallState, now: number, glyphs: Glyphs, view: ReportView, detailed: boolean): Row {
   const label = callLabel(state, call)
   if (call.waitingUntil !== undefined && call.waitingUntil > now && call.failure !== undefined) {
     return [
       { text: glyphs.retry, tint: 'yellow' },
-      { text: ` ${label} ${kindWords(call.failure)}, ${Math.ceil((call.waitingUntil - now) / 1000)}s` },
+      { text: ` ${label} ${retryShortWords(call.failure)}, ${Math.ceil((call.waitingUntil - now) / 1000)}s` },
     ]
   }
   const elapsed = elapsedWords(now - call.startedAt)

@@ -298,7 +298,7 @@ const PART_COUNT = /^(\d+) of \d+ research (?:parts|requests) /
 const VOTE_COUNT = /^"(?:[^"\\]|\\.)*":\d+(?:: (\d+) of \d+ vote requests were not sent: | is kept at \S+, but (\d+) failed vote\(s\) could have made it \S+$)/
 
 /** What a limit's gap detail says it stopped, as `limitGaps` writes it: the limit's own words, then `stopped`, then the rest. */
-const LIMIT_STOPPED = /^(?:the review's token cap of \d+ tokens|the review's deadline of \d+ ms|the interrupt) stopped (.+)$/
+const LIMIT_STOPPED = /^(?:the review's token cap of \d+ tokens|the review's deadline of [0-9hms.]+|the interrupt) stopped (.+)$/
 /** The research a limit stopped, `its research` (one part) or `<p> of its <m> research parts`, and the votes after it. */
 const LIMIT_RESEARCH = /^(?:(its research)|(\d+) of its \d+ research parts)(?: and (\d+) vote\(s\))?$/
 const LIMIT_VOTES = /^(\d+) vote\(s\)$/

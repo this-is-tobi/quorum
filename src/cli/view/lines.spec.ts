@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { HIDDEN_CLASS, inertLine } from '../../core/sanitize.ts'
-import type { ContextDocument, ContextReport, Estimate, LeftOutFile, Position, QuorumEvent, RelatedStart } from '../../core/types.ts'
+import type { CallFailure, ContextDocument, ContextReport, Estimate, LeftOutFile, Position, QuorumEvent, RelatedStart, UnusableReply } from '../../core/types.ts'
 import { durationText } from '../../report/lines.ts'
 import { resolvedConfig } from '../../testing/bench.ts'
 import { longReview, replay, slowResearch } from '../../testing/events.ts'
 import { contextDocument, contextReport, coverageRecord } from '../../testing/report.ts'
 import { viewFacts } from '../render.ts'
-import { elapsedWords, heartbeatLine, loadedWindowHead, logLines, renderEvent, STATE_NOTICE_MS, trainedContextHead, unreadFailureWords } from './lines.ts'
+import { elapsedWords, heartbeatLine, loadedWindowHead, logLines, renderEvent, retryShortWords, STATE_NOTICE_MS, trainedContextHead, unreadFailureWords } from './lines.ts'
 import { DEFAULT_FACTS, fold, startState } from './model.ts'
 import type { ViewFacts, ViewState } from './model.ts'
 
@@ -2270,5 +2270,40 @@ describe('heartbeatLine', () => {
     const secret = heartbeatLine(state, at, 'public')
     expect(secret).toBe(full.replace(/; [\d.]+[kM]? of 2\.00M tokens/, ''))
     expect(secret).not.toContain('tokens')
+  })
+})
+
+describe('retryShortWords', () => {
+  it.each<[CallFailure | UnusableReply, string]>([
+    [
+      { kind: 'unusable-reply' },
+      'unreadable reply',
+    ],
+    [
+      { kind: 'no-answer' },
+      'only reasoning',
+    ],
+    [
+      { kind: 'truncated' },
+      'cut off',
+    ],
+    [
+      { kind: 'http', status: 503 },
+      'http 503',
+    ],
+    [
+      { kind: 'http' },
+      'http',
+    ],
+    [
+      { kind: 'network' },
+      'network',
+    ],
+    [
+      { kind: 'timeout' },
+      'timeout',
+    ],
+  ])('words %j for the calls row as %s', (failure, words) => {
+    expect(retryShortWords(failure)).toBe(words)
   })
 })

@@ -663,14 +663,14 @@ describe('parseRecord, level by level', () => {
               {
                 angle: 'impact',
                 vote: null,
-                error: 'the review reached its deadline of 1800000 ms',
+                error: 'the review reached its deadline of 30m00s',
                 failure: { kind: 'review-deadline' },
               },
             ],
           },
         ],
         incomplete: [
-          { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1800000 ms stopped 1 vote(s)' },
+          { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 30m00s stopped 1 vote(s)' },
         ],
       }),
     })

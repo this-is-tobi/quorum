@@ -5,6 +5,7 @@
  * the gap a limit leaves is written from the votes and the research it stopped.
  */
 
+import { durationText } from './duration.ts'
 import { QuorumError } from './errors.ts'
 import type { IncompleteEntry, Usage, Verdict } from './types.ts'
 
@@ -200,7 +201,7 @@ export function limitGaps(profile: string, research: readonly string[], verdicts
   const failures = verdicts.flatMap(verdict => verdict.votes).map(lensVote => lensVote.failure?.kind)
   const which: Record<LimitName, string> = {
     'token-cap': `the review's token cap of ${limits.cap} tokens`,
-    'review-deadline': `the review's deadline of ${limits.deadlineMs} ms`,
+    'review-deadline': `the review's deadline of ${durationText(limits.deadlineMs)}`,
     interrupted: 'the interrupt',
   }
   return LIMITS.flatMap((limit) => {

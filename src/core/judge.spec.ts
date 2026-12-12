@@ -587,7 +587,7 @@ describe('quorum.judge', () => {
     expect(clock.now()).toBe(1000)
     expect(late.unreviewed[0].votes.map(lensVote => lensVote.failure)).toEqual(Array.from({ length: 3 }).fill({ kind: 'review-deadline' }))
     expect(late.meta.incomplete).toEqual([
-      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1000 ms stopped 3 vote(s)' },
+      { profile: 'security', reason: 'review-deadline', detail: 'the review\'s deadline of 1.0s stopped 3 vote(s)' },
     ])
     expect(clock.pending()).toBe(0)
   })

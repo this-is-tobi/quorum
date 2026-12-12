@@ -7,6 +7,7 @@ import type { StreamPlan } from '../../testing/streams.ts'
 import type { ProfileBudgets } from '../budgets.ts'
 import { createAdaptations } from '../adapt.ts'
 import { createClocks } from '../clocks.ts'
+import { durationText } from '../duration.ts'
 import { createHealth } from '../down.ts'
 import { OutputError, ProviderDownError, ProviderError } from '../errors.ts'
 import { createLanes } from '../lanes.ts'
@@ -33,7 +34,7 @@ function context(clock: FakeClock, controller = new AbortController(), concurren
   const deadline = new AbortController()
   if (limits.deadlineMs !== undefined) {
     clock.timer(deadlineMs, () => {
-      deadline.abort(new LimitError('review-deadline', `the review reached its deadline of ${deadlineMs} ms`))
+      deadline.abort(new LimitError('review-deadline', `the review reached its deadline of ${durationText(deadlineMs)}`))
     })
   }
   const emit: RunContext['emit'] = (event) => {
@@ -127,7 +128,7 @@ describe('the deadline of an attempt', () => {
       kind: 'timeout',
       providerId: 'p',
       retryable: true,
-      message: 'p: no reply within 1000 ms',
+      message: 'p: no reply within 1.0s',
     })
     expect(kept?.aborted).toBe(true)
     expect(kept?.reason).toBe(error)
@@ -146,6 +147,16 @@ describe('the deadline of an attempt', () => {
         failure: { kind: 'timeout' },
       },
     ])
+  })
+
+  it('writes the ceiling an attempt reached as a duration, as every line a person reads does', async () => {
+    const clock = fakeClock()
+    const { ctx } = context(clock)
+    const never = target(() => new Promise(() => {}), { timeoutMs: 600_000 })
+    const error = await settle(clock, callProvider(ctx, requester, never, () => request)).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(ProviderError)
+    expect((error as ProviderError).message).toBe('p: no reply within 10m00s')
+    expect((error as ProviderError).message).not.toContain(' ms')
   })
 
   it('catches a rejection its provider makes after the deadline, so it never becomes an unhandled rejection', async () => {
@@ -1849,7 +1860,7 @@ describe('the review\'s token cap', () => {
 })
 
 describe('the review\'s deadline', () => {
-  const REACHED = (ms: number): string => `the review reached its deadline of ${ms} ms`
+  const REACHED = (ms: number): string => `the review reached its deadline of ${durationText(ms)}`
   const never: Provider['complete'] = () => new Promise(() => {})
 
   it('settles an attempt in flight at the deadline with the deadline\'s failure, aborting the signal it handed the provider, and sends its failed event', async () => {
@@ -3099,11 +3110,11 @@ describe('the ceiling and the stall window of an attempt', () => {
     const { ctx } = context(clock)
     const never = target(() => new Promise(() => {}), { timeoutMs: undefined, maxTokens: 150_000 })
     const error = await settle(clock, callProvider(ctx, requester, never, () => request)).catch((caught: unknown) => caught)
-    expect(error).toMatchObject({ kind: 'timeout', message: 'p: no reply within 4218750 ms', stalledMs: undefined })
+    expect(error).toMatchObject({ kind: 'timeout', message: 'p: no reply within 1h10m19s', stalledMs: undefined })
     expect(clock.armed).toEqual([4_218_750])
     const unbudgeted = target(() => new Promise(() => {}), { timeoutMs: undefined })
     const second = await settle(clock, callProvider(ctx, requester, unbudgeted, () => request)).catch((caught: unknown) => caught)
-    expect(second).toMatchObject({ kind: 'timeout', message: 'p: no reply within 600000 ms' })
+    expect(second).toMatchObject({ kind: 'timeout', message: 'p: no reply within 10m00s' })
   })
 
   it('carries the request\'s ceiling in call:start, and stream on a streamed attempt', async () => {
@@ -3174,7 +3185,7 @@ describe('the ceiling and the stall window of an attempt', () => {
       kind: 'timeout',
       retryable: true,
       stalledMs: 300_000,
-      message: 'p: no reply progress within 300000 ms',
+      message: 'p: no reply progress within 5m00s',
     })
     const retries = progress.filter(event => event.type === 'call:retry')
     expect(retries).toMatchObject([
@@ -3191,6 +3202,23 @@ describe('the ceiling and the stall window of an attempt', () => {
     ])
     expect(events[0]).not.toHaveProperty('firstTokenMs')
     expect(clock.pending()).toBe(0)
+  })
+
+  it('writes the window a stalled stream was silent for as a duration, as every line a person reads does', async () => {
+    const clock = fakeClock()
+    const { ctx } = context(clock)
+    const t = streamed(clock, () => ({
+      script: [
+        at(0, headers),
+        at(5_000, data(10)),
+        at(5_000_000, keepAlive),
+      ],
+      end: answer,
+    }), { stallTimeoutMs: 120_000 })
+    const error = await settle(clock, callProvider(ctx, requester, t, () => request)).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ kind: 'timeout', stalledMs: 120_000 })
+    expect((error as ProviderError).message).toBe('p: no reply progress within 2m00s')
+    expect((error as ProviderError).message).not.toContain(' ms')
   })
 
   it('stalls a stream of keep-alives alone, and reports keep-alive progress', async () => {
@@ -3617,7 +3645,7 @@ describe('the ceiling and the stall window of an attempt', () => {
       expect(error).toBeInstanceOf(ProviderError)
       expect(error).toMatchObject({
         kind: 'timeout',
-        message: 'p: no reply within 10512000 ms',
+        message: 'p: no reply within 2h55m12s',
         ceilingMs: 10_512_000,
         stalledMs: undefined,
       })
@@ -3663,7 +3691,7 @@ describe('the ceiling and the stall window of an attempt', () => {
         end: answer,
       })
       for (const { error, ended } of [set, whole, headersAlone]) {
-        expect(error).toMatchObject({ kind: 'timeout', message: 'p: no reply within 600000 ms', stalledMs: undefined })
+        expect(error).toMatchObject({ kind: 'timeout', message: 'p: no reply within 10m00s', stalledMs: undefined })
         expect((error as ProviderError).ceilingMs).toBeUndefined()
         expect(ended).toBe(600_000)
       }
@@ -3680,7 +3708,7 @@ describe('the ceiling and the stall window of an attempt', () => {
         end: answer,
       }), budgeted)
       const error = await settle(clock, callProvider(ctx, requester, t, () => request)).catch((caught: unknown) => caught)
-      expect(error).toMatchObject({ kind: 'timeout', stalledMs: 600_000, message: 'p: no reply progress within 600000 ms' })
+      expect(error).toMatchObject({ kind: 'timeout', stalledMs: 600_000, message: 'p: no reply progress within 10m00s' })
       expect((error as ProviderError).ceilingMs).toBeUndefined()
       expect(events).toMatchObject([
         { type: 'call', ok: false, durationMs: 1_505_000 },
@@ -3699,7 +3727,7 @@ describe('the ceiling and the stall window of an attempt', () => {
         end: answer,
       }), budgeted)
       const error = await settle(clock, callProvider(ctx, requester, t, () => request)).catch((caught: unknown) => caught)
-      expect(error).toMatchObject({ kind: 'timeout', stalledMs: 600_000, message: 'p: no reply progress within 600000 ms' })
+      expect(error).toMatchObject({ kind: 'timeout', stalledMs: 600_000, message: 'p: no reply progress within 10m00s' })
       expect(events).toMatchObject([
         { type: 'call', ok: false, durationMs: 600_000 },
       ])
@@ -4129,7 +4157,7 @@ describe('the lane of a call', () => {
       timeoutMs: undefined,
       maxTokens: 150_000,
     })
-    await expect(settle(clock, callProvider(ctx, requester, stalling, () => request))).rejects.toThrow('no reply progress within 1000 ms')
+    await expect(settle(clock, callProvider(ctx, requester, stalling, () => request))).rejects.toThrow('no reply progress within 1.0s')
     expect(events.filter(event => event.type === 'concurrency')).toEqual([
       {
         type: 'concurrency',

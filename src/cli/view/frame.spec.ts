@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { HIDDEN_CLASS } from '../../core/sanitize.ts'
-import type { QuorumEvent, RelatedStart } from '../../core/types.ts'
+import type { CallFailure, QuorumEvent, RelatedStart, UnusableReply } from '../../core/types.ts'
 import { interrupted, longReview, replay, twoProfiles } from '../../testing/events.ts'
 import type { Timed } from '../../testing/events.ts'
 import { timeLeft } from './eta.ts'
@@ -31,6 +31,70 @@ function frameOf(events: readonly Timed[], at: number, overrides: Partial<FrameO
 /** The state after `events`, each folded at its own time. */
 function stateOf(events: ReadonlyArray<readonly [number, QuorumEvent]>): ViewState {
   return events.reduce((state, [at, event]) => fold(state, event, at), startState(DEFAULT_FACTS))
+}
+
+/** The frame the waiting calls are drawn in unless a test says otherwise. */
+const WAITING_FRAME: FrameOptions = {
+  columns: 80,
+  rows: 24,
+  glyphs: UNICODE_GLYPHS,
+  color: false,
+  view: 'full',
+  timeLeft: { kind: 'none' },
+}
+
+/** The events of a review whose twelfth finding's vote waits one second to be sent once more after `failure`, the eleven before it ended. */
+function waitingEvents(failure: CallFailure | UnusableReply): Array<[number, QuorumEvent]> {
+  const votes = Array.from({ length: 12 }, (_, index) => index + 1)
+  return [
+    ...started(['security'], 0),
+    ...votes.map((call): [number, QuorumEvent] => [
+      call,
+      {
+        type: 'call:start',
+        call,
+        profile: 'security',
+        role: 'vote',
+        lens: 'reachability',
+        provider: API,
+        finding: `finding-${call}`,
+        reserved: 3000,
+        timeoutMs: 600_000,
+      },
+    ]),
+    ...votes.slice(0, 11).map((call): [number, QuorumEvent] => [
+      1000 + call,
+      {
+        type: 'call',
+        call,
+        profile: 'security',
+        role: 'vote',
+        lens: 'reachability',
+        provider: API,
+        finding: `finding-${call}`,
+        durationMs: 1000,
+        ok: true,
+        spent: 0,
+      },
+    ]),
+    [
+      130_000,
+      {
+        type: 'call:retry',
+        call: 12,
+        attempt: 1,
+        retries: 2,
+        failure,
+        attemptMs: 130_000,
+        waitMs: 1000,
+      },
+    ],
+  ]
+}
+
+/** The state of a review whose twelfth finding's vote waits to be sent once more after `failure`. */
+function waitingVote(failure: CallFailure | UnusableReply): ViewState {
+  return stateOf(waitingEvents(failure))
 }
 
 /** The events of profiles that start their research together: `parts` parts each. */
@@ -379,7 +443,56 @@ describe('frameLines', () => {
       view: 'full',
       timeLeft: { kind: 'none' },
     })
-    expect(lines.join('\n')).toContain(`${UNICODE_GLYPHS.retry} p117 unusable-reply, 1s`)
+    expect(lines.join('\n')).toContain(`${UNICODE_GLYPHS.retry} p117 unreadable reply, 1s`)
+    expect(lines.join('\n')).not.toContain('unusable-reply')
+  })
+
+  it.each<[CallFailure['kind'] | UnusableReply['kind'], string]>([
+    ['unusable-reply', 'unreadable reply'],
+    ['no-answer', 'only reasoning'],
+    ['truncated', 'cut off'],
+    ['http', 'http 503'],
+    ['network', 'network'],
+    ['timeout', 'timeout'],
+  ])('writes a waiting %s as %s', (kind, words) => {
+    const lines = frameLines(waitingVote(kind === 'http'
+      ? { kind, status: 503 }
+      : { kind }), 130_000, WAITING_FRAME)
+    expect(lines.join('\n')).toContain(`${UNICODE_GLYPHS.retry} f12 ${words}, 1s`)
+  })
+
+  it('fits a waiting unreadable reply in a 40-column row when it waits alone', () => {
+    const lines = frameLines(waitingVote({ kind: 'unusable-reply' }), 130_000, { ...WAITING_FRAME, columns: 40 })
+    const row = `${UNICODE_GLYPHS.retry} f12 unreadable reply, 1s`
+    expect(widthOf(row)).toBe(26)
+    expect(lines.filter(line => line.includes(row))).toHaveLength(1)
+    expect(lines.join('\n')).not.toContain('more')
+    expect(lines.every(line => widthOf(line) <= 39)).toBe(true)
+  })
+
+  it('keeps the more-calls count when a waiting unreadable reply shares a 40-column row with others', () => {
+    const [first, ...rest] = waitingEvents({ kind: 'unusable-reply' })
+    const others = Array.from({ length: 4 }, (_, index): [number, QuorumEvent] => [
+      120_000 + index,
+      {
+        type: 'call:start',
+        call: 100 + index,
+        profile: 'security',
+        role: 'research',
+        provider: API,
+        part: { index: 20 + index, count: 131 },
+        reserved: 6000,
+        timeoutMs: 600_000,
+      },
+    ])
+    const state = stateOf([
+      first,
+      ...rest,
+      ...others,
+    ])
+    const lines = frameLines(state, 130_000, { ...WAITING_FRAME, columns: 40, rows: 8 })
+    expect(lines.every(line => widthOf(line) <= 39)).toBe(true)
+    expect(lines.join('\n')).toMatch(/\+\d+ more/)
   })
 
   it('shows no tok/s while the last minute holds no tokens, and keeps the sparkline', () => {

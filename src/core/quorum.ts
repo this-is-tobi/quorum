@@ -14,6 +14,7 @@ import { candidateFindings, DEFAULT_MAX_SCANNER_ISSUES, reportGaps, reviewedComm
 import type { ProfileScan, ScanResult } from './candidates.ts'
 import { contextTotalIssues, documentCommit, documentIssues, joined, profileTexts, withRepository } from './documents.ts'
 import type { ProfileTexts } from './documents.ts'
+import { durationText } from './duration.ts'
 import { ConfigError, issuePath } from './errors.ts'
 import type { ConfigIssue, ProviderDownError } from './errors.ts'
 import { estimateReview } from './estimate.ts'
@@ -627,9 +628,10 @@ async function judge(compiled: Compiled, input: JudgeInput, options: ReviewOptio
 }
 
 /**
- * What a review or a judgment does once its input is checked: the signal's check, the deadline and the interrupt armed, the servers of its
- * providers read, once each and all at once, for at most `READ_TIMEOUT_MS`, and its runs and budgets computed again at the windows the reads
- * found (a profile a lower window leaves no room is a `ConfigError`, before any event), then `reviewUntil`, and both let go however it ends.
+ * What a review or a judgment does once its input is checked: the signal's check, the deadline and the interrupt armed, then `reviewUntil`,
+ * and both let go however it ends. The servers of its providers are read there, through `loading`, once each and all at once, for at most
+ * `READ_TIMEOUT_MS`, and its runs and budgets computed again at the windows the reads found (a profile a lower window leaves no room is a
+ * `ConfigError`, before any event).
  */
 async function reviewArmed(compiled: Compiled, reviewed: Reviewed, input: ReviewInput, options: ReviewOptions, judging?: Judging): Promise<QuorumResult> {
   options.signal?.throwIfAborted()
@@ -638,7 +640,7 @@ async function reviewArmed(compiled: Compiled, reviewed: Reviewed, input: Review
   const deadline = { at: clock.now() + reviewTimeoutMs, ms: reviewTimeoutMs }
   const expired = new AbortController()
   const cancel = clock.timer(reviewTimeoutMs, () => {
-    expired.abort(new LimitError('review-deadline', `the review reached its deadline of ${reviewTimeoutMs} ms`))
+    expired.abort(new LimitError('review-deadline', `the review reached its deadline of ${durationText(reviewTimeoutMs)}`))
   })
   const interrupt = armInterrupt(options.interrupt, clock)
   // The budgets of the effective windows count what the review runs under, its own token cap before the quorum's, read now like the rest of the options.

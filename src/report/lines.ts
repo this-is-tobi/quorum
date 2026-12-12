@@ -8,7 +8,7 @@
  */
 
 import { DOCUMENT_KINDS, quotedPath } from '../core/documents.ts'
-import { elapsedWords } from '../core/duration.ts'
+import { durationText } from '../core/duration.ts'
 import { ownData } from '../core/facts.ts'
 import type { Outcome, OutcomeStatus } from '../core/outcome.ts'
 import { failsItsProfile } from '../core/outcome.ts'
@@ -38,20 +38,8 @@ export function tokenWords(tokens: number): string {
   return `${(Math.floor(count / (scale / steps)) / steps).toFixed(decimals)}${units[unit]}`
 }
 
-/**
- * A duration for a person, in one form wherever a person reads it: one decimal of a second under ten seconds, then
- * `elapsedWords`, whole seconds throughout: `0.9s`, `4.3s`, `42s`, `7m48s`, `1h02m09s`, `24h00m00s`. A duration a program
- * parses stays in milliseconds in its own format.
- */
-export function durationText(ms: number): string {
-  const tenths = Math.max(0, Math.round(ms / 100))
-  return tenths < 100
-    ? `${(tenths / 10).toFixed(1)}s`
-    : elapsedWords(ms)
-}
-
-/** The count of a noun is the core's, which related code writes its own counts with; the reports import it from here. */
-export { plural }
+/** The count of a noun and a duration in words are the core's, which related code and the core's own details write theirs with; the reports import them from here. */
+export { durationText, plural }
 
 /**
  * A file the review left out as a line names it: the file as a JSON string, as a flag's is, or `<no path>` for

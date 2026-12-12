@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { IncompleteReason, QuorumEvent, RelatedStart } from '../../core/types.ts'
+import { limitGaps } from '../../core/limits.ts'
+import type { IncompleteReason, QuorumEvent, RelatedStart, Verdict } from '../../core/types.ts'
 import { longReview, providerDown, replay, slowResearch, streamedReview, twoProfiles } from '../../testing/events.ts'
 import { BUCKET_MS, BUCKETS, DEFAULT_FACTS, fold, stageEnd, stageStart, stageTime, startState } from './model.ts'
 import type { ViewState } from './model.ts'
@@ -857,7 +858,7 @@ describe('fold', () => {
       ...folded(gap('security', reason, detail)).gaps.values(),
     ]
     const cap = 'the review\'s token cap of 2000000 tokens stopped '
-    const deadline = 'the review\'s deadline of 1800000 ms stopped '
+    const deadline = 'the review\'s deadline of 30m00s stopped '
     const interrupt = 'the interrupt stopped '
     expect(counted('token-cap', `${cap}its research`)).toEqual([
       { parts: 1, votes: 0, other: 0 },
@@ -905,6 +906,35 @@ describe('fold', () => {
         'vote-failed',
         { parts: 0, votes: 2, other: 0 },
       ],
+    ])
+  })
+
+  it.each([
+    1000,
+    4300,
+    42_400,
+    134_000,
+    1_800_000,
+    3_729_000,
+    86_400_000,
+  ])('counts what a deadline of %i ms stopped from the very detail limitGaps writes', (deadlineMs) => {
+    const stopped = {
+      votes: [1, 2, 3].map(index => ({
+        angle: `lens${index}`,
+        vote: null,
+        error: 'failed',
+        failure: { kind: 'review-deadline' },
+      })),
+    } as unknown as Verdict
+    const [entry] = limitGaps('security', ['review-deadline', 'review-deadline', 'reviewed'], [stopped], { cap: 100, deadlineMs })
+    expect(entry.reason).toBe('review-deadline')
+    expect([
+      ...folded([
+        0,
+        { type: 'incomplete', entry },
+      ]).gaps.values(),
+    ]).toEqual([
+      { parts: 2, votes: 3, other: 0 },
     ])
   })
 

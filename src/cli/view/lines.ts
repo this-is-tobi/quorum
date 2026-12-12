@@ -4,14 +4,14 @@
  * `inertLine` whole.
  */
 
-import { elapsedWords } from '../../core/duration.ts'
+import { durationText, elapsedWords } from '../../core/duration.ts'
 import { CUT_ADVICE, downWords, lackWords } from '../../core/errors.ts'
 import type { PartOutcome } from '../../core/parts.ts'
 import { MAX_TIMEOUT_MS } from '../../core/ports.ts'
-import { inertLine } from '../../core/sanitize.ts'
 import type { WindowFailure } from '../../core/ports.ts'
+import { inertLine } from '../../core/sanitize.ts'
 import type { Adaptation, CallFailure, LeftOutFile, QuorumEvent, RelatedStart, UnusableReply } from '../../core/types.ts'
-import { documentLine, durationText, flagWhere, leftOutEntry, listed, pathText, RELATED_BASIS_WORDS, relatedOffWords, reportWords, ruleCountWords, SHORT_COMMIT, tokenWords } from '../../report/lines.ts'
+import { documentLine, flagWhere, leftOutEntry, listed, pathText, RELATED_BASIS_WORDS, relatedOffWords, reportWords, ruleCountWords, SHORT_COMMIT, tokenWords } from '../../report/lines.ts'
 import type { ReportView } from '../../report/view.ts'
 import { rangeWords, researchRuns, timeLeft } from './eta.ts'
 import type { ViewState } from './model.ts'
@@ -230,6 +230,25 @@ export function kindWords(failure: CallFailure | UnusableReply): string {
   return 'status' in failure && failure.status !== undefined
     ? `${failure.kind} ${failure.status}`
     : failure.kind
+}
+
+/**
+ * What the calls row says of a call waiting to be sent once more, in quorum's short words, the short forms of the log line's
+ * (`its reply could not be read`, `its reply held only reasoning`): `unreadable reply` for a reply the stage refused, `only reasoning` for
+ * a reply of only reasoning (the one `no-answer` a call sends once more), `cut off` for a vote cut on the way, else `kindWords`
+ * (`http 503`, `network`, `timeout`). Code words and numbers only.
+ */
+export function retryShortWords(failure: CallFailure | UnusableReply): string {
+  switch (failure.kind) {
+    case 'unusable-reply':
+      return 'unreadable reply'
+    case 'no-answer':
+      return 'only reasoning'
+    case 'truncated':
+      return 'cut off'
+    default:
+      return kindWords(failure)
+  }
 }
 
 /**
