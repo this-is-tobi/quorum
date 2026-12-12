@@ -39,6 +39,7 @@ import type { CliIO } from './io.ts'
 import { runMcp } from './mcp.ts'
 import { checkOutputs, colorFor, reportPlan, writeOutputs } from './outputs.ts'
 import type { ColorWhen, ReportPlan } from './outputs.ts'
+import { runPost } from './post.ts'
 import { printConfig } from './print-config.ts'
 import { bannerLines, boundWarnings, estimateLines, EXACT_WORDS, findingsCapOf, viewFacts } from './render.ts'
 import type { BoundFacts, Bounds, NumberWords } from './render.ts'
@@ -61,6 +62,7 @@ const USAGE = [
   '       quorum report [options] [<result>|-]',
   '       quorum mcp [options]',
   '       quorum check [options]',
+  '       quorum post [options] [result]',
   '',
   'Options:',
   '  -c, --config <path>      Read this config file, over QUORUM_CONFIG',
@@ -275,9 +277,9 @@ type Flags = ReturnType<typeof parseFlags<typeof OPTIONS>>
  * A failure after the review resolved, an `--output` write, keeps its own line and exit code. The second signal is `bin.ts`'s: it
  * quits at once, with no result.
  *
- * The subcommands are `bench`, `report`, `mcp` and `check`: when the first argument is one of them, the rest goes to
- * `runBench`, `runReport`, `runMcp` or `runCheck` and its exit code is returned, before any review flag is read. A file named
- * `bench`, `report`, `mcp` or `check` is reviewed as `quorum ./bench`, `quorum ./report`, `quorum ./mcp` or `quorum ./check`.
+ * The subcommands are `bench`, `report`, `mcp`, `check` and `post`: when the first argument is one of them, the rest goes to
+ * `runBench`, `runReport`, `runMcp`, `runCheck` or `runPost` and its exit code is returned, before any review flag is read. A file named
+ * `bench`, `report`, `mcp`, `check` or `post` is reviewed as `quorum ./bench`, `quorum ./report`, `quorum ./mcp`, `quorum ./check` or `quorum ./post`.
  *
  * Everything the CLI writes is inert (invariant I3): each stderr line after the flags goes through one view writer
  * (`viewWriter`), which passes it through `inertLine` or `inertJsonLine`, and each report through its reporter, `json`
@@ -288,6 +290,7 @@ export async function runCli(io: CliIO): Promise<number> {
   if (io.argv[0] === 'report') return runReport(io, io.argv.slice(1))
   if (io.argv[0] === 'mcp') return runMcp(io, io.argv.slice(1))
   if (io.argv[0] === 'check') return runCheck(io, io.argv.slice(1))
+  if (io.argv[0] === 'post') return runPost(io, io.argv.slice(1))
   let flags: Flags
   try {
     flags = parseFlags(io.argv, OPTIONS)

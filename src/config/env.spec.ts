@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CompletionResponse, Provider } from '../core/ports.ts'
-import { applyRoleOverrides, baseUrlOf, envValue, READ_VARIABLES, readEnv, setsOnlyBaseUrl } from './env.ts'
+import { applyRoleOverrides, baseUrlOf, deadlineRule, envValue, KEY_VARIABLES, READ_VARIABLES, readEnv, setsOnlyBaseUrl } from './env.ts'
 import type { Env, EnvLayer, ProviderEntry, RoleBinding, RoleOverrides } from './env.ts'
 import type { ProviderSettings } from './schema.ts'
 
@@ -549,6 +549,62 @@ describe('the variables quorum does not read', () => {
     const warnings = readEnv({ QUORUM_research_model: 'sk-SECRET', QUORUM_PROFILE: 'sk-SECRET' }).warnings
     expect(warnings).toEqual(['QUORUM_PROFILE and * are not variables quorum reads'])
     expect(warnings.join('\n')).not.toContain('SECRET')
+  })
+})
+
+describe('the variables quorum post reads', () => {
+  const NAME = 'QUORUM_POST_TIMEOUT_MS'
+  const WORDS = 'must be a whole number of milliseconds, from 1000 to 86400000'
+
+  it('reads its API URL and its deadline as variables of the CLI alone: the environment layer sets nothing from them, and calls neither a typo', () => {
+    const layer = readEnv({ QUORUM_GITHUB_API_URL: 'https://ghe.example.com/api/v3', [NAME]: 'abc' })
+    expect(READ_VARIABLES.has('QUORUM_GITHUB_API_URL')).toBe(true)
+    expect(READ_VARIABLES.has(NAME)).toBe(true)
+    expect(layer.warnings).toEqual([])
+    expect(layer.issues).toEqual([])
+  })
+
+  it('reads a deadline as the review\'s are: milliseconds from 1000 to 86400000, in decimal digits', () => {
+    expect(deadlineRule(NAME, '1000')).toEqual({ number: 1000 })
+    expect(deadlineRule(NAME, '600000')).toEqual({ number: 600_000 })
+    expect(deadlineRule(NAME, '86400000')).toEqual({ number: 86_400_000 })
+  })
+
+  it.each([
+    '999',
+    '86400001',
+    '2147483648',
+    '0',
+    '-5',
+    'abc',
+    '1.5',
+    '01000',
+    '1e5',
+    '',
+    '0x4e20',
+  ])('refuses the deadline %j at its variable, and never repeats it', (value) => {
+    expect(deadlineRule(NAME, value)).toEqual({
+      issue: { path: NAME, message: WORDS },
+    })
+  })
+
+  it('words a deadline as the review\'s own variable does', () => {
+    expect(readEnv({ QUORUM_REVIEW_TIMEOUT_MS: '999' }).issues).toEqual([
+      { path: 'QUORUM_REVIEW_TIMEOUT_MS', message: WORDS },
+    ])
+  })
+
+  it('lists the key variable of each role and its deprecated alias, which each sets that role\'s key', () => {
+    expect(KEY_VARIABLES).toEqual([
+      'QUORUM_RESEARCH_API_KEY',
+      'RESEARCH_API_KEY',
+      'QUORUM_VOTER_API_KEY',
+      'VOTER_API_KEY',
+    ])
+    for (const name of KEY_VARIABLES) {
+      const layer = readEnv({ [name]: 'sk-key' })
+      expect(layer.research.apiKey ?? layer.voter.apiKey, name).toBe('sk-key')
+    }
   })
 })
 

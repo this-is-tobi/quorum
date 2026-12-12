@@ -1,6 +1,6 @@
 # The CLI
 
-The `quorum` command reviews one diff with the profiles its config selects, the security profile alone by default, writes the report on stdout and exits with a code that says what to do with it. This page is its whole surface: the invocation, what it reads, what goes to stdout and stderr, the report, every exit code, and how a CI job should read them. Its settings are a config file that `--config` or `QUORUM_CONFIG` names and the environment variables, on [Configuration](./20-configuration.md). Its four subcommands are `quorum report`, which renders a result a review saved, `quorum bench`, which measures configurations on a suite of bugs, `quorum mcp`, which serves the review as a tool to an agent, and `quorum check`, which tests each provider of a config with a few fixed requests: [quorum report](#quorum-report), [quorum bench](#quorum-bench), [quorum mcp](#quorum-mcp) and [quorum check](#quorum-check).
+The `quorum` command reviews one diff with the profiles its config selects, the security profile alone by default, writes the report on stdout and exits with a code that says what to do with it. This page is its whole surface: the invocation, what it reads, what goes to stdout and stderr, the report, every exit code, and how a CI job should read them. Its settings are a config file that `--config` or `QUORUM_CONFIG` names and the environment variables, on [Configuration](./20-configuration.md). Its five subcommands are `quorum report`, which renders a result a review saved, `quorum post`, which posts a saved review on a GitHub pull request, `quorum bench`, which measures configurations on a suite of bugs, `quorum mcp`, which serves the review as a tool to an agent, and `quorum check`, which tests each provider of a config with a few fixed requests: [quorum report](#quorum-report), [quorum post](#quorum-post), [quorum bench](#quorum-bench), [quorum mcp](#quorum-mcp) and [quorum check](#quorum-check).
 
 ```text
 Usage: quorum [options] [diff-file]
@@ -12,6 +12,7 @@ Usage: quorum [options] [diff-file]
        quorum report [options] [<result>|-]
        quorum mcp [options]
        quorum check [options]
+       quorum post [options] [result]
 
 Options:
   -c, --config <path>      Read this config file, over QUORUM_CONFIG
@@ -64,7 +65,7 @@ quorum --path src --at v1.2.0
 - **`--local` and `--staged`** are sources too, for what is not committed yet: `--local` is what `git add -A` would commit, untracked files included, and `--staged` what the next commit holds. A second source is refused as `--range` is: `Error: --staged: cannot be given with --local: give one source`. A repository whose own config names a filter program exits `2` unless `--trust-repo-config` says the repository is yours: [Trust](./15-sources.md#trust). `--trust-repo-config` alone is `Error: --trust-repo-config: needs --local or --staged`.
 - **`--path <path>`** is a source too, for the files under a path at a commit rather than a change: `--at <rev>` names the commit, `HEAD` by default, and the tree is read by id, never the working tree. It repeats, to review several paths. By default it skips vendored, lockfile, minified, test and binary files, each listed in `meta.leftOut`, and `--no-default-skips` reviews them; it always skips a file named as a secret, or whose text holds a credential, listed and flagged the same way, unless `--send` names it: [The files at a commit](./15-sources.md#the-files-at-a-commit). Quorum prints what a path review may cost before it calls a model, and derives its token cap and its deadline from that estimate, never holding the review for its size: [The bounds of a path review](./15-sources.md#the-bounds-of-a-path-review). `--at`, `--large` and `--no-default-skips` without `--path` are `Error: --at: needs --path`, `Error: --large: needs --path` and `Error: --no-default-skips: needs --path`, and a second `--at` is `Error: --at: takes one commit`.
 - **A diff over 16 MiB**, on stdin or in a file, is an error: `Error: the diff is over 16 MiB, the most quorum reads`, then the usage, exit `2`. The bytes are counted as they arrive, and quorum stops reading there.
-- **`bench`, `report`, `mcp` or `check` as the first argument** runs [the bench](#quorum-bench), [`quorum report`](#quorum-report), [`quorum mcp`](#quorum-mcp) or [`quorum check`](#quorum-check), with the arguments after it, before any flag of a review is read. A diff file named `bench`, `report`, `mcp` or `check` is reviewed as `quorum ./bench`, `quorum ./report`, `quorum ./mcp` or `quorum ./check`.
+- **`bench`, `report`, `mcp`, `check` or `post` as the first argument** runs [the bench](#quorum-bench), [`quorum report`](#quorum-report), [`quorum mcp`](#quorum-mcp), [`quorum check`](#quorum-check) or [`quorum post`](#quorum-post), with the arguments after it, before any flag of a review is read. A diff file named `bench`, `report`, `mcp`, `check` or `post` is reviewed as `quorum ./bench`, `quorum ./report`, `quorum ./mcp`, `quorum ./check` or `quorum ./post`.
 
 The flags go before or after the file:
 
@@ -513,6 +514,8 @@ The log holds one line of counts, and `$RUNNER_TEMP/result.json` holds the whole
 
 `2` and `3` end the run before there is a result, but for an `--output` write that fails, which `3` reports after the result was written on stdout. After them `130`, for a review an interrupt stopped, wins over `1`, and `1` wins over `4`: a kept finding of a gating profile at or above its fail-on level, `high` by default, exits `1` even when the review is also incomplete. `--allow-incomplete` turns `4` into `0` and never `1`, and only when every failed vote behind the gaps failed in passing: a vote that was refused, cut off at its token limit or unusable, a request too large, work the token cap or the deadline stopped, a research part that failed, hunks cut off even alone, a part or vote a provider that was down never got, an unreadable finding, findings past the cap, an unusable research reply, a binary or submodule file, a file held back as a secret, and a reason a later version adds, all still exit `4`. A pull request can cause each of them directly, which is why no flag lifts them. The failed votes counted are those of the findings of the profile that has the gap, and a gap with no failed vote behind it, which no review writes, is never lifted. On a gating profile, do not use the flag for a pull request you do not trust: planted text can still draw out a reply that ends in a timeout of its own. A run that stops with nothing left to wait for exits `3` (`Error: the run stopped without a result`), never `0`; `130` comes only from the CLI's own signal, through the review's `interrupted` gaps or the run's stop, so an abort error the CLI did not raise exits `3`. An error nothing catches, such as a provider's timer that throws, exits `3` with one `Error:` line, even after a result was written or an interrupt began: a crash is never a clean run.
 
+`quorum post` has codes of its own, and none of them is a review's `1` or `4`: `0` for a post or nothing to post, `2` for a refusal before any request, `3` when GitHub refused, failed or ran out the deadline, and `130` when its signal aborts: [quorum post](#quorum-post).
+
 A voter that fails, because its endpoint is down or its reply is unusable, does not end the run. Its vote counts as a reject, and its error is recorded in the vote's `error`. What follows depends on what that vote could have changed: the finding is `unreviewed` when the vote could have kept it, kept with a `vote-failed` gap when it could have raised its level, and unchanged otherwise. Two rejects and one failure is a decided discard under the security profile, so such a run can still exit `0`. [Failed votes](./50-lenses-and-policy.md#failed-votes) has the arithmetic.
 
 ### When the research call fails
@@ -758,6 +761,134 @@ quorum report result.json -f payload --output markdown=summary.md --output sarif
 | `3` | An `--output` file could not be written, after the report on stdout |
 
 The refusals are checked before anything is written: the flags, then the input, then the `--output` files.
+
+## quorum post
+
+`quorum post` posts a review a job saved on the GitHub pull request of the run's own event: the summary comment, updated in place, and one review of line comments. It is the one command that holds a write token, and it holds no model key. A job that holds the key reviews and saves the result, and a second job that holds the token and none of the pull request's code posts it: [A GitHub workflow](./80-reports.md#a-github-workflow). It calls no model, reads no config and runs no git, and it posts nothing a model or a diff wrote but as the payload writes it: [The payload](./80-reports.md#the-payload).
+
+```text
+Usage: quorum post [options] [result]
+
+Post a saved review on the GitHub pull request of this run's event: the summary comment, updated in place, and one review of line comments.
+
+Options:
+      --comments <which>            both, summary or lines (both by default); it has no effect with --no-result
+      --comment-profile <id>        Post line comments of this profile only; repeat it for several
+      --comment-confidence <level>  Post line comments at this confidence only: high, medium, low or unreviewed; repeat it
+      --max-comments <n>            Post at most this many line and file comments, 25 by default; the others stay in the summary
+      --author <login>              The login the token posts as, github-actions[bot] by default; any other token needs it
+      --allow-incomplete            Conclude pass, as the review would with it, when every gap is a vote that failed in passing
+      --no-result                   Say on the pull request that its head's review wrote no result
+  -o, --output <format>=<path>      Also write a report of the result: markdown or sarif; repeat it
+      --dry-run                     Read the pull request and say what would be posted, and post nothing
+  -h, --help                        Print this help and exit
+```
+
+```bash
+quorum post "$RUNNER_TEMP/result.json" --output markdown="$RUNNER_TEMP/summary.md" --output sarif="$RUNNER_TEMP/quorum.sarif"
+```
+
+- **What it reads** is the environment a `pull_request` job holds, the event file and the result, and nothing else. `GITHUB_TOKEN`, `GITHUB_REPOSITORY`, `GITHUB_EVENT_NAME` and `GITHUB_EVENT_PATH` are the job's own. The API URL is `QUORUM_GITHUB_API_URL`, else `GITHUB_API_URL`, else `https://api.github.com`, and the deadline is `QUORUM_POST_TIMEOUT_MS`, 600000 milliseconds by default: [The environment variables](./20-configuration.md#the-environment-variables). The library behind it, `src/github/`, reads none of them.
+- **The pull request** comes from the event file alone: its number, its head's commit and the repositories of its head and its base. The file is read under a cap of 32 MiB, then checked by those fields, and no other field of it is read. The number is never the result's.
+- **The result** is a file, or `-` for stdin, read as `quorum report` reads one, at most 256 MiB, from the same release, through the strict schema: [quorum report](#quorum-report). Only its public view is posted and written, whatever view the review wrote. It must be a review of the pull request's head: its source is a range of commits, and the range's head is the event's head. A result of a local, a staged or a path review, which holds changes that no commit of the pull request does, of a diff file or of stdin, which names no commit, or of another commit is refused. `quorum post` checks the result's head commit and its range kind, not its base, so a result of part of the pull request's commits is posted as its review.
+- **`--no-result`** takes no file. It posts the one summary that says the review of the head wrote no result, so that a review that failed before it saved one is not mistaken for a pass. `--comments`, the filters and `--max-comments` have no effect with it, and `--output` is refused, since there is no result to write.
+- **`--comments`** is `both` by default. `summary` posts the summary comment and no line comment, and `lines` posts the review and no summary comment. With `lines`, no summary comment lists the findings that have no line comment: they are in the job summary and the SARIF only, which `--output` writes. `--comment-profile` and `--comment-confidence` limit the line comments to those of a profile, or of a confidence (`high`, `medium`, `low` or `unreviewed`), and `--max-comments`, from 1 to 100, 25 by default, caps the line and file comments: a finding it leaves out stays in the summary.
+- **`--author`** is the login the token posts as, `github-actions[bot]` by default, which is the login of a workflow's own token. The summary comment and the markers of the findings already posted are looked for among that login's comments, and no other's: a comment of anyone else holding a marker is ignored. A login is letters, digits and single hyphens, none at either end, at most 39 characters, and may end in `[bot]`. **A token of another login needs `--author`:** a personal access token posts as its owner and an App's installation token as `<slug>[bot]`, and with the default the next run finds none of what the last posted, so it would open a second summary comment and post every finding again. `quorum post` reads the login GitHub gives each summary comment and each review it writes, compares it with `--author` without telling a letter's case, goes on to the end of its post, and then says so in one line and exits `3`: [What it prints](#what-it-prints). A dry run writes nothing, so it checks nothing.
+- **`--output`** takes `markdown` or `sarif`, and its paths are checked and its files written as a review's are: [Files](#files). The files are written after the refusals and before the first request, from the result's public view, so a job summary holds the Markdown when GitHub refuses the post. `--allow-incomplete` concludes the result as the review's own would.
+- **Every step is idempotent,** so a re-run finishes a post that stopped. The summary comment is updated in place, the author's oldest one if there are several, and a finding whose fingerprint a comment of the author already holds, on a line, on a file, outdated or resolved, is not posted again. The review is sent as one `COMMENT` review of the line comments; when GitHub refuses it, each comment is sent alone, and a comment GitHub refuses on its line goes on its file, and in the summary alone when it is refused there too. The summary comment is written last, so that its last line counts what was posted. A closed pull request, and one whose head is no longer the review's, get nothing.
+- **One request at a time.** There is a second between two writes, as GitHub asks of a client that creates content. A rate limit is waited out as GitHub says, at most four times, a failed read or update is tried again three times, and a creation is never sent twice. A request has 60 seconds, and the command `QUORUM_POST_TIMEOUT_MS`. No redirect is followed, a list of more than 50 pages stops the post before anything is written, and the token goes to the API URL's origin alone, in the `authorization` header, and nowhere else.
+- **A file named `post`** is reviewed as `quorum ./post`.
+
+### What it refuses
+
+Each refusal is one `Error:` line of fixed words, exit `2`, before any request. It names a variable or a flag, and never a value, but for the profile id of `--comment-profile` and the name of the event, each checked against a fixed form before it is printed. The checks run in this order, and the first that fails speaks. The usage follows a flag's error alone:
+
+| Check | The line |
+| --- | --- |
+| A flag | `--comments takes both, summary or lines`, `--comment-confidence takes high, medium, low or unreviewed`, `--comment-profile takes a profile id`, `--max-comments takes a whole number from 1 to 100`, `--author takes a GitHub login`, `quorum post writes markdown or sarif with --output`, `--no-result takes no result file`, `--output needs a result: --no-result writes no report`, `quorum post needs a result file, or --no-result`; a flag that takes one value and is given twice gets the line of a wrong value; a second result file is `takes one result file, and <n> more argument(s) were given`; an `--output` written wrongly is `--output: must be written <format>=<path>, the format text, json, brief, markdown, payload or sarif` |
+| A model key in the environment | `quorum post holds no model key, and <NAME> is set: move it to the review job` |
+| The token | `GITHUB_TOKEN is not set: quorum post posts with the token given there` |
+| The repository | `GITHUB_REPOSITORY is not set, or is not owner/name` |
+| The event | `quorum post runs on a pull_request event, and this run's event is <name>`, or `... and GITHUB_EVENT_NAME names none` for a name that is not lower-case letters and underscores, at most 64 |
+| The event file | `GITHUB_EVENT_PATH is not set, or names no file quorum post can read`, `the event file is not a pull request event quorum post reads` (no JSON, no pull request of the fields it reads, or over 32 MiB), or `the event is of another repository than GITHUB_REPOSITORY` |
+| A fork | `the pull request comes from a fork, and quorum post does not post on one`, for a head repository that is not `GITHUB_REPOSITORY`, or is gone |
+| The API URL | `<VARIABLE> must be an https URL, or http to 127.0.0.1, ::1 or localhost`, naming the variable that holds it. A URL with a user name or a password, with a query or a fragment, or that does not parse, is refused the same way |
+| The deadline | `QUORUM_POST_TIMEOUT_MS must be a whole number of milliseconds, from 1000 to 86400000` |
+| The result | the words `quorum report` prints for a result it refuses: [quorum report](#quorum-report) |
+| The result's head | `the result names no commit, so it is no review of this pull request's head` for a diff, `the result is of a local review, so it is no review of this pull request's head` (`a staged review` and `a path review` likewise) for a source that is no range, or `the result is of another commit than this pull request's head` |
+| A profile filter | `--comment-profile names <id>, which is no profile of the result` |
+
+- **The model keys** are the variables `QUORUM_RESEARCH_API_KEY` and `QUORUM_VOTER_API_KEY` and their aliases `RESEARCH_API_KEY` and `VOTER_API_KEY`, the key variable of every preset (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and the others of [the presets](./30-providers.md#presets)), and Claude Code's `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`. A variable that is set to anything but blank is refused, and one that is empty or blank is not. **A limit:** a config's own `apiKeyEnv` can name any variable, which `quorum post` cannot know, and the post job holds no config either. What keeps the key out of the post job is the workflow, and the refusal is the check where the token is.
+- **A pull request from a fork** is refused: its head repository is not the one the token writes to, and a fork's run holds no write token. [A GitHub workflow](./80-reports.md#a-github-workflow) skips it before the post job runs.
+- **The API URL** is where the token is sent, so a plain `http` URL to any other host is refused: a GitHub Enterprise Server's API is `https://<host>/api/v3`. `http` is taken for `127.0.0.1`, `::1` and `localhost`, for a server of a test on the machine.
+
+### What it prints
+
+stdout stays empty. Every line is on stderr, written from fixed words, numbers, commits of seven digits, durations as a review writes them and the validated `--author`, and passed through the same inert writer as a review's lines. No line quotes a word of a reply, and the token is written nowhere: not on stderr, not in a file, not in an error.
+
+| Line | Meaning | Exit |
+| --- | --- | --- |
+| `posted on 7b2e4d0: the summary posted, 2 line comments in a review, 1 already posted, 0 on its file, 3 in the summary alone` | The summary was created (`the summary updated` when it was updated in place; no summary clause under `--comments lines`), and where each finding went | `0` |
+| `would post on 7b2e4d0: the summary to post, 2 line comments in a review, ...` | `--dry-run` says what the post would do (`the summary to update`) and posts nothing | `0` |
+| `posted on 7b2e4d0: the summary says the review wrote no result` | `--no-result` (`would post on 7b2e4d0: the summary that says the review wrote no result` under `--dry-run`) | `0` |
+| `1 other summary comment of github-actions[bot] left as they are` | After one of those lines: the author has more than one summary comment, and only one was updated | as the run |
+| `the token posts as another login than --author, so the next run cannot find what this one posted: set --author to the token's login` | Last, when a reply to a write named another login, or none, as its writer. The post went to its end, and the line quotes no login | `3` |
+| `the pull request is closed: nothing was posted` | The one request read it | `0` |
+| `the pull request has moved past 7b2e4d0: nothing was posted` | Its head is no longer the review's, so a new push has its own review | `0` |
+| `GitHub's rate limit: waiting 2.0s, then try 2 of 5` | Before a wait for a rate limit | none |
+| `GitHub failed (http 502): trying again in 0.3s, try 2 of 4` | Before a retry | none |
+| `too many issue comments to read (over 50 pages): nothing was posted` | A list is longer than 50 pages (`issue comments`, `review comments` or `files`) | `3` |
+| `quorum post stopped at the summary comment (http 500): GitHub failed: a re-run finishes the post` | A request failed for good, then, when something was posted: `posted on 7b2e4d0 before the stop: 1 line comment in a review, 0 on its file`, which stands | `3` |
+| `interrupted` | The signal aborted, as a review's does | `130` |
+
+The four counts are the same everywhere, in one order: the line comments of the review, the findings already posted, the comments on a file (a finding about a file, about line 0 or about a line GitHub cannot comment on) and the findings left in the summary alone, whether a filter, the cap, a file the pull request does not list or GitHub's refusal put them there.
+
+A stop names the step, `pull request read`, `issue comments read`, `review comments read`, `files read`, `review`, `review comment`, `file comment` or `summary comment`, and the code with its hint:
+
+| Code | The hint |
+| --- | --- |
+| `http 401` | `the token was refused: check the token given as GITHUB_TOKEN` |
+| `http 403` | `the token may not do this: the post job needs pull-requests: write, and GitHub refuses a comment on a locked conversation` |
+| `http 404`, `http 410` | `not found: check GITHUB_REPOSITORY, and that the token reads its pull requests` |
+| `http 422` | `GitHub did not take it as sent` |
+| `http 3xx` | `a redirect, which quorum post does not follow: check the API URL` |
+| any other `http` status | `GitHub failed: a re-run finishes the post` |
+| `network` | `GitHub was not reached: a re-run finishes the post` |
+| `timeout` | `GitHub did not answer within a request's 60 seconds: a re-run finishes the post` |
+| `deadline` | `quorum post's deadline of 10m00s passed: a re-run finishes the post` |
+| `rate-limited` | `GitHub's rate limit lasted past four waits, or past the deadline: a re-run finishes the post` |
+| `unreadable` | `GitHub's reply is not one quorum post reads` |
+| `link` | `a page link left the API's origin, so quorum post stopped reading` |
+
+`quorum post` exits with one of these codes:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Posted, or nothing to post: the pull request is closed or moved past the head, or `--dry-run` |
+| `2` | A usage error or a refusal, before any request: the line, and the usage for a flag's error |
+| `3` | GitHub refused, failed or ran out the deadline, an `--output` file could not be written (`Error: --output markdown: cannot be written (EACCES)`, before any request), or the token posted as another login than `--author`. What was posted stands, and a re-run finishes the post, but for the last, which a run with the token's login as `--author` corrects |
+| `130` | The CLI received SIGINT or SIGTERM: `interrupted` is on stderr, and what was posted stands |
+
+### A look from a machine
+
+`--dry-run` reads the pull request and its comments and files, says what a post would do, and sends no write, so it can be run from a clone with a token that only reads. It needs the variables a `pull_request` job holds: a token, the repository, the event's name and an event file. The event file needs only the fields `quorum post` reads, written as GitHub writes a `pull_request` event: the pull request's number, the commit and repository of its head, and the repository of its base. The head must be the commit the result reviewed, in the repository `GITHUB_REPOSITORY` names, since a fork's pull request is refused.
+
+```json
+{
+  "pull_request": {
+    "number": 1,
+    "head": { "sha": "<the 40 hex digits of the head>", "repo": { "full_name": "owner/name" } },
+    "base": { "repo": { "full_name": "owner/name" } }
+  }
+}
+```
+
+```bash
+export GITHUB_TOKEN=... GITHUB_REPOSITORY=owner/name GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH=event.json
+quorum post result.json --dry-run
+```
+
+The `--output` files are written under `--dry-run` too. For a server of your own, `QUORUM_GITHUB_API_URL` names its API: `https`, or `http` to this machine.
 
 ## quorum mcp
 

@@ -122,6 +122,7 @@ const USAGE = [
   '       quorum report [options] [<result>|-]',
   '       quorum mcp [options]',
   '       quorum check [options]',
+  '       quorum post [options] [result]',
   '',
   'Options:',
   '  -c, --config <path>      Read this config file, over QUORUM_CONFIG',
@@ -4759,6 +4760,7 @@ describe('the sources', () => {
       '       quorum report [options] [<result>|-]',
       '       quorum mcp [options]',
       '       quorum check [options]',
+      '       quorum post [options] [result]',
     ])
     const options = lines.slice(lines.indexOf('Options:') + 1).filter(line => line !== '')
     expect(options).toHaveLength(29)
@@ -4807,6 +4809,29 @@ describe('the sources', () => {
     writeFileSync(join(cwd, 'check'), '\n')
     const reviewed = harness({
       argv: ['./check'],
+      cwd,
+      env: MODEL,
+    })
+    expect(await runCli(reviewed.io)).toBe(EXIT.ok)
+    expect(reviewed.stderr()).toContain('empty diff: nothing to review')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('runs quorum post for the post subcommand, and reviews a file named post as ./post', async () => {
+    const cwd = mkdtempSync(join(dir, 'post-'))
+    const fetchMock = stubChat()
+    const refused = harness({
+      argv: ['post', 'extra'],
+      cwd,
+      env: MODEL,
+    })
+    expect(await runCli(refused.io)).toBe(EXIT.usage)
+    expect(refused.stderr()).toBe('Error: GITHUB_TOKEN is not set: quorum post posts with the token given there\n')
+    expect(refused.stdout()).toBe('')
+
+    writeFileSync(join(cwd, 'post'), '\n')
+    const reviewed = harness({
+      argv: ['./post'],
       cwd,
       env: MODEL,
     })
