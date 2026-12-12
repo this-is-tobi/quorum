@@ -1,6 +1,6 @@
 # Reports for GitHub
 
-One review's result is written for GitHub in a few ways, each a format of `--format` (`-f`) and each from the [public view](../30-security/30-output-handling.md#the-public-view), so no sink a stranger reads holds a model's reasoning, a discarded finding, a model's name or the usage: a summary for a pull request or the job summary, the payload that `quorum-action` posts, and SARIF for code scanning. This page lists the formats, describes the summary, the payload and SARIF, and says what each prints of a judge's result.
+One review's result is written for GitHub in a few ways, each a format of `--format` (`-f`) and each from the [public view](../30-security/30-output-handling.md#the-public-view), so no sink a stranger reads holds a model's reasoning, a discarded finding, a model's name or the usage: a summary for a pull request or the job summary, the payload that `quorum-action` posts, and SARIF for code scanning. This page lists the formats, says how a failed vote reads in each, describes the summary, the payload and SARIF, and says what each prints of a judge's result.
 
 ## The formats
 
@@ -14,6 +14,24 @@ One review's result is written for GitHub in a few ways, each a format of `--for
 | `sarif` | SARIF for GitHub's code scanning, below | Yes |
 
 A format marked public only renders the public view of whatever it is given, a full result included, so no way of calling it publishes the reasoning: [Public-only formats](../30-security/30-output-handling.md#public-only-formats). `--view` does not change it. The three that are not marked write what they are given, so `--view public` is what makes them the public view.
+
+## How a failed vote reads
+
+A finding's votes read `kept by <k> of <n> lenses`, then, when a vote failed, `, <f> vote failed: <why>` or `, <f> votes failed: <why>`. `<why>` holds what each failed vote failed with, in words quorum writes from the vote's `failure` alone and never a word a server or a model wrote, each distinct word once, in the order of the lenses: `kept by 0 of 3 lenses, 3 votes failed: a timeout, only reasoning`. A failed vote counts as a reject. The text report, the summary, a line comment of the payload and the message of a SARIF result write the same words, and so does the public view's, which keeps a vote's `failure`. Every profile's lenses read the same.
+
+| A vote failed with | It reads |
+| --- | --- |
+| `http` | `an http 503 error`, or `an http error` when its `status` is none |
+| `network`, `process`, `timeout`, `aborted` | `a network error`, `a process error`, `a timeout`, `aborted` |
+| `refusal`, `invalid-response`, `unsupported`, `too-large` | `a refusal by the model`, `an invalid response`, `unsupported by its provider`, `too large for its model` |
+| `truncated` | `cut off while reasoning` when its `noAnswer` is `thinking`, `cut off at the server's window` for `window`, else `cut off`: the words are true of a reply cut at its limit and of one cut on the way at a learned length |
+| `no-answer` | `only reasoning` when its `noAnswer` is `thinking`, `an empty reply` for `empty`, else `no answer` |
+| `token-cap`, `review-deadline`, `interrupted` | `stopped by the token cap`, `stopped by the deadline`, `stopped by the interrupt` |
+| `provider-down` | `its provider down` |
+| `unusable-reply` | `an unreadable reply` |
+| `unknown`, or a vote that records no failure | `an unknown error` |
+
+The JSON result holds the facts, `kind`, `status` and `noAnswer`: [A vote](../95-reference/20-json-result.md#a-vote).
 
 ## The summary
 
@@ -100,24 +118,6 @@ A review that reads related code ([Related code](./88-related-code.md#what-a-per
 ### Why every text is in a code span
 
 A claim, a category, a file name, a row of code and a flag's detail are text that a model or the diff wrote, and an attacker can influence it. Written bare, a name or a claim could mention a person, link an issue or a commit, load an image, become an emoji or math, or hold HTML. A code span is the one Markdown construct that stops all of that at once, and a backslash does not stop a mention, so the summary puts each such text in a span, whose fence quorum computes to be longer than any run of backticks inside, and the evidence in a fenced block that no row can close. No such text is in a table cell, since a `|` splits a cell even inside a span. Every line passes `inertLine`, so a log that echoes the summary starts no workflow command. The rule, and what the summary never writes, are in [Markdown](../30-security/30-output-handling.md#markdown).
-
-### How a failed vote reads
-
-A finding's votes read `kept by <k> of <n> lenses`, then, when a vote failed, `, <f> vote failed: <why>` or `, <f> votes failed: <why>`. `<why>` holds what each failed vote failed with, in words quorum writes from the vote's `failure` alone and never a word a server or a model wrote, each distinct word once, in the order of the lenses: `kept by 0 of 3 lenses, 3 votes failed: a timeout, only reasoning`. A failed vote counts as a reject. The text report, the summary, a line comment of the payload and the message of a SARIF result write the same words, and so does the public view's, which keeps a vote's `failure`. Every profile's lenses read the same.
-
-| A vote failed with | It reads |
-| --- | --- |
-| `http` | `an http 503 error`, or `an http error` when its `status` is none |
-| `network`, `process`, `timeout`, `aborted` | `a network error`, `a process error`, `a timeout`, `aborted` |
-| `refusal`, `invalid-response`, `unsupported`, `too-large` | `a refusal by the model`, `an invalid response`, `unsupported by its provider`, `too large for its model` |
-| `truncated` | `cut off while reasoning` when its `noAnswer` is `thinking`, `cut off at the server's window` for `window`, else `cut off`: the words are true of a reply cut at its limit and of one cut on the way at a learned length |
-| `no-answer` | `only reasoning` when its `noAnswer` is `thinking`, `an empty reply` for `empty`, else `no answer` |
-| `token-cap`, `review-deadline`, `interrupted` | `stopped by the token cap`, `stopped by the deadline`, `stopped by the interrupt` |
-| `provider-down` | `its provider down` |
-| `unusable-reply` | `an unreadable reply` |
-| `unknown`, or a vote that records no failure | `an unknown error` |
-
-The JSON result holds the facts, `kind`, `status` and `noAnswer`: [A vote](../95-reference/20-json-result.md#a-vote).
 
 ### The size
 

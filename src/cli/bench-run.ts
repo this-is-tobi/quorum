@@ -24,6 +24,7 @@ import type { ConfigIssue } from '../core/errors.ts'
 import { inertLine } from '../core/sanitize.ts'
 import type { Quorum } from '../core/types.ts'
 import { VERSION } from '../core/version.ts'
+import { failureLines } from './io.ts'
 import type { CliIO } from './io.ts'
 
 export { configurationLabel } from '../bench/records.ts'
@@ -78,6 +79,18 @@ export function usageIssue(path: string, message: string): ConfigError {
 /** Write `lines` to `stream`, each inert, one write per line. */
 export function writeLines(stream: CliIO['stderr'], lines: readonly string[]): void {
   for (const line of lines) stream.write(`${inertLine(line)}\n`)
+}
+
+/** What a review or a judgment that failed reports: `failed: ` and the first line of the failure as the review prints it, each further line on a line of its own. */
+export function failedLines(error: unknown): string[] {
+  const [first, ...rest] = failureLines(error)
+  return [`failed: ${first}`, ...rest]
+}
+
+/** The progress lines of a review or a judgment: its `head`, a colon, the first line of its `outcome`, then each further line of the outcome unindented. */
+export function progressLines(head: string, outcome: readonly string[]): string[] {
+  const [first, ...rest] = outcome
+  return [`${head}: ${first}`, ...rest]
 }
 
 export function nameOf({ path }: RunConfiguration): string {

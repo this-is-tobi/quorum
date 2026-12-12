@@ -51,31 +51,35 @@ export interface CliIO {
 }
 
 /**
- * The `Error:` lines of a failure, each inert: a ConfigError's issues one per line, as its message
- * lists them, and any other failure's message on one line, so a line break in a file name or in text
- * a server sent cannot start a line of its own.
+ * The lines of a failure, each inert: a ConfigError's issues one per line, as its message lists them, and any other
+ * failure's message on one line, so a line break in a file name or in text a server sent cannot start a line of its
+ * own. `errorLines` writes them after `Error: `, and the bench after `failed: `.
  *
  * Four failures hold text from outside quorum: an `OutputError` quotes the first 200 characters of a model's
  * reply, a `ProviderError` quotes what its server sent and can name its origin, a `ProviderDownError` carries
  * the last such error as its cause, and a `GitError` quotes what git printed. A `ProviderDownError` is written
  * as its message, which holds code words, numbers and the provider's id alone, then the cause's message on a
  * line of its own, the server's own words. Under the public view, whose log a stranger may read, the others
- * are written in fixed words instead, after `Error: `: `<stage> reply unusable: <reason>` (the reason is
+ * are written in fixed words instead: `<stage> reply unusable: <reason>` (the reason is
  * quorum's), `<provider>: the call failed (<kind>[ <status>])`, `git <operation> failed[ (exit <code>)]`, and
  * `the review failed` for any other, and a `ProviderDownError` in its message alone, but for one of a used-up
  * quota, which is `<provider>: the call failed (<kind>[ <status>])` too. A
  * `ConfigError` is written as the full view writes it: it holds config paths and words quorum wrote, and a
  * `WriteFailure` too: its message names a file's label and an error code, never a path.
  */
-export function errorLines(error: unknown, view: ReportView = 'full'): string {
+export function failureLines(error: unknown, view: ReportView = 'full'): string[] {
   const lines = error instanceof ConfigError || error instanceof WriteFailure || view === 'full'
     ? fullLines(error)
     : [
         publicMessage(error),
       ]
-  return lines.map((line, index) => inertLine(index === 0
-    ? `Error: ${line}`
-    : line)).join('\n')
+  return lines.map(inertLine)
+}
+
+/** The `Error:` lines of a failure: `failureLines`, the first after `Error: `. */
+export function errorLines(error: unknown, view: ReportView = 'full'): string {
+  const [first, ...rest] = failureLines(error, view)
+  return [`Error: ${first}`, ...rest].join('\n')
 }
 
 function fullLines(error: unknown): string[] {

@@ -637,6 +637,37 @@ describe('quorum bench', () => {
     expect(lines()).toHaveLength(6)
   })
 
+  it('writes a provider found down as the review does, its cause on the next line', async () => {
+    const failed = await bench(TWO, {
+      models: {
+        m1: {
+          findings: [EXEC_FINDING],
+        },
+        m2: { status: 500 },
+      },
+    })
+    expect(failed.stderr).toMatch(/^\[2\/6\] trial 1, case exec, configuration 2 \(b\.yaml\): failed: local: its one call failed \(http 500\): lower concurrency or wait\nlocal: HTTP 500: .*\n\[3\/6\]/m)
+  })
+
+  it('writes a configuration whose base name holds a line break inert', async () => {
+    const lineBreak = String.fromCharCode(0x0A)
+    writeFileSync(join(root, `two${lineBreak}.yaml`), config('m2'))
+    const ran = await bench([
+      'bench',
+      '-c',
+      'a.yaml',
+      '-c',
+      `two${lineBreak}.yaml`,
+      'demo',
+    ])
+    expect(ran.code).toBe(0)
+    expect(ran.stderr).toContain('[2/6] trial 1, case exec, configuration 2 (two<U+000A>.yaml): ')
+    expect(ran.stdout).toContain('\n- configuration 2 (two<U+000A>.yaml), kept recall: ')
+    expect(ran.stdout).toContain('\n2. two<U+000A>.yaml\n')
+    expect(ran.stderr).not.toContain(`two${lineBreak}`)
+    expect(ran.stdout).not.toContain(`two${lineBreak}`)
+  })
+
   it('stops starting reviews at --max-run-tokens, writes the reports, says how many did not run, and exits 4', async () => {
     const capped = await bench([...TWO, '--max-run-tokens', '1'])
     expect(capped.code).toBe(4)
