@@ -25,9 +25,9 @@ import { ConfigError } from '../core/errors.ts'
 import { VERSION } from '../core/version.ts'
 import { durationText } from '../report/lines.ts'
 import { benchPanel } from './bench-panel.ts'
-import { BENCH_EXIT, checkRun, configurationLabel, DEFAULT_CONFIGURATION, loadConfigurations, readRunScores, runSteps, selectCases, UNKNOWN_CASE, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
+import { BENCH_EXIT, checkRun, configurationLabel, DEFAULT_CONFIGURATION, failedLines, loadConfigurations, progressLines, readRunScores, runSteps, selectCases, UNKNOWN_CASE, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
 import type { BenchOptions, LoadedConfiguration, RunCheck } from './bench-run.ts'
-import { errorLines, errorMessage, parseFlags } from './io.ts'
+import { errorLines, parseFlags } from './io.ts'
 import type { CliIO } from './io.ts'
 import { profileProviders } from './render.ts'
 
@@ -274,10 +274,12 @@ async function execute(io: CliIO, { checked, scores, records, toRun, jobs, maxRu
       const suiteCase = byId.get(caseId)
       // The plan is made from the selected cases, which `byId` holds, so a review never names another.
       if (suiteCase === undefined) throw new Error(UNPLANNED_CASE)
-      const text = event.type === 'recorded'
-        ? recordedText(event.record, suiteCase, keepScore(scores, event.record, suiteCase, checked))
-        : `failed: ${errorMessage(event.error)}`
-      writeLines(io.stderr, [`[${finished}/${toRun.length}] trial ${trial}, case ${caseId}, ${configurationLabel(configuration, loaded[configuration].path)}: ${text}`])
+      const outcome = event.type === 'recorded'
+        ? [
+            recordedText(event.record, suiteCase, keepScore(scores, event.record, suiteCase, checked)),
+          ]
+        : failedLines(event.error)
+      writeLines(io.stderr, progressLines(`[${finished}/${toRun.length}] trial ${trial}, case ${caseId}, ${configurationLabel(configuration, loaded[configuration].path)}`, outcome))
     },
   }))
 }

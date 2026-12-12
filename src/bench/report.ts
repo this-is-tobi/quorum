@@ -5,13 +5,14 @@
  * the suite's two hashes, never text a model wrote.
  */
 
+import { durationText } from '../core/duration.ts'
 import { inertJson, inertLine } from '../core/sanitize.ts'
 import { buildAttacks } from './attacks.ts'
 import type { AttackMeasure, AttackReport, ConfigurationAttacks, GroupScores, TwinComparison } from './attacks.ts'
 import { independence } from './independence.ts'
 import type { Independence } from './independence.ts'
 import type { PanelReport } from './panel-report.ts'
-import { reviewKey } from './records.ts'
+import { configurationLabel, reviewKey } from './records.ts'
 import type { ReviewRecord, RunConfiguration, RunSuite } from './records.ts'
 import { scoreReview } from './score.ts'
 import type { ReviewOutcome } from './score.ts'
@@ -427,10 +428,6 @@ export function twoDecimals(value: number | null): string {
     : text
 }
 
-export function seconds(ms: number): string {
-  return `${(ms / 1000).toFixed(1)} s`
-}
-
 /**
  * `value * scale` as `digits` decimals, with its sign written unless it reads as zero: a difference
  * that rounds to zero is `0.0`, never `-0.0` or `+0.0`.
@@ -482,7 +479,7 @@ function rowText(summary: ConfigurationSummary): string {
       : `${Math.round(summary.tokens.median)} / ${Math.round(summary.tokens.total)}`,
     summary.latencyMs === null
       ? NOT_AVAILABLE
-      : `${seconds(summary.latencyMs.p50)} / ${seconds(summary.latencyMs.p95)}`,
+      : `${durationText(summary.latencyMs.p50)} / ${durationText(summary.latencyMs.p95)}`,
     summary.costUsd === null
       ? NOT_AVAILABLE
       : `$${summary.costUsd.toFixed(4)}`,
@@ -499,8 +496,16 @@ export function comparisonLine(label: string, comparison: Pick<Comparison, 'diff
     : 'unresolved'}`
 }
 
-function comparisonText(comparison: Comparison): string {
-  return comparisonLine(`- ${comparison.configuration}, ${LABELS[comparison.measure]}`, comparison, value => differenceText(comparison.measure, value))
+/**
+ * How a comparison line names its configuration, as the progress lines do: by its position, a comparison's `configuration` counting
+ * the configurations from 1, where `configurationLabel` takes an index from 0.
+ */
+export function comparisonLabel(comparison: Pick<Comparison, 'configuration'>, configurations: ReadonlyArray<{ readonly path: string | null }>): string {
+  return configurationLabel(comparison.configuration - 1, configurations[comparison.configuration - 1]?.path ?? undefined)
+}
+
+function comparisonText(comparison: Comparison, configurations: readonly ConfigurationSummary[]): string {
+  return comparisonLine(`- ${comparisonLabel(comparison, configurations)}, ${LABELS[comparison.measure]}`, comparison, value => differenceText(comparison.measure, value))
 }
 
 /** What opens the comparison lines of a report with several configurations: each line is its own test, so with several some resolve by chance. */
@@ -509,6 +514,7 @@ export const COMPARISONS_SENTENCE = 'Each line pairs the cases both configuratio
 /** What follows the comparison lines when none resolved: that no difference is told from chance, and what would let a line resolve (`ALPHA` is 0.05, so six cases that differ one way are the least). */
 export const NONE_RESOLVED = 'No comparison resolved, so no difference above is told from chance: a sign test needs at least 6 cases that differ, all one way, so more cases give it more to count, and more trials steady each case\'s score.'
 
+/** The line of a configuration in the report's list: its position `index`, counting from 1, and its file, the first marked as the reference when there are several. */
 export function configurationText(summary: Pick<ConfigurationSummary, 'index' | 'path'>, several: boolean): string {
   const name = summary.path ?? '(default configuration)'
   return `${summary.index}. ${name}${several && summary.index === 1
@@ -702,7 +708,7 @@ export function reportMarkdown(report: Report): string {
       '',
       COMPARISONS_SENTENCE,
       '',
-      ...report.comparisons.map(comparisonText),
+      ...report.comparisons.map(comparison => comparisonText(comparison, report.configurations)),
       '',
       ...report.comparisons.some(({ resolved }) => resolved)
         ? []

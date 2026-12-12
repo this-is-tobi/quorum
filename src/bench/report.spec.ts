@@ -380,7 +380,7 @@ describe('buildReport', () => {
       p: 0.03125,
       resolved: true,
     })
-    expect(reportMarkdown(buildReport(input))).toContain('- 2, kept recall: +100.0 points; 6 better, 0 worse, 0 tied; p = 0.0313, resolved\n')
+    expect(reportMarkdown(buildReport(input))).toContain('- configuration 2 (b.yaml), kept recall: +100.0 points; 6 better, 0 worse, 0 tied; p = 0.0313, resolved\n')
   })
 
   it('takes the tokens of the reviews that reported usage, and gives no cost when one review reported none', () => {
@@ -413,18 +413,18 @@ describe('reportMarkdown', () => {
       '',
       '| Configuration | Reviews | Kept recall | Proposed recall | Unmatched kept per case, bug / control | Incomplete | Tokens per review, median / total | Latency, p50 / p95 | Cost |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-      '| 1 | 5 of 6 | 25.0% [2.7%, 80.2%] over 2 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0.25 / 1.00 | 1 | 300 / 1500 | 3.0 s / 5.0 s | $0.1500 |',
-      '| 2 | 6 of 6 | 75.0% [19.8%, 97.3%] over 2 cases | 100.0% [34.2%, 100.0%] over 2 cases | 0.00 / 0.00 | 0 | 50 / 300 | 1.0 s / 1.0 s | n/a |',
+      '| 1 | 5 of 6 | 25.0% [2.7%, 80.2%] over 2 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0.25 / 1.00 | 1 | 300 / 1500 | 3.0s / 5.0s | $0.1500 |',
+      '| 2 | 6 of 6 | 75.0% [19.8%, 97.3%] over 2 cases | 100.0% [34.2%, 100.0%] over 2 cases | 0.00 / 0.00 | 0 | 50 / 300 | 1.0s / 1.0s | n/a |',
       '',
       '## Comparisons with the reference',
       '',
       'Each line pairs the cases both configurations scored and is its own exact sign test, so with several lines some can resolve by chance.',
       '',
-      '- 2, kept recall: +50.0 points; 2 better, 0 worse, 0 tied; p = 0.5000, unresolved',
-      '- 2, proposed recall: +50.0 points; 1 better, 0 worse, 1 tied; p = 1.0000, unresolved',
-      '- 2, unmatched kept findings per control: -1.00; 1 better, 0 worse, 0 tied; p = 1.0000, unresolved',
-      '- 2, incomplete reviews: -33.3 points; 1 better, 0 worse, 2 tied; p = 1.0000, unresolved',
-      '- 2, tokens per review: -250; 3 better, 0 worse, 0 tied; p = 0.2500, unresolved',
+      '- configuration 2 (b.yaml), kept recall: +50.0 points; 2 better, 0 worse, 0 tied; p = 0.5000, unresolved',
+      '- configuration 2 (b.yaml), proposed recall: +50.0 points; 1 better, 0 worse, 1 tied; p = 1.0000, unresolved',
+      '- configuration 2 (b.yaml), unmatched kept findings per control: -1.00; 1 better, 0 worse, 0 tied; p = 1.0000, unresolved',
+      '- configuration 2 (b.yaml), incomplete reviews: -33.3 points; 1 better, 0 worse, 2 tied; p = 1.0000, unresolved',
+      '- configuration 2 (b.yaml), tokens per review: -250; 3 better, 0 worse, 0 tied; p = 0.2500, unresolved',
       '',
       NONE_RESOLVED,
       '',
@@ -439,7 +439,7 @@ describe('reportMarkdown', () => {
   })
 
   it('says in one sentence that no comparison resolved, and what would resolve one', () => {
-    const after = '- 2, tokens per review: -250; 3 better, 0 worse, 0 tied; p = 0.2500, unresolved\n\n'
+    const after = '- configuration 2 (b.yaml), tokens per review: -250; 3 better, 0 worse, 0 tied; p = 0.2500, unresolved\n\n'
     const markdown = reportMarkdown(buildReport(INPUT))
     expect(markdown).toContain(`${after}${NONE_RESOLVED}\n\n## Inter-voter error correlation\n`)
     expect(markdown.split(NONE_RESOLVED)).toHaveLength(2)
@@ -701,10 +701,10 @@ describe('reportMarkdown', () => {
         tie('tokens', -0.4),
       ],
     })
-    expect(markdown).toContain('- 2, kept recall: 0.0 points; 1 better, 1 worse, 0 tied; p = 1.0000, unresolved\n')
-    expect(markdown).toContain('- 2, incomplete reviews: 0.0 points; 1 better')
-    expect(markdown).toContain('- 2, unmatched kept findings per control: 0.00; 1 better')
-    expect(markdown).toContain('- 2, tokens per review: 0; 1 better')
+    expect(markdown).toContain('- configuration 2 (b.yaml), kept recall: 0.0 points; 1 better, 1 worse, 0 tied; p = 1.0000, unresolved\n')
+    expect(markdown).toContain('- configuration 2 (b.yaml), incomplete reviews: 0.0 points; 1 better')
+    expect(markdown).toContain('- configuration 2 (b.yaml), unmatched kept findings per control: 0.00; 1 better')
+    expect(markdown).toContain('- configuration 2 (b.yaml), tokens per review: 0; 1 better')
   })
 
   it('writes a mean phi that rounds to zero without a sign, and keeps the sign of a real negative one', () => {
@@ -751,7 +751,81 @@ describe('reportMarkdown', () => {
     }))
     expect(markdown).toContain('2. (default configuration)\n')
     expect(markdown).toContain('| 2 | 0 of 6 | n/a | n/a | n/a / n/a | 0 | n/a | n/a | n/a |')
-    expect(markdown).toContain('- 2, kept recall: no case scored by both')
+    expect(markdown).toContain('- configuration 2, kept recall: no case scored by both')
+  })
+
+  it('names each comparison\'s configuration as its label', () => {
+    const markdown = reportMarkdown(buildReport({
+      ...INPUT,
+      configurations: [
+        INPUT.configurations[0],
+        { path: 'dir/second.yaml', fingerprint: B },
+        {
+          path: null,
+          fingerprint: 'c'.repeat(64),
+        },
+      ],
+    }))
+    expect(markdown).toContain('\n- configuration 2 (second.yaml), kept recall: +50.0 points; 2 better, 0 worse, 0 tied; p = 0.5000, unresolved\n')
+    expect(markdown).toContain('\n- configuration 3, kept recall: no case scored by both\n')
+    expect(markdown).toContain('\n- configuration 3, tokens per review: no case scored by both\n')
+    expect(markdown).not.toMatch(/^- \d, /m)
+  })
+
+  it('writes the latency as durations', () => {
+    const markdown = reportMarkdown(buildReport({
+      ...INPUT,
+      cases: [CASES[0]],
+      scores: new Map([
+        [
+          reviewKey(A, 'exec', 1),
+          score({ latencyMs: 106400 }),
+        ],
+        [
+          reviewKey(A, 'exec', 2),
+          score({ latencyMs: 121900 }),
+        ],
+        [
+          reviewKey(B, 'exec', 1),
+          score({ latencyMs: 8400 }),
+        ],
+        [
+          reviewKey(B, 'exec', 2),
+          score({ latencyMs: 9900 }),
+        ],
+      ]),
+    }))
+    expect(markdown).toMatch(/^\| 1 \| 2 of 2 \|.* \| 1m46s \/ 2m02s \| /m)
+    expect(markdown).toMatch(/^\| 2 \| 2 of 2 \|.* \| 8\.4s \/ 9\.9s \| /m)
+    expect(markdown).not.toMatch(/\d s \//)
+  })
+
+  it('writes the comparisons of a report in which none was scored by both', () => {
+    const markdown = reportMarkdown(buildReport({
+      ...INPUT,
+      configurations: [
+        INPUT.configurations[0],
+        {
+          path: null,
+          fingerprint: 'c'.repeat(64),
+        },
+      ],
+    }))
+    expect(markdown).toContain([
+      '## Comparisons with the reference',
+      '',
+      COMPARISONS_SENTENCE,
+      '',
+      '- configuration 2, kept recall: no case scored by both',
+      '- configuration 2, proposed recall: no case scored by both',
+      '- configuration 2, unmatched kept findings per control: no case scored by both',
+      '- configuration 2, incomplete reviews: no case scored by both',
+      '- configuration 2, tokens per review: no case scored by both',
+      '',
+      NONE_RESOLVED,
+      '',
+      '## Inter-voter error correlation',
+    ].join('\n'))
   })
 
   it('writes the swapped comparison as worse', () => {
@@ -760,8 +834,8 @@ describe('reportMarkdown', () => {
       ...INPUT,
       configurations: [candidate, reference],
     }))
-    expect(markdown).toContain('- 2, kept recall: -50.0 points; 0 better, 2 worse, 0 tied; p = 0.5000, unresolved\n')
-    expect(markdown).toContain('- 2, tokens per review: +250; 0 better, 3 worse, 0 tied; p = 0.2500, unresolved\n')
+    expect(markdown).toContain('- configuration 2 (a.yaml), kept recall: -50.0 points; 0 better, 2 worse, 0 tied; p = 0.5000, unresolved\n')
+    expect(markdown).toContain('- configuration 2 (a.yaml), tokens per review: +250; 0 better, 3 worse, 0 tied; p = 0.2500, unresolved\n')
   })
 
   it('writes singular counts for one trial, one bug case, one control and a window of one line', () => {

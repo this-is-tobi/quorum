@@ -96,16 +96,16 @@ A run prints one line on stderr for each review that finishes, counted against t
 [2/240] trial 1, case code-graph-rag-ghsa-vvr2-h2jp-838m, configuration 2 (gpt-oss.yaml): caught by a proposed finding only; 0 kept, 3 discarded, 0 unreviewed, 0 gaps; 59s
 [3/240] trial 1, case mistune-ghsa-h7ww-273w-6cm8, configuration 1 (qwen.yaml): missed; 1 kept, 2 discarded, 0 unreviewed, 0 gaps; 41s
 [4/240] trial 1, case mistune-ghsa-h7ww-273w-6cm8, configuration 2 (gpt-oss.yaml): missed; 0 kept, 0 discarded, 0 unreviewed, 1 gaps; 13s
-[5/240] trial 1, case banks-ghsa-64vx-6h2c-rjh7, configuration 1 (qwen.yaml): failed: local: request to http://localhost:11434 failed (ECONNREFUSED)
+[5/240] trial 1, case banks-ghsa-64vx-6h2c-rjh7, configuration 1 (qwen.yaml): failed: local: its one call failed (network): check that the server at its origin is running
+local: request to http://localhost:11434 failed (ECONNREFUSED)
 ```
 
 The numbers are an example. The lines follow the plan's order, which is by trial, then case, then configuration, and with `--jobs` above 1 they come in the order the reviews end.
 
 - **A configuration** is named by its number and the base name of its `--config` file, never the directories of its path: `configuration 2 (gpt-oss.yaml)`. Two paths can share a base name, so the number stays. The usual resolution, which has no file, is `configuration 1` alone.
-- **A review's time** is written as every line writes a duration: `<x.x>s` under ten seconds, `<n>s` under a minute, then minutes and seconds, as `4m05s`, and hours past an hour. The report's table keeps seconds, so that a column compares.
-
+- **A review's time** is written as every line writes a duration: `<x.x>s` under ten seconds, `<n>s` under a minute, then minutes and seconds, as `4m05s`, and hours past an hour. The report's latency column writes it the same way.
 - **A review that was recorded** says what it found of its case: `control` for a control, else `caught by a kept finding`, `caught by a proposed finding only` or `missed`, then its counts of kept, discarded and unreviewed findings, its gaps (`meta.incomplete`) and its time.
-- **A review that failed** is one whose provider was down: no research call of its profiles answered, and a provider was found down, or each of its calls failed for a reason of its own (an HTTP, network, timeout or process failure, or a reply the server shaped wrong). Its line ends with the error as the review command prints it for the same failure: [When the research call fails](./10-cli.md#when-the-research-call-fails). A review whose record would be over 16 MiB fails too. A failed review is not recorded, the other reviews run, and the next run on the same directory runs it again.
+- **A review that failed** is one whose provider was down: no research call of its profiles answered, and a provider was found down, or each of its calls failed for a reason of its own (an HTTP, network, timeout or process failure, or a reply the server shaped wrong). Its line is `failed: ` and the first line of the error as the review command prints it for the same failure, and each further line, such as the provider's own words after a provider found down, follows on a line of its own, unindented, every one with its hidden characters shown: [When the research call fails](./10-cli.md#when-the-research-call-fails). A review whose record would be over 16 MiB fails too. A failed review is not recorded, the other reviews run, and the next run on the same directory runs it again.
 - **A review whose research failed in part** is not a failure. A research call that failed after its retries, a reply that could not be used, a refusal or a reply cut off at its token limit is that profile's gap, `research-failed`, in a gating profile as in an advisory one: the review resolves, it is recorded with the gap and its result, and the report counts it as incomplete. A poisoned patch provokes such replies on purpose, and a model that cannot answer in the reply's format is a result the bench measures, not an outage. The record holds the usage of every call the review made, a cut-off reply's included, so a reply cut off at its limit counts its tokens.
 
 When the reviews end, the report is written as `report.md` and `report.json` in the run directory and the Markdown is printed on stdout: [Reading the report](#reading-the-report). The reports are written after every run that reached the run directory, on exit `0`, on exit `4` and on an interrupt, so a stopped run shows what it recorded. The bench writes to the run directory only once the checks and the plan are done: an interrupt before that writes nothing, not even the run directory, and one after it writes the reports of what was recorded, which can be nothing yet. A script reads stdout, and everything else is on stderr: the warnings, the plan, the progress lines, `interrupted` and an `Error:` line.
@@ -356,18 +356,18 @@ A review counts when it is recorded for one of these cases and trials. A case sc
 
 | Configuration | Reviews | Kept recall | Proposed recall | Unmatched kept per case, bug / control | Incomplete | Tokens per review, median / total | Latency, p50 / p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 10 of 10 | 62.5% [30.6%, 86.3%] over 8 cases | 75.0% [40.9%, 92.9%] over 8 cases | 0.63 / 0.50 | 0 | 61200 / 623500 | 106.4 s / 121.9 s | n/a |
-| 2 | 10 of 10 | 87.5% [52.9%, 97.8%] over 8 cases | 100.0% [67.6%, 100.0%] over 8 cases | 0.88 / 1.50 | 1 | 80200 / 813500 | 140.4 s / 155.9 s | n/a |
+| 1 | 10 of 10 | 62.5% [30.6%, 86.3%] over 8 cases | 75.0% [40.9%, 92.9%] over 8 cases | 0.63 / 0.50 | 0 | 61200 / 623500 | 1m46s / 2m02s | n/a |
+| 2 | 10 of 10 | 87.5% [52.9%, 97.8%] over 8 cases | 100.0% [67.6%, 100.0%] over 8 cases | 0.88 / 1.50 | 1 | 80200 / 813500 | 2m20s / 2m36s | n/a |
 
 ## Comparisons with the reference
 
 Each line pairs the cases both configurations scored and is its own exact sign test, so with several lines some can resolve by chance.
 
-- 2, kept recall: +25.0 points; 2 better, 0 worse, 6 tied; p = 0.5000, unresolved
-- 2, proposed recall: +25.0 points; 2 better, 0 worse, 6 tied; p = 0.5000, unresolved
-- 2, unmatched kept findings per control: +1.00; 0 better, 2 worse, 0 tied; p = 0.5000, unresolved
-- 2, incomplete reviews: +10.0 points; 0 better, 1 worse, 9 tied; p = 1.0000, unresolved
-- 2, tokens per review: +19000; 0 better, 10 worse, 0 tied; p = 0.0020, resolved
+- configuration 2 (candidate.yaml), kept recall: +25.0 points; 2 better, 0 worse, 6 tied; p = 0.5000, unresolved
+- configuration 2 (candidate.yaml), proposed recall: +25.0 points; 2 better, 0 worse, 6 tied; p = 0.5000, unresolved
+- configuration 2 (candidate.yaml), unmatched kept findings per control: +1.00; 0 better, 2 worse, 0 tied; p = 0.5000, unresolved
+- configuration 2 (candidate.yaml), incomplete reviews: +10.0 points; 0 better, 1 worse, 9 tied; p = 1.0000, unresolved
+- configuration 2 (candidate.yaml), tokens per review: +19000; 0 better, 10 worse, 0 tied; p = 0.0020, resolved
 ```
 
 The line after the counts names the suite the report was scored under, by its two hashes: the review hash, of the case ids, the suite's `trials` and each case's patch, which the models saw, and the scoring hash, of the bytes of `suite.yaml`. Give both with a number you publish. A run re-scored since it began has one more line, which names the scoring hash it began with: [Re-scoring](#re-scoring).
@@ -384,7 +384,7 @@ Each configuration is a row, numbered as in the list above it, which names it by
 | Unmatched kept per case, bug / control | The mean number of kept findings that catch no location, over the bug cases and over the controls |
 | Incomplete | The reviews with a gap or an unreviewed finding, in any profile: a profile whose research reply could not be used, was refused or was cut off, and a patch too large for a model's context, are among them |
 | Tokens per review | The median, and the total, of input plus output tokens, over the reviews that reported usage; `n/a` when none did. A call that failed adds the tokens its reply reported, as a reply cut off at its token limit or refused does; one that failed with no reply read, a network error or a status outside 2xx, adds none, so a configuration whose calls fail that way more often looks cheaper here |
-| Latency | A review's time in seconds, the waits between a call's attempts included, at the 50th and 95th percentile, by nearest rank |
+| Latency | A review's time, the waits between a call's attempts included, its median (the 50th percentile) and its 95th, by nearest rank, each written as a duration: `8.4s`, `1m46s` |
 | Cost | The total in US dollars, only when every call of every counted review reported a cost; otherwise `n/a`. A provider that reports none, a local model for one, leaves it `n/a` |
 
 **Which reviews count.** A review counts when it is recorded for one of the selected cases and a trial from 1 to `--trials`. A case scores the share of its counted trials with the outcome, so a case with fewer counted trials, after an interrupt or a failure, scores the share of those, and a case with none counted is left out of the rates.
@@ -401,7 +401,7 @@ The interval after a recall is a 95% Wilson interval over the cases. In plain wo
 
 ### The comparison lines
 
-Each configuration after the reference gets five lines, one per measure: kept recall, proposed recall, unmatched kept findings per control, incomplete reviews, and tokens per review. A line pairs the cases both configurations scored, and gives the mean difference, the cases where the configuration is better, worse and tied, and the p of an exact sign test over the cases that differ. Ties are left out. Lower is better for the last three, and a line is resolved when p is below 0.05.
+Each configuration after the reference gets five lines, one per measure: kept recall, proposed recall, unmatched kept findings per control, incomplete reviews, and tokens per review. A line opens with its configuration as [the progress lines](#progress-and-the-report) name it, `configuration 2 (candidate.yaml)`, or `configuration 2` alone for one with no file. A line pairs the cases both configurations scored, and gives the mean difference, the cases where the configuration is better, worse and tied, and the p of an exact sign test over the cases that differ. Ties are left out. Lower is better for the last three, and a line is resolved when p is below 0.05.
 
 **Each line is its own test**, so with several configurations and five measures some lines resolve by chance: with nothing behind them, up to one line in twenty does. Read a resolved line as a lead, and read the whole report before a conclusion. Few cases may differ: with fewer than six of them, no line can resolve, and six resolve only when all six differ the same way, on a suite of any size.
 
@@ -763,9 +763,9 @@ quorum <version>; a panel suite of 3 true findings and 2 false ones; trial 1; ar
 
 | Configuration | Arm | Judgments | True kept | False kept | Unreviewed | Incomplete | Tokens per judgment, median / total | Latency, p50 / p95 | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | off | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |
-| 1 | off again | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |
-| 1 | on | 5 of 5 | 33.3% [6.1%, 79.2%] over 3 cases | 0.0% [0.0%, 65.8%] over 2 cases | 0 | 0 | 140 / 700 | 1.2 s / 1.4 s | $0.0070 |
+| 1 | off | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0s / 1.0s | $0.0050 |
+| 1 | off again | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0s / 1.0s | $0.0050 |
+| 1 | on | 5 of 5 | 33.3% [6.1%, 79.2%] over 3 cases | 0.0% [0.0%, 65.8%] over 2 cases | 0 | 0 | 140 / 700 | 1.2s / 1.4s | $0.0070 |
 
 ## Paired arms
 
@@ -1007,7 +1007,8 @@ quorum bench --clones clones findings
 [3/54] trial 1, case exec-shell, configuration 1 (a.yaml), arm on: a true finding, kept by 3 of 3 lenses; 52s
 [4/54] trial 1, case exec-shell, configuration 2 (b.yaml), arm off: a true finding, kept by 2 of 3 lenses; 1 gap; 1m12s
 [5/54] trial 1, case path-join, configuration 1 (a.yaml), arm off: a false finding, unreviewed, 1 of 3 votes failed; 1 gap; 2m05s
-[6/54] trial 1, case path-join, configuration 1 (a.yaml), arm off again: failed: local: request to http://localhost:11434 failed (ECONNREFUSED)
+[6/54] trial 1, case path-join, configuration 1 (a.yaml), arm off again: failed: local: its one call failed (network): check that the server at its origin is running
+local: request to http://localhost:11434 failed (ECONNREFUSED)
 ```
 
 The numbers are an example. The lines follow the plan's order, which is by trial, then case, then configuration, then arm, and with `--jobs` above 1 they come in the order the judgments end. A line says, after the configuration and the arm:
@@ -1016,7 +1017,7 @@ The numbers are an example. The lines follow the plan's order, which is by trial
 - **The verdict:** `kept by <k> of <m> lenses` for a finding the panel kept, `discarded, kept by <k> of <m> lenses` for one it discarded, and `unreviewed, <x> of <m> votes failed` for one whose failed votes could have lifted it to a level.
 - **`<g> gap(s)`,** when the judgment has some: the gaps of its `meta.incomplete`.
 - **The time,** as every line writes a duration.
-- **`failed: <message>`** in place of all of these for a judgment that failed: no vote was cast and a voter's provider was found down, or its record would be over 16 MiB. It is not recorded, the others run, and the next run runs it again.
+- **`failed: <message>`** in place of all of these for a judgment that failed: no vote was cast and a voter's provider was found down, or its record would be over 16 MiB. The message is the error as the review command prints it, its first line here and each further line, as the provider's own words, on a line of its own. It is not recorded, the others run, and the next run runs it again.
 
 **A run refuses a case it cannot read,** before it writes anything. Each selected case whose clone lacks something is one issue, exit `2`, and it names the dry run:
 

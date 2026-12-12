@@ -30,10 +30,9 @@ import type { RelatedCode } from '../core/types.ts'
 import { VERSION } from '../core/version.ts'
 import type { Location } from '../bench/suite.ts'
 import { durationText, pathText, relatedLeftOutWords, relatedReasonWords, relatedWords } from '../report/lines.ts'
-import { checkRun, configurationLabel, DEFAULT_CONFIGURATION, loadConfigurations, readRunScores, runSteps, selectCases, UNKNOWN_CASE, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
+import { checkRun, configurationLabel, DEFAULT_CONFIGURATION, failedLines, loadConfigurations, progressLines, readRunScores, runSteps, selectCases, UNKNOWN_CASE, usageIssue, withRecords, writeLines, writeRun } from './bench-run.ts'
 import type { BenchOptions, DuplicateWords, LoadedConfiguration, RunCheck } from './bench-run.ts'
 import { openClones } from './clones.ts'
-import { errorMessage } from './io.ts'
 import type { CliIO } from './io.ts'
 import { profileProviders } from './render.ts'
 
@@ -321,10 +320,12 @@ async function execute(io: CliIO, { checked, scores, records, toRun, jobs, maxRu
       const suiteCase = byId.get(caseId)
       // The plan is made from the selected cases, which `byId` holds, so a judgment never names another.
       if (suiteCase === undefined) throw new Error(UNPLANNED_CASE)
-      const text = event.type === 'recorded'
-        ? recordedText(event.record, suiteCase, keepScore(scores, event.record, suiteCase))
-        : `failed: ${errorMessage(event.error)}`
-      writeLines(io.stderr, [`[${finished}/${toRun.length}] trial ${trial}, case ${caseId}, ${configurationLabel(configuration, loaded[configuration].path)}, arm ${ARM_WORDS[arm]}: ${text}`])
+      const outcome = event.type === 'recorded'
+        ? [
+            recordedText(event.record, suiteCase, keepScore(scores, event.record, suiteCase)),
+          ]
+        : failedLines(event.error)
+      writeLines(io.stderr, progressLines(`[${finished}/${toRun.length}] trial ${trial}, case ${caseId}, ${configurationLabel(configuration, loaded[configuration].path)}, arm ${ARM_WORDS[arm]}`, outcome))
     },
   }))
 }

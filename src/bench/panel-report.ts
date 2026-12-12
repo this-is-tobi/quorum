@@ -8,6 +8,7 @@
  * finding, which cases were given some, and how many discards quote it.
  */
 
+import { durationText } from '../core/duration.ts'
 import { RELATED_RULES_VERSION } from '../core/related.ts'
 import { inertLine } from '../core/sanitize.ts'
 import { independence } from './independence.ts'
@@ -16,7 +17,7 @@ import { ARM_WORDS, ARMS } from './panel.ts'
 import type { Arm, PanelCase } from './panel.ts'
 import { judgmentKey } from './records.ts'
 import type { JudgmentRecord, RunConfiguration, RunSuite } from './records.ts'
-import { comparisonLine, COMPARISONS_SENTENCE, configurationText, independenceText, NONE_RESOLVED, NOT_AVAILABLE, plural, pText, pValueText, rate, rateText, rescoredLines, seconds, signed, tally, usageSummary } from './report.ts'
+import { comparisonLabel, comparisonLine, COMPARISONS_SENTENCE, configurationText, independenceText, NONE_RESOLVED, NOT_AVAILABLE, plural, pText, pValueText, rate, rateText, rescoredLines, signed, tally, usageSummary } from './report.ts'
 import type { Rate } from './report.ts'
 import { retrievalTotals } from './retrieval.ts'
 import type { Retrieval, RetrievalTotals } from './retrieval.ts'
@@ -485,7 +486,7 @@ function rowText(configuration: number, summary: ArmSummary): string {
       : `${Math.round(summary.tokens.median)} / ${Math.round(summary.tokens.total)}`,
     summary.latencyMs === null
       ? NOT_AVAILABLE
-      : `${seconds(summary.latencyMs.p50)} / ${seconds(summary.latencyMs.p95)}`,
+      : `${durationText(summary.latencyMs.p50)} / ${durationText(summary.latencyMs.p95)}`,
     summary.costUsd === null
       ? NOT_AVAILABLE
       : `$${summary.costUsd.toFixed(4)}`,
@@ -507,8 +508,8 @@ function pairedText(line: PairedLine): string {
   return `${label}: ${points(line.difference)} points [${points(line.low)}, ${points(line.high)}]; ${line.lower} ${fell}, ${line.higher} ${rose}, ${line.tied} tied; ${pText(line.p)}, ${pValueText(line.midP, 'mid-p')}`
 }
 
-function comparisonText(comparison: PanelComparison): string {
-  return comparisonLine(`- ${comparison.configuration}, ${ARM_WORDS[comparison.arm]}, ${MEASURE_LABELS[comparison.measure]}`, comparison, difference => `${signed(difference, 100, 1)} points`)
+function comparisonText(comparison: PanelComparison, configurations: readonly PanelConfigurationSummary[]): string {
+  return comparisonLine(`- ${comparisonLabel(comparison, configurations)}, ${ARM_WORDS[comparison.arm]}, ${MEASURE_LABELS[comparison.measure]}`, comparison, difference => `${signed(difference, 100, 1)} points`)
 }
 
 /** What the paired lines of a report that holds the `on` arm say of the two lines they add for each label: what they set side by side, the subset, and what to read them against. */
@@ -598,7 +599,7 @@ export function panelReportMarkdown(report: PanelReport): string {
       '',
       COMPARISONS_SENTENCE,
       '',
-      ...report.comparisons.map(comparisonText),
+      ...report.comparisons.map(comparison => comparisonText(comparison, report.configurations)),
       '',
       ...report.comparisons.some(({ resolved }) => resolved)
         ? []

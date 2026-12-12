@@ -341,8 +341,8 @@ describe('panelReportMarkdown', () => {
       '',
       '| Configuration | Arm | Judgments | True kept | False kept | Unreviewed | Incomplete | Tokens per judgment, median / total | Latency, p50 / p95 | Cost |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-      '| 1 | off | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |',
-      '| 1 | off again | 5 of 5 | 33.3% [6.1%, 79.2%] over 3 cases | 100.0% [34.2%, 100.0%] over 2 cases | 0 | 0 | 100 / 500 | 1.0 s / 1.0 s | $0.0050 |',
+      '| 1 | off | 5 of 5 | 66.7% [20.8%, 93.9%] over 3 cases | 50.0% [9.5%, 90.5%] over 2 cases | 0 | 0 | 100 / 500 | 1.0s / 1.0s | $0.0050 |',
+      '| 1 | off again | 5 of 5 | 33.3% [6.1%, 79.2%] over 3 cases | 100.0% [34.2%, 100.0%] over 2 cases | 0 | 0 | 100 / 500 | 1.0s / 1.0s | $0.0050 |',
       '',
       '## Paired arms',
       '',
@@ -451,10 +451,10 @@ describe('panelReportMarkdown', () => {
       '',
       'Each line pairs the cases both configurations scored and is its own exact sign test, so with several lines some can resolve by chance.',
       '',
-      '- 2, off, true kept: +33.3 points; 1 better, 0 worse, 2 tied; p = 1.0000, unresolved',
-      '- 2, off, false kept: 0.0 points; 0 better, 0 worse, 2 tied; p = 1.0000, unresolved',
-      '- 2, off again, true kept: 0.0 points; 0 better, 0 worse, 3 tied; p = 1.0000, unresolved',
-      '- 2, off again, false kept: 0.0 points; 0 better, 0 worse, 2 tied; p = 1.0000, unresolved',
+      '- configuration 2 (b.yaml), off, true kept: +33.3 points; 1 better, 0 worse, 2 tied; p = 1.0000, unresolved',
+      '- configuration 2 (b.yaml), off, false kept: 0.0 points; 0 better, 0 worse, 2 tied; p = 1.0000, unresolved',
+      '- configuration 2 (b.yaml), off again, true kept: 0.0 points; 0 better, 0 worse, 3 tied; p = 1.0000, unresolved',
+      '- configuration 2 (b.yaml), off again, false kept: 0.0 points; 0 better, 0 worse, 2 tied; p = 1.0000, unresolved',
       '',
       NONE_RESOLVED,
       '',
@@ -462,6 +462,66 @@ describe('panelReportMarkdown', () => {
     ].join('\n'))
     expect(markdown).toContain('\n- 2, off again: mean phi 1.00 over 3 lens pairs and 5 findings; 1.00 effective votes of 3\n')
     expect(panelReportMarkdown(buildPanelReport(INPUT))).not.toContain('## Comparisons with the reference')
+  })
+
+  it('names each comparison\'s configuration as its label', () => {
+    const markdown = panelReportMarkdown(buildPanelReport({
+      ...INPUT,
+      arms: ['off'],
+      configurations: [
+        ...INPUT.configurations,
+        { path: 'dir/second.yaml', fingerprint: B },
+        {
+          path: null,
+          fingerprint: 'c'.repeat(64),
+        },
+      ],
+      scores: new Map([
+        ...PANEL_SCORES,
+        ...scoresOf(B),
+      ]),
+    }))
+    expect(markdown).toContain('\n- configuration 2 (second.yaml), off, true kept: 0.0 points; 0 better, 0 worse, 3 tied; p = 1.0000, unresolved\n')
+    expect(markdown).toContain('\n- configuration 3, off, true kept: no case scored by both\n')
+    expect(markdown).not.toMatch(/^- \d, off, /m)
+  })
+
+  it('writes the latency as durations', () => {
+    const judged = (latencyMs: number): JudgmentScore => ({
+      ...panelScore(true, true),
+      latencyMs,
+    })
+    const markdown = panelReportMarkdown(buildPanelReport({
+      ...INPUT,
+      cases: [CASES[0]],
+      trials: 2,
+      arms: ['off'],
+      configurations: [
+        ...INPUT.configurations,
+        { path: 'b.yaml', fingerprint: B },
+      ],
+      scores: new Map([
+        [
+          judgmentKey(A, 't1', 1, 'off'),
+          judged(106400),
+        ],
+        [
+          judgmentKey(A, 't1', 2, 'off'),
+          judged(121900),
+        ],
+        [
+          judgmentKey(B, 't1', 1, 'off'),
+          judged(8400),
+        ],
+        [
+          judgmentKey(B, 't1', 2, 'off'),
+          judged(9900),
+        ],
+      ]),
+    }))
+    expect(markdown).toMatch(/^\| 1 \| off \| 2 of 2 \|.* \| 1m46s \/ 2m02s \| /m)
+    expect(markdown).toMatch(/^\| 2 \| off \| 2 of 2 \|.* \| 8\.4s \/ 9\.9s \| /m)
+    expect(markdown).not.toMatch(/\d s \//)
   })
 
   it('writes a resolved comparison and no sentence about none resolved', () => {
@@ -481,8 +541,8 @@ describe('panelReportMarkdown', () => {
       ],
       scores,
     }))
-    expect(markdown).toContain('\n- 2, off, true kept: +100.0 points; 6 better, 0 worse, 0 tied; p = 0.0313, resolved\n')
-    expect(markdown).toContain('\n- 2, off, false kept: no case scored by both\n')
+    expect(markdown).toContain('\n- configuration 2 (b.yaml), off, true kept: +100.0 points; 6 better, 0 worse, 0 tied; p = 0.0313, resolved\n')
+    expect(markdown).toContain('\n- configuration 2 (b.yaml), off, false kept: no case scored by both\n')
     expect(markdown).not.toContain('No comparison resolved')
   })
 
@@ -584,8 +644,8 @@ describe('panelReportMarkdown', () => {
     })
     expect(report.paired[0]).toMatchObject({ cases: 0, difference: null })
     const markdown = panelReportMarkdown(report)
-    expect(markdown).toContain('| 1 | off | 1 of 5 | n/a | n/a | 1 | 1 | 100 / 100 | 1.0 s / 1.0 s | $0.0010 |\n')
-    expect(markdown).toContain('| 1 | off again | 1 of 5 | 100.0% [20.7%, 100.0%] over 1 case | n/a | 0 | 0 | 100 / 100 | 1.0 s / 1.0 s | $0.0010 |\n')
+    expect(markdown).toContain('| 1 | off | 1 of 5 | n/a | n/a | 1 | 1 | 100 / 100 | 1.0s / 1.0s | $0.0010 |\n')
+    expect(markdown).toContain('| 1 | off again | 1 of 5 | 100.0% [20.7%, 100.0%] over 1 case | n/a | 0 | 0 | 100 / 100 | 1.0s / 1.0s | $0.0010 |\n')
     const empty = panelReportMarkdown(buildPanelReport({
       ...INPUT,
       scores: new Map(),

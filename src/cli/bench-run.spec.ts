@@ -8,12 +8,13 @@ import type { RunFile } from '../bench/records.ts'
 import { createRun, RUN_FILE } from '../bench/run-dir.ts'
 import type { RunState } from '../bench/run-dir.ts'
 import type { RunReviewsOutcome } from '../bench/runner.ts'
-import { ConfigError } from '../core/errors.ts'
+import { ConfigError, ProviderDownError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
+import { inertLine } from '../core/sanitize.ts'
 import { VERSION } from '../core/version.ts'
 import { judgment, record, RUN_SUITE } from '../testing/bench.ts'
 import { harness } from '../testing/cli.ts'
-import { checkRun, configurationLabel, loadConfigurations, readRunScores, runSteps, UNKNOWN_CASE } from './bench-run.ts'
+import { checkRun, configurationLabel, failedLines, loadConfigurations, readRunScores, runSteps, UNKNOWN_CASE, writeLines } from './bench-run.ts'
 import type { BenchOptions, RunCheck } from './bench-run.ts'
 
 const config = (model: string): string => `providers:\n  local: {protocol: openai-compatible, baseUrl: "http://localhost:11434/v1", model: ${model}, contextTokens: 131072}\n`
@@ -427,5 +428,28 @@ describe('configurationLabel', () => {
   it('is the one the records name, which every progress line and issue of the bench uses', () => {
     expect(configurationLabel).toBe(recordsLabel)
     expect(configurationLabel(1, 'configs/b.yaml')).toBe('configuration 2 (b.yaml)')
+  })
+})
+
+describe('failedLines', () => {
+  it('writes the cause of a provider found down on a line of its own, and a cause that opens with :: inert', () => {
+    const down = new ProviderDownError({
+      providerId: 'local',
+      kind: 'http',
+      status: 500,
+      count: 3,
+      streak: true,
+      cause: new Error('::set-output name=x::y'),
+    })
+    const cause = inertLine('::set-output name=x::y')
+    const [first, ...rest] = failedLines(down)
+    expect(first).toBe(`failed: ${down.message}`)
+    expect(rest).toEqual([cause])
+    expect(cause.startsWith('::')).toBe(false)
+    const written: string[] = []
+    writeLines({
+      write: (text: string) => written.push(text),
+    }, failedLines(down))
+    expect(written).toEqual([`${first}\n`, `${cause}\n`])
   })
 })

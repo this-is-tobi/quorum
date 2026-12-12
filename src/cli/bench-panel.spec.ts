@@ -620,6 +620,29 @@ describe('quorum bench --clones, a run', () => {
     expect(JSON.parse(readFileSync(join(out(), 'report.json'), 'utf8'))).toMatchObject({ kind: 'panel', suite: 'demo' })
   })
 
+  it('writes a configuration whose base name holds a line break inert, in the plan, the progress lines and the report', async () => {
+    const lineBreak = String.fromCharCode(0x0A)
+    writeFileSync(join(root, `two${lineBreak}.yaml`), config('m2'))
+    const ran = await bench([
+      'bench',
+      '-c',
+      'a.yaml',
+      '-c',
+      `two${lineBreak}.yaml`,
+      '--clones',
+      'clones',
+      'demo',
+    ])
+    expect(ran.code).toBe(0)
+    expect(ran.stderr).toContain('\n  2. two<U+000A>.yaml\n')
+    expect(ran.stderr).toContain('\n  configuration 2 (two<U+000A>.yaml): 1 of 1 false case reached')
+    expect(ran.stderr).toContain('[4/12] trial 1, case t1, configuration 2 (two<U+000A>.yaml), arm off: ')
+    expect(ran.stdout).toContain('\n2. two<U+000A>.yaml\n')
+    expect(ran.stdout).toContain('\n- configuration 2 (two<U+000A>.yaml), off, true kept: ')
+    expect(ran.stderr).not.toContain(`two${lineBreak}`)
+    expect(ran.stdout).not.toContain(`two${lineBreak}`)
+  })
+
   it('judges each case in three arms, giving the votes of the on arm related code from the clone', async () => {
     const { code, stderr, fetch } = await bench(RUN)
     expect(code).toBe(0)
@@ -923,6 +946,7 @@ describe('quorum bench --clones, a run', () => {
     expect(failed.code).toBe(4)
     expect(lines()).toHaveLength(0)
     expect(failed.stderr).toMatch(/^\[1\/6\] trial 1, case t1, configuration 1 \(a\.yaml\), arm off: failed: /m)
+    expect(failed.stderr).toMatch(/^\[1\/6\] trial 1, case t1, configuration 1 \(a\.yaml\), arm off: failed: local: 3 calls in a row failed \(http 500\): no more calls go to it in this review: lower concurrency or wait\nlocal: HTTP 500: .*\n\[2\/6\]/m)
     expect(failed.stdout).toBe(readFileSync(join(out(), 'report.md'), 'utf8'))
     const next = await bench(RUN)
     expect(next.code).toBe(0)
