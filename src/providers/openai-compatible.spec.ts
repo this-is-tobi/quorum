@@ -1773,8 +1773,74 @@ describe('openaiCompatible and the server\'s own count', () => {
     })
     expect(full).toHaveBeenCalledTimes(1)
     const failed = stubResponses(jsonReply({ error: 'busy' }, 500))
-    await expect(openaiCompatible(base).complete(large(6000))).rejects.toThrow(/\(4096\): \d+ for its text at one token per byte, .*; the server's count failed \(http 500\)$/)
+    await expect(openaiCompatible({ ...base, retries: 0 }).complete(large(6000))).rejects.toThrow(/\(4096\): \d+ for its text at one token per byte, .*; the server's count failed \(http 500\)$/)
     expect(failed).toHaveBeenCalledTimes(1)
+  })
+
+  describe('on a server whose count fails', () => {
+    const countRoute = '/v1/chat/completions/input_tokens'
+    const json = { 'content-type': 'application/json' }
+
+    /** A server whose count route answers as `answers` say, one per ask, and whose chat route answers `ok`; it lists the routes it was asked, in order. */
+    async function serveCount(answers: ReadonlyArray<{ status: number, body: unknown } | 'hang'>): Promise<{ url: string, routes: string[], asked: Promise<void>, close: () => Promise<void> }> {
+      const routes: string[] = []
+      const asked = Promise.withResolvers<void>()
+      const server = await fakeServer(async (incoming, response) => {
+        await incoming.toArray()
+        routes.push(incoming.url ?? '')
+        if (incoming.url !== countRoute) {
+          response.writeHead(200, json)
+          response.end(JSON.stringify(ok))
+          return
+        }
+        asked.resolve()
+        const answer = answers[Math.min(routes.filter(route => route === countRoute).length, answers.length) - 1]
+        if (answer === 'hang') return new Promise<void>(() => {})
+        response.writeHead(answer.status, json)
+        response.end(JSON.stringify(answer.body))
+      })
+      return { ...server, routes, asked: asked.promise }
+    }
+
+    it('asks the count again after a 503, and sends the request once the second ask answers', async () => {
+      // A backoff of 0 ms: the wait between the two asks costs no real time.
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+      const server = await serveCount([
+        {
+          status: 503,
+          body: { error: 'busy' },
+        },
+        {
+          status: 200,
+          body: { object: 'response.input_tokens', input_tokens: 100 },
+        },
+      ])
+      try {
+        const response = await openaiCompatible({ ...base, baseUrl: `${server.url}/v1` }).complete(large(6000))
+        expect(response.counted).toBe('auto')
+        expect(server.routes).toEqual([countRoute, countRoute, '/v1/chat/completions'])
+      } finally {
+        random.mockRestore()
+        await server.close()
+      }
+    })
+
+    it('rethrows an abort the adapter sees during its count', async () => {
+      const server = await serveCount(['hang'])
+      try {
+        const stop = new AbortController()
+        const running = openaiCompatible({ ...base, baseUrl: `${server.url}/v1` }).complete({
+          ...large(6000),
+          signal: stop.signal,
+        }).catch((caught: unknown) => caught)
+        await server.asked
+        stop.abort()
+        await expect(running).resolves.toMatchObject({ kind: 'aborted' })
+        expect(server.routes).toEqual([countRoute])
+      } finally {
+        await server.close()
+      }
+    })
   })
 
   it('asks no count past four times its window', async () => {

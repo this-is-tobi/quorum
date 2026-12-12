@@ -1499,7 +1499,7 @@ describe('gemini and the server\'s own count', () => {
     stubResponses(counted(3500))
     await expect(gemini(base).complete(large(6000))).rejects.toThrow('gemini: may need 5012 tokens by the server\'s count, more than contextTokens (4096)')
     stubResponses(jsonReply({ error: 'busy' }, 500))
-    await expect(gemini(base).complete(large(6000))).rejects.toThrow(/; the server's count failed \(http 500\)$/)
+    await expect(gemini({ ...base, retries: 0 }).complete(large(6000))).rejects.toThrow(/; the server's count failed \(http 500\)$/)
     const past = stubResponses(counted(1))
     await expect(gemini(base).complete(large(17_000))).rejects.toMatchObject({ kind: 'too-large' })
     expect(past).not.toHaveBeenCalled()

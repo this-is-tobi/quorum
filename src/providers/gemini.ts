@@ -518,7 +518,7 @@ export function gemini(options: GeminiOptions): Provider {
     room: request => roomTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     async complete(request) {
       const { budget, settings, streams, body, need } = prepare(request)
-      const sentOnCount = await fitOrCount(id, need, budget, countCall(counting, body, request.signal), request.signal)
+      const sentOnCount = await fitOrCount(id, need, budget, countCall(counting, body, request.signal), request.signal, { retries })
       const sentReply = await postStream({
         providerId: id,
         url: streams

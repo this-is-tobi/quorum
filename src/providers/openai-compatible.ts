@@ -81,7 +81,7 @@ const SERVERS = [
   'unnamed',
 ]
 /** The servers whose count quorum asks: their own `input_tokens` and `/tokenize`. */
-const COUNTING_SERVERS: readonly string[] = ['llamacpp', 'vllm']
+const COUNTING_SERVERS = ['llamacpp', 'vllm'] as const
 /** The body field that sets the structured-output mode, which a 400 may name. */
 const FORMAT_FIELDS = ['response_format']
 /** The streaming fields a 400 may name: the options first, so a body that names them is no refusal of streaming itself. */
@@ -456,6 +456,7 @@ export async function assembleOpenAi(items: AsyncIterable<StreamItem>, providerI
  */
 export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
   const { id, model, auth = 'bearer' as Auth, temperature = 0, maxTokens, contextTokens, maxTokensField = 'max_tokens', thinking, systemPrompt = 'native', structuredOutput = 'json', retries = DEFAULT_RETRIES, lowersThinkingTo, server, stream: streamOption } = options
+  const countServer = COUNTING_SERVERS.find(known => known === server)
   const fieldIssues = [
     ...MAX_TOKENS_FIELDS.has(maxTokensField)
       ? []
@@ -468,9 +469,9 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
           { path: `${id}.lowersThinkingTo`, message: 'must be off' },
         ],
     ...choiceIssues(id, 'server', server, SERVERS),
-    ...tokenCountIssues(id, options.tokenCount, COUNTING_SERVERS.includes(server as string)
-      ? undefined
-      : 'only the llamacpp and vllm presets have a token count quorum asks: use one of them, set bytes, or remove it'),
+    ...tokenCountIssues(id, options.tokenCount, countServer === undefined
+      ? 'only the llamacpp and vllm presets have a token count quorum asks: use one of them, set bytes, or remove it'
+      : undefined),
   ]
   const { url, headers, redact, extraBody } = prepareHttp(options, { ...RULES, auth }, '/chat/completions', [
     ...fieldIssues,
@@ -483,9 +484,6 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
     format: [FORMAT_FIELDS],
     streams: true,
   })
-  const countServer = server === 'llamacpp' || server === 'vllm'
-    ? server
-    : undefined
   const mode = countingOf(options.tokenCount, countServer !== undefined)
   const counting: Counting | undefined = countServer === undefined || mode === undefined
     ? undefined
@@ -543,7 +541,7 @@ export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
     room: request => roomTokens(shapeMessages(request, systemPrompt), request.output, budgetOf(request)),
     async complete(request) {
       const { budget, settings, streams, body, need } = prepare(request)
-      const sentOnCount = await fitOrCount(id, need, budget, countCall(counting, body, request.signal), request.signal)
+      const sentOnCount = await fitOrCount(id, need, budget, countCall(counting, body, request.signal), request.signal, { retries })
       const streamWords: PostStreamOptions['streamWords'] = !streams
         ? undefined
         : settings.stream === 'bare'

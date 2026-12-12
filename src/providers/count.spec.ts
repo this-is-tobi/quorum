@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { ProviderError } from '../core/errors.ts'
 import { COUNT_FACTOR } from '../core/ports.ts'
+import { fakeClock, settle } from '../testing/clock.ts'
 import { fakeServer } from '../testing/server.ts'
 import { ANTHROPIC_COUNT_FIELDS, countingOf, fitOrCount, serverCount, VENDOR_ORIGINS } from './count.ts'
 import type { CountServer } from './count.ts'
@@ -91,6 +92,8 @@ function textOf(bytes: number): { system: string, messages: Array<{ role: 'user'
 
 const window = 4096
 const budget = contextBudget(window, 256)
+/** A count asked once: no retry. */
+const once = { retries: 0 }
 
 describe('serverCount', () => {
   it('asks llama.cpp\'s input_tokens with the chat body as it would be sent', async () => {
@@ -317,7 +320,7 @@ describe('fitOrCount', () => {
     const counter = counting(1)
     const need = needOf(textOf(3000), output, budget)
     expect(need.need).toBeLessThanOrEqual(window)
-    await expect(fitOrCount('local', need, budget, counter.count, signal)).resolves.toBe(false)
+    await expect(fitOrCount('local', need, budget, counter.count, signal, once)).resolves.toBe(false)
     expect(counter.calls()).toBe(0)
   })
 
@@ -325,19 +328,19 @@ describe('fitOrCount', () => {
     const counter = counting(1500)
     const need = needOf(textOf(6000), output, budget)
     expect(need.need).toBeGreaterThan(window)
-    await expect(fitOrCount('local', need, budget, counter.count, signal)).resolves.toBe(true)
+    await expect(fitOrCount('local', need, budget, counter.count, signal, once)).resolves.toBe(true)
     expect(counter.calls()).toBe(1)
   })
 
   it('sends at a count that fills the window exactly, and refuses one token more', async () => {
     const need = needOf(textOf(6000), output, budget)
-    await expect(fitOrCount('local', need, budget, counting(window - 512 - 256).count, signal)).resolves.toBe(true)
-    await expect(fitOrCount('local', need, budget, counting(window - 512 - 256 + 1).count, signal)).rejects.toMatchObject({ kind: 'too-large' })
+    await expect(fitOrCount('local', need, budget, counting(window - 512 - 256).count, signal, once)).resolves.toBe(true)
+    await expect(fitOrCount('local', need, budget, counting(window - 512 - 256 + 1).count, signal, once)).rejects.toMatchObject({ kind: 'too-large' })
   })
 
   it('refuses as too-large a count that does not fit, naming its tokens', async () => {
     const need = needOf(textOf(6000), output, budget)
-    const error: unknown = await fitOrCount('local', need, budget, counting(3500).count, signal).catch((caught: unknown) => caught)
+    const error: unknown = await fitOrCount('local', need, budget, counting(3500).count, signal, once).catch((caught: unknown) => caught)
     expect(error).toBeInstanceOf(ProviderError)
     expect(error).toMatchObject({
       kind: 'too-large',
@@ -349,27 +352,27 @@ describe('fitOrCount', () => {
   it('names the server\'s loaded window in the refusal of a count against a lowered window', async () => {
     const loaded: ContextBudget = { ...budget, contextTokens: 2048, loaded: true }
     const need = needOf(textOf(3000), output, loaded)
-    await expect(fitOrCount('local', need, loaded, counting(2000).count, signal)).rejects.toThrow('more than the server\'s loaded window (2048)')
+    await expect(fitOrCount('local', need, loaded, counting(2000).count, signal, once)).rejects.toThrow('more than the server\'s loaded window (2048)')
   })
 
   it('refuses as the byte bound when no count is stated', async () => {
     const need = needOf(textOf(6000), output, budget)
-    await expect(fitOrCount('local', need, budget, undefined, signal)).rejects.toThrow(/^local: may need \d+ tokens, more than contextTokens \(4096\): \d+ for its text at one token per byte, 512 for the chat template and 256 for the reply$/)
+    await expect(fitOrCount('local', need, budget, undefined, signal, once)).rejects.toThrow(/^local: may need \d+ tokens, more than contextTokens \(4096\): \d+ for its text at one token per byte, 512 for the chat template and 256 for the reply$/)
   })
 
   it('refuses as too-large when the count fails, and rethrows an abort as it is', async () => {
     const server = await serve({ error: 'busy' }, 500)
     const need = needOf(textOf(6000), output, budget)
     const failing = async (): Promise<number> => serverCount('llamacpp', accessOf(`${server.url}/v1`), chatBody, signal)
-    const refused: unknown = await fitOrCount('local', need, budget, failing, signal).catch((caught: unknown) => caught)
+    const refused: unknown = await fitOrCount('local', need, budget, failing, signal, once).catch((caught: unknown) => caught)
     expect(refused).toMatchObject({ kind: 'too-large' })
     expect((refused as Error).message).toMatch(/; the server's count failed \(http 500\)$/)
     expect((refused as Error).message).not.toContain('busy')
     expect(server.seen).toHaveLength(1)
 
-    const lost = await fitOrCount('local', need, budget, async () => Promise.reject(new ProviderError({ providerId: 'local', kind: 'network', message: 'lost' })), signal).catch((caught: unknown) => caught)
+    const lost = await fitOrCount('local', need, budget, async () => Promise.reject(new ProviderError({ providerId: 'local', kind: 'network', message: 'lost' })), signal, once).catch((caught: unknown) => caught)
     expect((lost as Error).message).toMatch(/; the server's count failed \(network\)$/)
-    const odd = await fitOrCount('local', need, budget, async () => Promise.reject(new TypeError('odd')), signal).catch((caught: unknown) => caught)
+    const odd = await fitOrCount('local', need, budget, async () => Promise.reject(new TypeError('odd')), signal, once).catch((caught: unknown) => caught)
     expect((odd as Error).message).toMatch(/; the server's count failed \(unreadable\)$/)
 
     const abort = new AbortController()
@@ -377,14 +380,172 @@ describe('fitOrCount', () => {
     const stopped = await fitOrCount('local', need, budget, async () => {
       abort.abort()
       throw aborted
-    }, abort.signal).catch((caught: unknown) => caught)
+    }, abort.signal, once).catch((caught: unknown) => caught)
     expect(stopped).toBe(aborted)
     const own = new ProviderError({ providerId: 'local', kind: 'aborted', message: 'local: aborted' })
-    await expect(fitOrCount('local', need, budget, async () => Promise.reject(own), undefined)).rejects.toBe(own)
+    await expect(fitOrCount('local', need, budget, async () => Promise.reject(own), undefined, once)).rejects.toBe(own)
     const quiet = new AbortController()
     quiet.abort()
     const unrelated = new TypeError('stopped')
-    await expect(fitOrCount('local', need, budget, async () => Promise.reject(unrelated), quiet.signal)).rejects.toBe(unrelated)
+    await expect(fitOrCount('local', need, budget, async () => Promise.reject(unrelated), quiet.signal, once)).rejects.toBe(unrelated)
+  })
+
+  describe('on a count that fails', () => {
+    const need = needOf(textOf(6000), output, budget)
+    const failureOf = (status: number, more: Partial<ConstructorParameters<typeof ProviderError>[0]> = {}): ProviderError => new ProviderError({
+      providerId: 'local',
+      kind: 'http',
+      status,
+      message: `local: http ${status}`,
+      ...more,
+    })
+    const networkFailure = (): ProviderError => new ProviderError({ providerId: 'local', kind: 'network', message: 'lost' })
+
+    /** A count that answers or fails as `answers` say, one per ask, the last one for every ask after, and records its asks. */
+    function scripted(...answers: Array<number | Error>): { count: () => Promise<number>, calls: () => number } {
+      let calls = 0
+      return {
+        count: async () => {
+          const answer = answers[Math.min(calls, answers.length - 1)]
+          calls++
+          return answer instanceof Error
+            ? Promise.reject(answer)
+            : answer
+        },
+        calls: () => calls,
+      }
+    }
+
+    /** Lets the code under test run to its next wait. */
+    async function untilWaiting(): Promise<void> {
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+
+    it('asks a count again after a 503, and sends the request on its count when the second answers', async () => {
+      const clock = fakeClock()
+      const counter = scripted(failureOf(503), 1500)
+      await expect(settle(clock, fitOrCount('local', need, budget, counter.count, signal, { retries: 2, clock }))).resolves.toBe(true)
+      expect(counter.calls()).toBe(2)
+      expect(clock.armed).toEqual([250])
+      expect(clock.now()).toBe(250)
+    })
+
+    it('asks a count again after a dropped connection', async () => {
+      const clock = fakeClock()
+      const counter = scripted(networkFailure(), 1500)
+      await expect(settle(clock, fitOrCount('local', need, budget, counter.count, signal, { retries: 2, clock }))).resolves.toBe(true)
+      expect(counter.calls()).toBe(2)
+    })
+
+    it('asks a count again with no signal, whose wait is then one that never aborts', async () => {
+      const clock = fakeClock()
+      const counter = scripted(failureOf(429), 1500)
+      await expect(settle(clock, fitOrCount('local', need, budget, counter.count, undefined, { retries: 1, clock }))).resolves.toBe(true)
+      expect(counter.calls()).toBe(2)
+    })
+
+    it.each([400, 401, 404])('falls back to the byte bound at once after an http %i', async (status) => {
+      const clock = fakeClock()
+      const counter = scripted(failureOf(status), 1500)
+      const refused: unknown = await settle(clock, fitOrCount('local', need, budget, counter.count, signal, { retries: 2, clock }).catch((caught: unknown) => caught))
+      expect(refused).toMatchObject({ kind: 'too-large' })
+      expect((refused as Error).message).toMatch(new RegExp(`; the server's count failed \\(http ${status}\\)$`))
+      expect(counter.calls()).toBe(1)
+      expect(clock.armed).toEqual([])
+    })
+
+    it.each([
+      [
+        'a failure that says it is not to be retried',
+        failureOf(503, { retryable: false }),
+      ],
+      [
+        'an answer that is no whole number',
+        new ProviderError({ providerId: 'local', kind: 'invalid-response', message: 'local: bad' }),
+      ],
+      [
+        'a value that is no ProviderError',
+        new TypeError('odd'),
+      ],
+    ])('falls back to the byte bound at once after %s', async (_name, failure) => {
+      const clock = fakeClock()
+      const counter = scripted(failure, 1500)
+      await expect(settle(clock, fitOrCount('local', need, budget, counter.count, signal, { retries: 2, clock }).catch((caught: unknown) => caught))).resolves.toMatchObject({ kind: 'too-large' })
+      expect(counter.calls()).toBe(1)
+      expect(clock.armed).toEqual([])
+    })
+
+    it('falls back to the byte bound after retries + 1 failed counts, naming the last failure', async () => {
+      const clock = fakeClock()
+      const counter = scripted(networkFailure(), failureOf(502), failureOf(503), 1500)
+      const refused: unknown = await settle(clock, fitOrCount('local', need, budget, counter.count, signal, { retries: 2, clock }).catch((caught: unknown) => caught))
+      expect(refused).toMatchObject({ kind: 'too-large' })
+      expect((refused as Error).message).toMatch(/; the server's count failed \(http 503\)$/)
+      expect(counter.calls()).toBe(3)
+      expect(clock.armed).toEqual([250, 500])
+    })
+
+    it('waits a count\'s Retry-After, and asks no more past 60 s', async () => {
+      const clock = fakeClock()
+      const counter = scripted(failureOf(429, { retryAfterMs: 2000 }), 1500)
+      await expect(settle(clock, fitOrCount('local', need, budget, counter.count, signal, { retries: 2, clock }))).resolves.toBe(true)
+      expect(clock.now()).toBeGreaterThanOrEqual(2000)
+      expect(clock.now()).toBeLessThanOrEqual(3000)
+
+      const patient = fakeClock()
+      const tooLong = scripted(failureOf(429, { retryAfterMs: 61_000 }), 1500)
+      const refused: unknown = await settle(patient, fitOrCount('local', need, budget, tooLong.count, signal, { retries: 2, clock: patient }).catch((caught: unknown) => caught))
+      expect(refused).toMatchObject({ kind: 'too-large' })
+      expect((refused as Error).message).toMatch(/; the server's count failed \(http 429\)$/)
+      expect(tooLong.calls()).toBe(1)
+      expect(patient.armed).toEqual([])
+    })
+
+    it('rethrows the abort that ends a count\'s wait, never a refusal', async () => {
+      const clock = fakeClock()
+      const stop = new AbortController()
+      const counter = scripted(failureOf(503), 1500)
+      const running = fitOrCount('local', need, budget, counter.count, stop.signal, { retries: 2, clock }).catch((caught: unknown) => caught)
+      await untilWaiting()
+      expect(clock.pending()).toBe(1)
+      const reason = new Error('the review stopped')
+      stop.abort(reason)
+      const ended = await running
+      expect(ended).toBe(reason)
+      expect(ended).not.toMatchObject({ kind: 'too-large' })
+      expect(counter.calls()).toBe(1)
+      expect(clock.pending()).toBe(0)
+    })
+
+    it('asks no count again when the abort comes as the wait ends', async () => {
+      const clock = fakeClock()
+      const stop = new AbortController()
+      const counter = scripted(failureOf(503), 1500)
+      const running = fitOrCount('local', need, budget, counter.count, stop.signal, { retries: 2, clock }).catch((caught: unknown) => caught)
+      await untilWaiting()
+      const reason = new Error('the review stopped')
+      expect(clock.fireNext()).toBe(true)
+      stop.abort(reason)
+      await expect(running).resolves.toBe(reason)
+      expect(counter.calls()).toBe(1)
+    })
+
+    it('asks no count again once the signal is aborted, whatever the failure said', async () => {
+      const clock = fakeClock()
+      const stop = new AbortController()
+      const lost = networkFailure()
+      const counter = {
+        calls: 0,
+        count: async (): Promise<number> => {
+          counter.calls++
+          stop.abort()
+          throw lost
+        },
+      }
+      await expect(fitOrCount('local', need, budget, counter.count, stop.signal, { retries: 2, clock })).rejects.toBe(lost)
+      expect(counter.calls).toBe(1)
+      expect(clock.armed).toEqual([])
+    })
   })
 
   it('asks no count past four times the window', async () => {
@@ -393,11 +554,11 @@ describe('fitOrCount', () => {
     expect(COUNT_FACTOR).toBe(4)
     const over = needOf(textOf(17_000), output, budget)
     expect(over.need).toBeGreaterThan(COUNT_FACTOR * window)
-    await expect(fitOrCount('local', over, budget, count, signal)).rejects.toThrow('may need')
+    await expect(fitOrCount('local', over, budget, count, signal, once)).rejects.toThrow('may need')
     expect(server.seen).toHaveLength(0)
     const within = needOf(textOf(12_000), output, budget)
     expect(within.need).toBeLessThanOrEqual(COUNT_FACTOR * window)
-    await expect(fitOrCount('local', within, budget, count, signal)).resolves.toBe(true)
+    await expect(fitOrCount('local', within, budget, count, signal, once)).resolves.toBe(true)
     expect(server.seen).toHaveLength(1)
   })
 })
