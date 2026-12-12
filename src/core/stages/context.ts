@@ -521,8 +521,9 @@ export function elapsed(started: number): number {
  * backoff of the retries that send made, and sends its request again, as it is, the adaptations answering it again from the
  * settings it went with. The attempt reserves its worst case as every attempt does, so a cap with no room for it ends the
  * call with the cap's `LimitError`; a review whose stop has fired sends none, and the call ends with the stop's reason,
- * while a provider found down since gets none, and the call ends with its bad reply. A second bad reply ends the call as it
- * would have. The call is told to the health once, after its last send, and its `call` event counts both sends.
+ * and a provider found down since gets none, and the call ends with its `ProviderDownError`, counted nowhere, as a re-send's
+ * does, the stop first when both hold. A second bad reply ends the call as it would have. The call is told to the health
+ * once, after its last send, and its `call` event counts both sends.
  *
  * The stage's `check`, when it passes one, reads the reply once the call is over as a call that answered: after
  * its usage is settled and the down rule has seen the reply, and before the call's `call` event, which is sent as `ok`
@@ -860,11 +861,17 @@ export async function callProvider(ctx: RunContext, requester: Requester, target
       }
     }
     /**
+     * Whether the send that drew `outcome` may be sent once more, as the call stands: its outcome is a bad reply
+     * (`badReplyOf`), none has been sent, and that send's retries are not spent.
+     */
+    const mayResend = (origin: { readonly retried: number }, outcome: { readonly failure: unknown } | { readonly unread: unknown }): boolean => !sentOnceMore && origin.retried < target.retries && badReplyOf(requester.role, outcome) !== undefined
+    /**
      * The call's one more send of a bad reply, `sent` as `reading` read it: the send that drew it is sent again, as it went (a
      * lowering whose probe was refused is not in it), as the next retry of that send. Its result, with the adaptations'
      * re-sends that follow, or undefined when the call sends none. It sends none when the result is no bad reply
-     * (`badReplyOf`), when one has been sent, when that send's retries are spent or it made no attempt, or when
-     * the provider was found down since. A review whose stop has fired is sent none either, and the result is the stop's reason.
+     * (`badReplyOf`), when one has been sent, or when that send's retries are spent or it made no attempt. Past those it
+     * ends the call itself, with the stop's reason when the review's stop has fired, else with the provider's
+     * `ProviderDownError` when it was found down since, as the adaptations' re-send ends one, and the stop comes first.
      */
     const sendOnceMore = async (sent: Sent, reading: Reading): Promise<Sent | undefined> => {
       const call = number
@@ -874,13 +881,15 @@ export async function callProvider(ctx: RunContext, requester: Requester, target
         : reading.unread === undefined
           ? undefined
           : { unread: reading.unread.error }
-      if (call === undefined || origin === undefined || outcome === undefined || sentOnceMore || !(origin.retried < target.retries) || badReplyOf(requester.role, outcome) === undefined || ctx.health.refused(target.provider) !== undefined) return undefined
+      if (call === undefined || origin === undefined || outcome === undefined || !mayResend(origin, outcome)) return undefined
       // The unread reply's usage joins the call's before the next reply replaces it.
       if ('unread' in outcome) {
         usage = addUsage(usage, replied)
         replied = undefined
       }
       if (ctx.stop.aborted) return { failure: ctx.stop.reason }
+      const refused = ctx.health.refused(target.provider)
+      if (refused !== undefined) return { failure: refused }
       sentOnceMore = true
       const wait = backoffMs(origin.retried, ctx.clock.random)
       ctx.emit({
