@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import { ConfigError } from '../core/errors.ts'
 import type { ConfigIssue } from '../core/errors.ts'
 import type { CompletionResponse, Provider } from '../core/ports.ts'
+import { MAX_PROFILE_ID } from '../core/profile.ts'
 import { configCodeSchema, configFileSchema, configInputSchema, configIssues, configJsonSchema, nameSnapshot, parseConfig, statedFacts, unknownName } from './schema.ts'
 import type { QuorumConfigFile } from './schema.ts'
 
@@ -1399,6 +1400,34 @@ describe('configFileSchema', () => {
     ])
   })
 
+  it('refuses a profile id and a lens id of 4097 characters by their length, and never repeats either', () => {
+    const id = 'a'.repeat(MAX_PROFILE_ID)
+    expect(issuesOf({
+      profiles: {
+        [id]: {
+          lenses: [
+            { id, question: 'Is it sound?' },
+          ],
+        },
+      },
+    })).toEqual([])
+    const long = `${id}a`
+    expect(issuesOf({
+      profiles: {
+        [long]: {},
+      },
+    })).toEqual([
+      at('profiles.*', 'is a key that must be at most 4096 characters, got 4097'),
+    ])
+    expect(issuesOf(profile({
+      lenses: [
+        { id: long, question: 'Is it sound?' },
+      ],
+    }))).toEqual([
+      at('profiles.team.lenses.0.id', 'must be at most 4096 characters, got 4097'),
+    ])
+  })
+
   it.each<[string, unknown]>([
     ['unanimous', 'unanimous'],
     ['majority', 'majority'],
@@ -2417,9 +2446,10 @@ describe('configJsonSchema', () => {
     expect(node('properties', 'profiles', 'additionalProperties', 'additionalProperties')).toBe(false)
   })
 
-  it('holds the names of providers and the ids of profiles to the name pattern', () => {
+  it('holds the names of providers and the ids of profiles and lenses to the name pattern, and an id to 4096 characters', () => {
     expect(node('properties', 'providers', 'propertyNames')).toEqual({ type: 'string', pattern: '^[a-z][a-z0-9_-]*$' })
-    expect(node('properties', 'profiles', 'propertyNames')).toEqual({ type: 'string', pattern: '^[a-z][a-z0-9_-]*$' })
+    expect(node('properties', 'profiles', 'propertyNames')).toEqual({ type: 'string', maxLength: 4096, pattern: '^[a-z][a-z0-9_-]*$' })
+    expect(node('properties', 'profiles', 'additionalProperties', 'properties', 'lenses', 'items', 'properties', 'id')).toMatchObject({ type: 'string', maxLength: 4096, pattern: '^[a-z][a-z0-9_-]*$' })
   })
 
   it('describes every field, for an editor to show, and offers no key field', () => {

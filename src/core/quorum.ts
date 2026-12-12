@@ -34,7 +34,7 @@ import { reviewKindOf } from './related.ts'
 import { MAX_SERVED, settingsSchema } from './result-schema.ts'
 import { adaptsProblem, MAX_STATED_TIMEOUT_MS, retriesProblem, slotsProblem, streamsProblem, thinkingProblem, timeoutProblem, tokensProblem } from './ports.ts'
 import type { Discovery, EventSink, ProfilePorts, Provider, QuorumPorts, ReplyStore } from './ports.ts'
-import { failOnOf, MAX_PROFILES, positiveIntegerProblem, profileIssues, profileWarnings, thresholdsFor } from './profile.ts'
+import { failOnOf, MAX_PROFILE_ID, MAX_PROFILES, positiveIntegerProblem, profileIssues, profileWarnings, thresholdsFor } from './profile.ts'
 import { doNotReportInstructions, renderTemplate } from './prompts.ts'
 import { ownData } from './facts.ts'
 import { addUsage, asksNothing, elapsed, stage, targetOf, withSent } from './stages/context.ts'
@@ -1633,7 +1633,8 @@ function profileListIssues(profiles: readonly unknown[]): { issues: ConfigIssue[
       : undefined
     if (id === undefined) return
     const repeated = named.has(id)
-    if (repeated) issues.push({ path: `profiles.${index}.id`, message: `repeats the profile id ${JSON.stringify(id)}` })
+    // An id over the bound is refused by its length alone, and a refusal never repeats it.
+    if (repeated && id.length <= MAX_PROFILE_ID) issues.push({ path: `profiles.${index}.id`, message: `repeats the profile id ${JSON.stringify(id)}` })
     named.add(id)
     if (problems.length === 0 && !repeated) checked.push(profile as Profile)
   })
