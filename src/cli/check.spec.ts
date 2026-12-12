@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHECK_LIST_TEXT, CHECK_OK_TEXT, CHECK_SYSTEM, checkProvider } from '../core/check.ts'
-import type { ProviderCheck } from '../core/check.ts'
-import { OLLAMA_OPENAI_WORDS } from '../core/servers.ts'
+import { providerCheck } from '../testing/check.ts'
 import { harness } from '../testing/cli.ts'
+import { fakeClock } from '../testing/clock.ts'
 import { fakeServer } from '../testing/server.ts'
-import { CHECK_USAGE, checkFragment, checkLines } from './check.ts'
+import { CHECK_USAGE, checkFragment } from './check.ts'
 import { EXIT, runCli } from './main.ts'
 
 /** What a fake llama.cpp server does: the window it loaded, its slots, and whether it refuses the JSON mode of a request. */
@@ -109,6 +109,61 @@ async function llama(behaviour: Llama = {}): Promise<Running> {
   }
 }
 
+/** What a fake Ollama server does: the trained context its `/api/show` reports. */
+interface OllamaServer {
+  readonly trained: number
+}
+
+/** A server on 127.0.0.1 that imitates Ollama's native API: `/api/show` and `/api/chat`. */
+async function ollama(behaviour: OllamaServer): Promise<Running> {
+  const chats: Array<Record<string, any>> = []
+  const server = await fakeServer(async (request, response) => {
+    const path = (request.url ?? '').split('?')[0]
+    const body = await bodyOf(request)
+    if (path === '/api/show') {
+      json(response, 200, {
+        model_info: { 'general.architecture': 'llama', 'llama.context_length': behaviour.trained },
+      })
+      return
+    }
+    chats.push(body)
+    const limited = body.options?.num_predict === 64
+    json(response, 200, {
+      model: 'local-model',
+      message: {
+        role: 'assistant',
+        content: limited ? '{"items": [1, 2, 3' : '{"ok": true}',
+      },
+      done: true,
+      done_reason: limited ? 'length' : 'stop',
+      prompt_eval_count: 30,
+      eval_count: limited ? 64 : 8,
+    })
+  })
+  closers.push(server.close)
+  return {
+    url: server.url,
+    chats,
+    counted: [],
+    close: server.close,
+  }
+}
+
+/** A config of the Ollama providers `local` and `research` on the server at `url`, with `local` as the voter, written to a directory of its own. */
+function ollamaConfigFor(url: string, contextTokens: number): { cwd: string, path: string } {
+  const cwd = directory()
+  const provider = `{preset: ollama, baseUrl: "${url}", model: local-model, contextTokens: ${contextTokens}, stream: false, retries: 0}`
+  const path = join(cwd, 'quorum.yaml')
+  writeFileSync(path, [
+    'providers:',
+    `  local: ${provider}`,
+    `  research: ${provider}`,
+    'roles: {research: research, voter: local}',
+    '',
+  ].join('\n'))
+  return { cwd, path }
+}
+
 /** A directory of its own. */
 function directory(): string {
   const path = mkdtempSync(join(tmpdir(), 'quorum-check-'))
@@ -136,6 +191,7 @@ async function check(argv: string[], cwd: string, env: Record<string, string> = 
     argv: ['check', ...argv],
     cwd,
     env,
+    clock: fakeClock(),
   })
   const code = await runCli(io)
   return {
@@ -160,7 +216,7 @@ describe('quorum check', () => {
       `${id}: the server loaded a window of 32768 tokens, and contextTokens 32768 fits it`,
       `${id}: the server serves 4 calls at once`,
       expect.stringMatching(new RegExp(`^${id}: the server counts 41 tokens for a request the byte bound puts at \\d+ or less$`)),
-      `${id}: passed`,
+      `${id}: passed (0.0s)`,
     ]
     expect(stderr.split('\n')).toEqual([
       'checking 2 provider(s): research, local',
@@ -171,6 +227,29 @@ describe('quorum check', () => {
     ])
     expect(server.chats).toHaveLength(4)
     expect(server.counted).toHaveLength(2)
+  })
+
+  it('words an Ollama server\'s trained context as the model\'s own, never as a loaded window, and ends with how long the check took', async () => {
+    const low = await ollama({ trained: 8192 })
+    const small = ollamaConfigFor(low.url, 32768)
+    const below = await check(['-c', small.path, '-p', 'security'], small.cwd)
+    expect(below.code).toBe(EXIT.runtime)
+    expect(below.stderr).toContain('local: the model\'s trained context is 8192 tokens, less than contextTokens 32768: set contextTokens: 8192\n')
+    expect(below.stderr).toContain('local: did not pass (0.0s)\n')
+    expect(below.stderr).not.toContain('the server loaded a window')
+    expect(below.stdout).toContain('    contextTokens: 8192\n')
+
+    const high = await ollama({ trained: 131072 })
+    const large = ollamaConfigFor(high.url, 32768)
+    const fits = await check(['-c', large.path, '-p', 'security'], large.cwd)
+    expect(fits.code).toBe(EXIT.ok)
+    expect(fits.stderr).toContain('local: JSON mode works\n')
+    expect(fits.stderr).toContain('local: the model\'s trained context is 131072 tokens, and contextTokens 32768 fits it, sent as num_ctx\n')
+    expect(fits.stderr).toContain('local: passed (0.0s)\n')
+    expect(fits.stdout).toBe('')
+    expect(high.chats.length).toBeGreaterThan(0)
+    // The line says the window is sent as `num_ctx`: every chat request of the check carries the stated one.
+    expect(high.chats.map(chat => chat.options?.num_ctx)).toEqual(high.chats.map(() => 32768))
   })
 
   it('checks the providers of the profile --profile selects, and refuses a profile that does not exist', async () => {
@@ -202,7 +281,7 @@ describe('quorum check', () => {
     ].join('\n'))
     expect(stderr).toContain('local: JSON mode failed, prompt mode works: set structuredOutput: prompt\n')
     expect(stderr).toContain('local: the server loaded a window of 8192 tokens, less than contextTokens 32768: set contextTokens: 8192\n')
-    expect(stderr).toContain('local: did not pass\n')
+    expect(stderr).toContain('local: did not pass (0.0s)\n')
     expect(stderr.endsWith('checked 2 provider(s): 0 passed, 2 did not\n')).toBe(true)
   })
 
@@ -224,7 +303,7 @@ describe('quorum check', () => {
     expect(lines[0]).toMatch(/^warning: .*sends the key over plain http to a host other than this machine$/)
     expect(lines[1]).toBe('checking 1 provider(s): api')
     expect(lines).toContain('api: not reached (network): check baseUrl, and that the server runs')
-    expect(lines).toContain('api: did not pass')
+    expect(lines).toContain('api: did not pass (0.0s)')
   })
 
   it('writes interrupted and exits 130 when its signal is aborted', async () => {
@@ -291,7 +370,7 @@ describe('quorum check', () => {
     const server = await llama()
     const { cwd, path } = configFor(server.url)
     const hidden = `lo${String.fromCharCode(0x202E)}cal`
-    vi.mocked(checkProvider).mockResolvedValueOnce(report({
+    vi.mocked(checkProvider).mockResolvedValueOnce(providerCheck({
       provider: { id: hidden, model: 'local-model' },
       settings: { contextTokens: 8192 },
       passed: true,
@@ -299,302 +378,25 @@ describe('quorum check', () => {
     const { stderr, stdout } = await check(['-c', path, '-p', 'security'], cwd)
     expect(stderr).not.toContain(String.fromCharCode(0x202E))
     expect(stderr).toContain('lo<U+202E>cal: reached, its key accepted\n')
-    expect(stderr).toContain('lo<U+202E>cal: passed\n')
+    expect(stderr).toContain('lo<U+202E>cal: passed (0.0s)\n')
     expect(stdout).not.toContain(String.fromCharCode(0x202E))
     expect(stdout).toContain('lo<U+202E>cal:')
-  })
-})
-
-/** A report of `local` that held what `over` says, over a plain pass. */
-function report(over: Partial<ProviderCheck> = {}): ProviderCheck {
-  return {
-    provider: { id: 'local', model: 'local-model' },
-    reached: { outcome: 'answered' },
-    window: {},
-    requests: 0,
-    spent: 0,
-    capped: false,
-    settings: {},
-    passed: false,
-    ...over,
-  }
-}
-
-describe('checkLines', () => {
-  it.each<[string, Partial<ProviderCheck>, string]>([
-    ['reached', {}, 'local: reached, its key accepted'],
-    [
-      'unreached',
-      {
-        reached: {
-          outcome: 'unreachable',
-          failure: { kind: 'network' },
-        },
-      },
-      'local: not reached (network): check baseUrl, and that the server runs',
-    ],
-    [
-      'a refused key',
-      {
-        reached: {
-          outcome: 'key-refused',
-          failure: { kind: 'http', status: 401 },
-        },
-      },
-      'local: its key was refused (http 401): check apiKey or its variable',
-    ],
-    [
-      'a timeout',
-      {
-        reached: {
-          outcome: 'failed',
-          failure: { kind: 'timeout' },
-        },
-      },
-      'local: failed (timeout): check that the server runs, or raise timeoutMs',
-    ],
-    [
-      'a failure',
-      {
-        reached: {
-          outcome: 'failed',
-          failure: { kind: 'http', status: 404 },
-        },
-      },
-      'local: failed (http 404): check model and baseUrl',
-    ],
-    [
-      'JSON mode',
-      { json: 'works' },
-      'local: JSON mode works',
-    ],
-    [
-      'prompt mode',
-      { json: 'prompt-works' },
-      'local: JSON mode failed, prompt mode works: set structuredOutput: prompt',
-    ],
-    [
-      'JSON mode failing',
-      { json: 'fails' },
-      'local: JSON mode failed',
-    ],
-    [
-      'an answer in the reply',
-      { answer: 'reply' },
-      'local: answers in its reply',
-    ],
-    [
-      'an answer that thinking moved',
-      { answer: 'reply-with-thinking-lowered', lowered: 'off' },
-      'local: answers only in its reasoning, and in its reply with thinking lowered to off: set thinking: off',
-    ],
-    [
-      'an answer in reasoning',
-      { answer: 'reasoning-only' },
-      'local: answers only in its reasoning',
-    ],
-    [
-      'a limit honoured',
-      {
-        limit: { outcome: 'honoured', outputTokens: 64 },
-      },
-      'local: the reply limit is honoured',
-    ],
-    [
-      'a limit ignored',
-      {
-        limit: { outcome: 'ignored', outputTokens: 210 },
-      },
-      'local: the reply limit is ignored: 210 tokens came back for a limit of 64',
-    ],
-    [
-      'a limit misreported',
-      {
-        limit: { outcome: 'misreported' },
-      },
-      'local: the reply limit is reported wrongly: the reply was cut with no cut-off reported',
-    ],
-    [
-      'a limit unknown',
-      {
-        limit: { outcome: 'unknown' },
-      },
-      'local: the reply limit could not be checked',
-    ],
-    [
-      'a limit request that failed',
-      {
-        limit: {
-          outcome: 'unknown',
-          failure: { kind: 'http', status: 500 },
-        },
-      },
-      'local: the reply limit could not be checked: its request failed (http 500)',
-    ],
-    [
-      'a window below the stated one',
-      {
-        window: {
-          stated: 32768,
-          discovery: { kind: 'read', window: 8192 },
-        },
-      },
-      'local: the server loaded a window of 8192 tokens, less than contextTokens 32768: set contextTokens: 8192',
-    ],
-    [
-      'a window that fits',
-      {
-        window: {
-          stated: 32768,
-          discovery: { kind: 'read', window: 32768 },
-        },
-      },
-      'local: the server loaded a window of 32768 tokens, and contextTokens 32768 fits it',
-    ],
-    [
-      'a window unread',
-      {
-        window: {
-          stated: 32768,
-          discovery: { kind: 'unread', failure: 'http', status: 404 },
-        },
-      },
-      'local: the server\'s loaded window could not be read (http 404): set loadedWindow: off to skip the read',
-    ],
-    [
-      'a window unread by a timeout',
-      {
-        window: {
-          stated: 32768,
-          discovery: { kind: 'unread', failure: 'timeout' },
-        },
-      },
-      'local: the server\'s loaded window could not be read (timeout): set loadedWindow: off to skip the read',
-    ],
-    [
-      'a model not loaded',
-      {
-        window: {
-          stated: 32768,
-          discovery: { kind: 'unread', failure: 'not-loaded' },
-        },
-      },
-      'local: the model is not loaded on the server, so its window could not be read: load it with a window of at least 32768 tokens',
-    ],
-    [
-      'a refused endpoint',
-      {
-        window: {
-          stated: 32768,
-          discovery: { kind: 'refused', reason: 'ollama-openai' },
-        },
-      },
-      `local: ${OLLAMA_OPENAI_WORDS}`,
-    ],
-    [
-      'slots',
-      {
-        window: {
-          stated: 32768,
-          discovery: { kind: 'read', window: 32768, slots: 4 },
-        },
-      },
-      'local: the server serves 4 calls at once',
-    ],
-    [
-      'a count within the bound',
-      {
-        count: { tokens: 41, bound: 160 },
-      },
-      'local: the server counts 41 tokens for a request the byte bound puts at 160 or less',
-    ],
-    [
-      'a count past the bound',
-      {
-        count: { tokens: 200, bound: 160 },
-      },
-      'local: the server counted 200 tokens, more than the byte bound\'s 160',
-    ],
-    [
-      'a count that failed',
-      {
-        count: {
-          failure: { kind: 'http', status: 404 },
-        },
-      },
-      'local: the server\'s count failed (http 404): set tokenCount: bytes, or update the server',
-    ],
-    [
-      'the cap',
-      { capped: true },
-      'local: stopped at the check\'s cap of 20000 tokens',
-    ],
-    [
-      'a pass',
-      { passed: true },
-      'local: passed',
-    ],
-    ['no pass', {}, 'local: did not pass'],
-  ])('words %s', (_name, over, line) => {
-    expect(checkLines(report(over))).toContain(line)
-  })
-
-  it('writes no window line for a read that names no window', () => {
-    const lines = checkLines(report({
-      window: {
-        stated: 32768,
-        discovery: { kind: 'read', slots: 4 },
-      },
-    }))
-    expect(lines).toContain('local: the server serves 4 calls at once')
-    expect(lines.filter(line => line.includes('window'))).toEqual([])
-    const none = checkLines(report({
-      window: {
-        stated: 32768,
-        discovery: { kind: 'read' },
-      },
-    }))
-    expect(none.filter(line => line.includes('window'))).toEqual([])
-  })
-
-  it('writes the lines of a check in the order of its requests', () => {
-    expect(checkLines(report({
-      json: 'prompt-works',
-      answer: 'reply',
-      limit: { outcome: 'honoured', outputTokens: 64 },
-      window: {
-        stated: 32768,
-        discovery: { kind: 'read', window: 8192, slots: 4 },
-      },
-      count: { tokens: 41, bound: 160 },
-      capped: true,
-    }))).toEqual([
-      'local: reached, its key accepted',
-      'local: JSON mode failed, prompt mode works: set structuredOutput: prompt',
-      'local: answers in its reply',
-      'local: the reply limit is honoured',
-      'local: the server loaded a window of 8192 tokens, less than contextTokens 32768: set contextTokens: 8192',
-      'local: the server serves 4 calls at once',
-      'local: the server counts 41 tokens for a request the byte bound puts at 160 or less',
-      'local: stopped at the check\'s cap of 20000 tokens',
-      'local: did not pass',
-    ])
   })
 })
 
 describe('checkFragment', () => {
   it('writes the settings of the providers that have some, and nothing when none does', () => {
     expect(checkFragment([
-      report(),
-      report({
+      providerCheck(),
+      providerCheck({
         provider: { id: 'research', model: 'm' },
       }),
     ])).toBe('')
     expect(checkFragment([
-      report({
+      providerCheck({
         settings: { structuredOutput: 'prompt', contextTokens: 8192 },
       }),
-      report({
+      providerCheck({
         provider: { id: 'research', model: 'm' },
       }),
     ])).toBe('providers:\n  local:\n    structuredOutput: prompt\n    contextTokens: 8192\n')

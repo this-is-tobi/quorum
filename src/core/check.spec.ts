@@ -599,9 +599,274 @@ describe('checkProvider', () => {
       capped: true,
       requests: 0,
       spent: 0,
-      reached: { outcome: 'failed' },
+      reached: { outcome: 'unsent' },
     })
     expect(huge.requests).toHaveLength(0)
+  })
+
+  it('records a check capped before its first request as unsent, with no request', async () => {
+    const huge = fake(() => reply(OK), {
+      worstCase: () => CHECK_CAP_TOKENS + 1,
+    })
+    const check = await checkProvider(huge, {
+      clock: fakeClock(),
+    })
+    expect(huge.requests).toHaveLength(0)
+    expect(check.reached).toEqual({ outcome: 'unsent' })
+    expect(check).toMatchObject({
+      capped: true,
+      requests: 0,
+      spent: 0,
+      passed: false,
+    })
+    expect(check.json).toBeUndefined()
+    expect(check.answer).toBeUndefined()
+    expect(check.limit).toBeUndefined()
+    expect(check.failed).toBeUndefined()
+  })
+
+  it('records the mode as own for a provider quorum cannot move to prompt mode', async () => {
+    const modes = async (stated: Partial<Provider>): Promise<string> => (await checkProvider(fake(() => reply(OK), stated), {
+      clock: fakeClock(),
+    })).mode
+    expect(await modes({})).toBe('own')
+    expect(await modes({ adapts: {} })).toBe('own')
+    expect(await modes({
+      adapts: { thinking: 'low' },
+      thinking: 'default',
+    })).toBe('own')
+    expect(await modes({
+      adapts: { prompt: true },
+    })).toBe('json')
+  })
+
+  it('records which later request failed, and how', async () => {
+    const down = fake(request => request.structuredOutput === 'prompt'
+      ? new ProviderError({
+          providerId: 'local',
+          kind: 'http',
+          status: 503,
+          message: 'down',
+        })
+      : refusedFormat(), {
+      adapts: { prompt: true },
+    })
+    const prompt = await checkProvider(down, {
+      clock: fakeClock(),
+    })
+    expect(down.requests.map(request => request.structuredOutput)).toEqual([undefined, 'prompt'])
+    expect(prompt).toMatchObject({
+      json: 'fails',
+      failed: {
+        request: 'prompt',
+        failure: { kind: 'http', status: 503 },
+      },
+      reached: { outcome: 'answered' },
+      passed: false,
+    })
+
+    const clock = fakeClock()
+    const slow = fake(request => request.thinking === 'low'
+      ? new Promise<CompletionResponse>(() => {})
+      : onlyReasoning(), {
+      thinking: 'default',
+      adapts: { thinking: 'low' },
+      timeoutMs: 20_000,
+    })
+    const thinking = await settle(clock, checkProvider(slow, { clock }))
+    expect(slow.requests.map(request => request.thinking)).toEqual([undefined, 'low'])
+    expect(thinking).toMatchObject({
+      answer: 'reasoning-only',
+      failed: {
+        request: 'thinking',
+        failure: { kind: 'timeout' },
+      },
+      settings: {},
+      passed: false,
+    })
+    expect(thinking.lowered).toBeUndefined()
+
+    const both = fake(() => refusedFormat(), {
+      adapts: { prompt: true },
+    })
+    expect((await checkProvider(both, {
+      clock: fakeClock(),
+    })).failed).toBeUndefined()
+    const answered = await checkProvider(fake(request => isList(request)
+      ? cutAt(64)
+      : reply(OK)), {
+      clock: fakeClock(),
+    })
+    expect(answered.failed).toBeUndefined()
+  })
+
+  it('records a later request that failed as its kind and status, never as the text of the error', async () => {
+    const marker = 'SERVER-CANARY'
+    const prompted = fake(request => request.structuredOutput === 'prompt'
+      ? new ProviderError({
+          providerId: 'local',
+          kind: 'http',
+          status: 503,
+          message: `HTTP 503: ${marker}`,
+        })
+      : refusedFormat(), {
+      adapts: { prompt: true },
+    })
+    const prompt = await checkProvider(prompted, {
+      clock: fakeClock(),
+    })
+    expect(prompt.failed).toEqual({
+      request: 'prompt',
+      failure: { kind: 'http', status: 503 },
+    })
+    expect(JSON.stringify(prompt)).not.toContain(marker)
+
+    const lowered = fake(request => request.thinking === 'low'
+      ? new ProviderError({
+          providerId: 'local',
+          kind: 'http',
+          status: 500,
+          message: `HTTP 500: ${marker}`,
+        })
+      : onlyReasoning(), {
+      thinking: 'default',
+      adapts: { thinking: 'low' },
+    })
+    const thinking = await checkProvider(lowered, {
+      clock: fakeClock(),
+    })
+    expect(thinking.failed).toEqual({
+      request: 'thinking',
+      failure: { kind: 'http', status: 500 },
+    })
+    expect(JSON.stringify(thinking)).not.toContain(marker)
+  })
+
+  it('reads a plain Error thrown by complete as invalid-response', async () => {
+    const local = fake(() => new Error('boom'))
+    const check = await checkProvider(local, {
+      clock: fakeClock(),
+    })
+    expect(local.requests).toHaveLength(1)
+    expect(check).toMatchObject({
+      reached: {
+        outcome: 'failed',
+        failure: { kind: 'invalid-response' },
+      },
+      requests: 1,
+      passed: false,
+    })
+    expect(JSON.stringify(check)).not.toContain('boom')
+
+    const later = fake(request => isList(request)
+      ? new Error('boom')
+      : reply(OK))
+    expect((await checkProvider(later, {
+      clock: fakeClock(),
+    })).limit).toEqual({
+      outcome: 'unknown',
+      failure: { kind: 'invalid-response' },
+    })
+  })
+
+  it('records a count that timed out', async () => {
+    const clock = fakeClock()
+    const local = fake(request => isList(request)
+      ? cutAt(64)
+      : reply(OK), {
+      counts: () => new Promise<number>(() => {}),
+    })
+    const check = await settle(clock, checkProvider(local, { clock }))
+    expect(check.count).toEqual({
+      failure: { kind: 'timeout' },
+    })
+    expect(clock.armed.at(-1)).toBe(READ_TIMEOUT_MS)
+    expect(check).toMatchObject({ requests: 2, passed: false })
+  })
+
+  it('asks its count after a format refusal', async () => {
+    const seen: CompletionRequest[] = []
+    const refusing = fake(() => refusedFormat(), {
+      worstCase: (request: CompletionRequest) => 1000 + (request.replyTokens ?? 0),
+      counts: (request) => {
+        seen.push(request)
+        return Promise.resolve(900)
+      },
+    })
+    const check = await checkProvider(refusing, {
+      clock: fakeClock(),
+    })
+    expect(refusing.requests).toHaveLength(1)
+    expect(seen).toHaveLength(1)
+    expect(check.json).toBe('fails')
+    expect(check.count).toEqual({ tokens: 900, bound: 1000 })
+    expect(check.passed).toBe(false)
+  })
+
+  it('sends the thinking-lowered request at the level the provider lowers to, within the cap', async () => {
+    const lowering = (cost: number): Fake => fake(request => request.thinking === 'off'
+      ? (isList(request)
+          ? cutAt(64)
+          : reply(OK))
+      : onlyReasoning(), {
+      thinking: 'default',
+      adapts: { thinking: 'off' },
+      worstCase: () => cost,
+    })
+    const fits = lowering(9000)
+    const lowered = await checkProvider(fits, {
+      clock: fakeClock(),
+    })
+    expect(fits.requests.map(request => request.thinking)).toEqual([undefined, 'off'])
+    expect(lowered).toMatchObject({
+      answer: 'reply-with-thinking-lowered',
+      lowered: 'off',
+      settings: { thinking: 'off' },
+      requests: 2,
+      spent: 18_000,
+      capped: true,
+    })
+    expect(lowered.limit).toBeUndefined()
+
+    const over = lowering(11_000)
+    const held = await checkProvider(over, {
+      clock: fakeClock(),
+    })
+    expect(over.requests).toHaveLength(1)
+    expect(held).toMatchObject({
+      answer: 'reasoning-only',
+      requests: 1,
+      spent: 11_000,
+      capped: true,
+      settings: {},
+      passed: false,
+    })
+    expect(held.lowered).toBeUndefined()
+    expect(held.failed).toBeUndefined()
+  })
+
+  it('records how long the check took on its clock', async () => {
+    const clock = fakeClock()
+    const hung = fake(() => new Promise<CompletionResponse>(() => {}), {
+      timeoutMs: 20_000,
+    })
+    const slow = await settle(clock, checkProvider(hung, { clock }))
+    expect(slow.durationMs).toBe(20_000)
+
+    const quick = await checkProvider(fake(request => isList(request)
+      ? cutAt(64)
+      : reply(OK)), {
+      clock: fakeClock(),
+    })
+    expect(quick.durationMs).toBe(0)
+
+    const reading = fakeClock()
+    const silent = fake(request => isList(request)
+      ? cutAt(64)
+      : reply(OK), {
+      discover: () => new Promise(() => {}),
+    })
+    expect((await settle(reading, checkProvider(silent, { clock: reading }))).durationMs).toBe(READ_TIMEOUT_MS)
   })
 
   it('never puts model text in its report', async () => {

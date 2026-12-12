@@ -16,7 +16,7 @@ import type { CompletionRequest, CompletionResponse, Discovery, Provider, Stored
 import { researchRequest } from '../prompts.ts'
 import type { QuorumEvent } from '../types.ts'
 import { providerFailure } from '../facts.ts'
-import { callProvider, reservationOf, roomOf, targetOf } from './context.ts'
+import { callProvider, reservationOf, roomOf, statedWorstCase, targetOf } from './context.ts'
 import type { Checked, Requester, RunContext, Target } from './context.ts'
 
 /**
@@ -1446,6 +1446,24 @@ describe('the worst case of a call', () => {
       ...stating,
       worstCase: () => Number.MAX_SAFE_INTEGER,
     }, request)).toBe(Number.MAX_SAFE_INTEGER)
+  })
+
+  it('states the worst case only when it is a safe integer of at least 1, which reservationOf and the check share', () => {
+    const stating = (worstCase: Target['worstCase']): Target => ({
+      ...target(complete),
+      worstCase,
+    })
+    expect(statedWorstCase(stating(() => 60), request)).toBe(60)
+    expect(statedWorstCase(stating(() => 1), request)).toBe(1)
+    expect(statedWorstCase(stating(undefined), request)).toBeUndefined()
+    expect(statedWorstCase(stating(() => 0), request)).toBeUndefined()
+    expect(statedWorstCase(stating(() => -5), request)).toBeUndefined()
+    expect(statedWorstCase(stating(() => 1.5), request)).toBeUndefined()
+    expect(statedWorstCase(stating(() => '60'), request)).toBeUndefined()
+    expect(statedWorstCase(stating(() => Promise.resolve(60)), request)).toBeUndefined()
+    expect(statedWorstCase(stating(() => {
+      throw new Error('no worst case')
+    }), request)).toBeUndefined()
   })
 })
 
