@@ -321,6 +321,7 @@
       "type": "object",
       "propertyNames": {
         "type": "string",
+        "maxLength": 4096,
         "pattern": "^[a-z][a-z0-9_-]*$"
       },
       "additionalProperties": {
@@ -596,6 +597,7 @@
               "properties": {
                 "id": {
                   "type": "string",
+                  "maxLength": 4096,
                   "pattern": "^[a-z][a-z0-9_-]*$",
                   "description": "Names the lens"
                 },

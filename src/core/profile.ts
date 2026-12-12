@@ -125,6 +125,11 @@ function isValidId(id: unknown): id is string {
   return typeof id === 'string' && id.length <= MAX_PROFILE_ID && PROFILE_ID_PATTERN.test(id)
 }
 
+/** The refusal of an id of `length` characters, over `MAX_PROFILE_ID`: its length alone, so the refusal never repeats the id. */
+export function idLengthProblem(length: number): string {
+  return `must be at most ${MAX_PROFILE_ID} characters, got ${length}`
+}
+
 /**
  * `unknown` on purpose: an untyped caller can hand over a missing id, and `RegExp.test` would read it as the text "undefined".
  * An id over `MAX_PROFILE_ID` is refused by its length alone, so the refusal never repeats it.
@@ -132,7 +137,7 @@ function isValidId(id: unknown): id is string {
 function idProblem(id: unknown): string | undefined {
   if (isValidId(id)) return undefined
   return typeof id === 'string' && id.length > MAX_PROFILE_ID
-    ? `must be at most ${MAX_PROFILE_ID} characters, got ${id.length}`
+    ? idLengthProblem(id.length)
     : `must match ${PROFILE_ID_PATTERN.source}, got ${JSON.stringify(id)}`
 }
 

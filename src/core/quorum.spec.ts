@@ -13,6 +13,7 @@ import type { StreamPlan } from '../testing/streams.ts'
 import { ConfigError, ProviderDownError, ProviderError } from './errors.ts'
 import { outcome } from './outcome.ts'
 import { parseResearchReply, readEntries } from './output.ts'
+import { MAX_PROFILE_ID } from './profile.ts'
 import type { CompletionRequest, CompletionResponse, Discovery, Provider, QuorumPorts, ReplyStore, StoredCall } from './ports.ts'
 import { FINDING_FIELDS, FINDING_FIELDS_WITH_RULE, researchRequest, voteRequest } from './prompts.ts'
 import { createQuorum, createQuorumWith } from './quorum.ts'
@@ -292,6 +293,21 @@ describe('createQuorum', () => {
     }, portsFor(securityProfile, model)))).toEqual([
       'profiles.1.id: repeats the profile id "security"',
     ])
+  })
+
+  it('refuses two profiles sharing an id of 4097 characters by its length, and never repeats the id', () => {
+    const id = 'a'.repeat(MAX_PROFILE_ID + 1)
+    const lines = issuesOf(() => createQuorum({
+      profiles: [
+        { ...securityProfile, id },
+        { ...securityProfile, id },
+      ],
+    }, { profiles: {} }))
+    expect(lines).toEqual([
+      'profiles.0.id: must be at most 4096 characters, got 4097',
+      'profiles.1.id: must be at most 4096 characters, got 4097',
+    ])
+    expect(lines.some(line => line.includes(id))).toBe(false)
   })
 
   it('refuses a concurrency or a findings cap that is not a positive integer', () => {

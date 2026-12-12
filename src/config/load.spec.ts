@@ -999,6 +999,19 @@ describe('loadConfig', () => {
     ])
   })
 
+  it('names the config file first in the refusal of a profile id of 4097 characters', async () => {
+    const long = 'a'.repeat(4097)
+    const name = file('quorum.json', JSON.stringify({
+      providers: {
+        local: { preset: 'ollama', model: 'q', contextTokens: 131072 },
+      },
+      profiles: { [long]: {} },
+    }))
+    await expect(loadConfig({ cwd: dir, env: {}, configPath: name })).rejects.toThrow(new ConfigError([
+      { path: 'quorum.json: profiles.*', message: 'is a key that must be at most 4096 characters, got 4097' },
+    ]))
+  })
+
   it('keeps a variable\'s name on an issue a variable set', async () => {
     const name = file('quorum.yaml', 'providers:\n  local: {preset: ollama, model: q, contextTokens: 131072}\n')
     await expect(loadConfig({
