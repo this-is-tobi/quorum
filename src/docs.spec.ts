@@ -40,9 +40,9 @@ function links(file: string): string[] {
 /** The code points of the sanitizer's hidden class that a line holds, the tab aside, as `U+XXXX` labels. */
 const hiddenIn = (line: string): string[] => hiddenLabels(line.replaceAll('\t', ''))
 
-interface Step { id?: string, name?: string, if?: string, uses?: string, with?: Record<string, unknown>, run?: string, 'continue-on-error'?: boolean }
-interface Job { if?: string, needs?: string, 'timeout-minutes'?: number, permissions: Record<string, string>, outputs?: Record<string, string>, steps: Step[] }
-interface Workflow { on: Record<string, unknown>, permissions: unknown, jobs: Record<string, Job> }
+interface Step { id?: string, name?: string, if?: string, uses?: string, with?: Record<string, unknown>, env?: Record<string, string>, run?: string, 'continue-on-error'?: boolean }
+interface Job { if?: string, needs?: string, concurrency?: { group: string, 'cancel-in-progress': boolean }, 'timeout-minutes'?: number, permissions: Record<string, string>, outputs?: Record<string, string>, steps: Step[] }
+interface Workflow { on: Record<string, unknown>, permissions: unknown, env?: Record<string, string>, jobs: Record<string, Job> }
 
 /** The one YAML block under a page's `## <heading>` section, read as a workflow. */
 function workflowOf(file: string, heading: string): Workflow {
@@ -65,7 +65,8 @@ const mentions = (job: Job, word: string): boolean => JSON.stringify(job).includ
  * That the post job takes the review job's result by the id of its artifact and never by a name: a job that ran before the review job, the scan job of the
  * recipe, can create an artifact of any name, so a download by `quorum-result` could hand the post job a forged result. The review job's upload step has an
  * `id` and the job exports its `artifact-id`, the post job's one download names that output alone, and an empty output skips the download, since an empty
- * `artifact-ids` makes the action download every artifact of the run. No job of the workflow downloads the result's name.
+ * `artifact-ids` makes the action download every artifact of the run. No job of the workflow downloads the result's name, and the download fails on a digest
+ * that is not the one GitHub recorded at the upload (`digest-mismatch: error`), before `quorum post` reads the file.
  */
 function expectResultById(workflow: Workflow): void {
   const { review, post } = workflow.jobs
@@ -82,9 +83,10 @@ function expectResultById(workflow: Workflow): void {
   expect(download.with).toEqual({
     'artifact-ids': '$' + '{{ needs.review.outputs.result-id }}',
     path: '$' + '{{ runner.temp }}',
+    'digest-mismatch': 'error',
   })
   expect(download.if).toBe('$' + '{{ needs.review.outputs.result-id != \'\' }}')
-  expect(post.steps.indexOf(download)).toBeLessThan(post.steps.findIndex(step => step.run?.includes('quorum report') === true))
+  expect(post.steps.indexOf(download)).toBeLessThan(post.steps.findIndex(step => step.run?.includes('quorum post') === true))
   for (const job of Object.values(workflow.jobs)) {
     for (const step of job.steps.filter(each => each.uses?.startsWith('actions/download-artifact@'))) expect(step.with?.name).not.toBe('quorum-result')
   }
@@ -162,10 +164,12 @@ describe('the documentation', () => {
     expect(reviewRun).toMatch(/--output json="\$RUNNER_TEMP\//)
 
     expect(post.needs).toBe('review')
+    expect(post.permissions['pull-requests']).toBe('write')
     expect(post.permissions['security-events']).toBe('write')
     const writes = Object.entries(post.permissions).filter(([, value]) => value === 'write')
-    expect(writes.map(([name]) => name)).toEqual(['security-events'])
-    expect(runs(post).some(run => run.includes('quorum report'))).toBe(true)
+    expect(writes.map(([name]) => name)).toEqual(['pull-requests', 'security-events'])
+    expect(runs(post).some(run => run.includes('quorum post'))).toBe(true)
+    expect(runs(post).some(run => run.includes('quorum report'))).toBe(false)
     const upload = post.steps.find(step => step.uses?.startsWith('github/codeql-action/upload-sarif@'))
     expect(upload?.with?.sha).toBe('$' + '{{ github.event.pull_request.head.sha }}')
     expect(upload?.with?.ref).toBe('refs/pull/$' + '{{ github.event.pull_request.number }}/head')
@@ -173,11 +177,66 @@ describe('the documentation', () => {
 
     expect(mentions(review, 'secrets.')).toBe(true)
     expect(mentions(post, 'secrets.')).toBe(false)
+    expect(mentions(post, '_API_KEY')).toBe(false)
     expect([
       ...runs(review),
       ...runs(post),
     ].filter(run => run.includes('${{'))).toEqual([])
     expectResultById(workflow)
+  })
+
+  it('queues the post jobs of one pull request, so two overlapping runs never look before either has written', () => {
+    for (const [file, heading] of [
+      [
+        join('docs', '20-using', '80-reports.md'),
+        'A GitHub workflow',
+      ],
+      [
+        join('docs', '20-using', '85-scanner-reports.md'),
+        'A workflow with a scan job',
+      ],
+    ]) {
+      const { post } = workflowOf(file, heading).jobs
+      expect(post.concurrency, file).toEqual({
+        group: 'quorum-post-$' + '{{ github.event.pull_request.number }}',
+        'cancel-in-progress': false,
+      })
+    }
+  })
+
+  it('posts no result when the review wrote none, and uploads no SARIF', () => {
+    const { post } = workflowOf(join('docs', '20-using', '80-reports.md'), 'A GitHub workflow').jobs
+    const hasResult = '$' + '{{ needs.review.outputs.result-id != \'\' }}'
+    const posts = post.steps.filter(step => step.run?.includes('quorum post') === true)
+    expect(posts).toHaveLength(1)
+    const [step] = posts
+    const run = step.run ?? ''
+
+    // the token is the job's own, given to the one step that posts, and the id says whether the review wrote a result
+    expect(step.env).toEqual({
+      GITHUB_TOKEN: '$' + '{{ github.token }}',
+      RESULT_ID: '$' + '{{ needs.review.outputs.result-id }}',
+    })
+    expect(post.steps.filter(each => JSON.stringify(each).includes('github.token'))).toEqual([step])
+
+    // no id means no file: the step says so on the pull request and ends there, before it names a file
+    expect(run).toContain('if [ -z "$RESULT_ID" ]; then exec quorum post --no-result; fi\n')
+    expect(run.indexOf('--no-result')).toBeLessThan(run.indexOf('"$RUNNER_TEMP/quorum-result.json"'))
+    expect(run.match(/--no-result/g)).toHaveLength(1)
+
+    // a refused or failed post keeps its exit status, and still hands the job summary and the SARIF on: the outputs are written before the first request
+    expect(step.id).toBe('post')
+    expect(run).toContain('status=0\nquorum post "$RUNNER_TEMP/quorum-result.json"')
+    expect(run).toContain('|| status=$?\n')
+    expect(run).toContain('if [ -f "$RUNNER_TEMP/quorum-summary.md" ]; then cat "$RUNNER_TEMP/quorum-summary.md" >> "$GITHUB_STEP_SUMMARY"; fi\n')
+    expect(run).toContain('if [ -f "$RUNNER_TEMP/quorum.sarif" ]; then echo "sarif=true" >> "$GITHUB_OUTPUT"; fi\n')
+    expect(run.endsWith('exit "$status"\n')).toBe(true)
+
+    // and no result means no SARIF: the upload runs when the step found one, even after a failed post
+    const upload = post.steps.find(each => each.uses?.startsWith('github/codeql-action/upload-sarif@'))
+    expect(post.steps.indexOf(upload as Step)).toBeGreaterThan(post.steps.indexOf(step))
+    expect(upload?.if).toBe('$' + '{{ !cancelled() && steps.post.outputs.sarif == \'true\' }}')
+    expect(post.steps.find(each => each.uses?.startsWith('actions/download-artifact@'))?.if).toBe(hasResult)
   })
 
   it('holds a scan job that runs the pull request\'s code with no secret, and a review job that reads its reports as data', () => {
@@ -261,6 +320,9 @@ describe('the documentation', () => {
     expect(mentions(review, 'secrets.')).toBe(true)
 
     expect(post).toEqual(reference.jobs.post)
+    // both pages name a release, and the same one
+    expect(reference.env?.QUORUM_VERSION).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(workflow.env?.QUORUM_VERSION).toBe(reference.env?.QUORUM_VERSION)
     expectResultById(workflow)
     expectResultById(reference)
     expect([

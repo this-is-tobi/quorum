@@ -358,7 +358,7 @@ The directory holds code from the diff and model text, in the user's cache: [the
 | `json` | The whole result as JSON. The default when stdout is a pipe or a file | A program, a CI job, `jq`: [The JSON result](../95-reference/20-json-result.md) has every field |
 | `brief` | One line of counts and code words | A hook, a log, a status line |
 | `markdown` | The summary a pull request or a job summary shows, always from the public view | A CI job: [Reports for GitHub](./80-reports.md) |
-| `payload` | The JSON document `quorum-action` posts: the commit, the conclusion, the summary and the line comments, always from the public view | The Action: [The Action's payload](../95-reference/50-action-payload.md) |
+| `payload` | The JSON document `quorum post` posts: the commit, the conclusion, the summary and the line comments, always from the public view | A poster such as `quorum post`: [The Action's payload](../95-reference/50-action-payload.md) |
 | `sarif` | SARIF 2.1.0 for GitHub's code scanning: a result for each finding on a file of the diff, always from the public view | A CI job that uploads it: [Reports for GitHub](./80-reports.md#sarif) |
 
 The default follows stdout alone: `text` when stdout is a terminal, `json` when it is a pipe or a file. Stdin plays no part, so a diff piped in does not make the report JSON, and a terminal on stdin does not make it text. A terminal is not always a person: `docker run -t`, and the pseudo-terminal that an IDE task or `script` allocates, make stdout a terminal where a program expected JSON. A script that reads the report names `-f json`, which keeps JSON there. A mistyped format, a second `--format` and `--format` with `--print-config` are usage errors, exit `2`, before any config is read and any model call: no diff is read from stdin for them, and no message holds the value given.
@@ -389,7 +389,7 @@ quorum --local --format brief
 
 **`markdown`** is the summary of the review as GitHub shows it, written from the public view whatever `--view` says, with every text a model or the diff wrote in a code span or a fenced block: [Reports for GitHub](./80-reports.md).
 
-**`payload`** is the document `quorum-action` posts as it is, written from the public view whatever `--view` says: the reviewed commit, the conclusion, the summary and a line comment for each finding on a file of the diff, as `inertJson` writes it: [The Action's payload](../95-reference/50-action-payload.md).
+**`payload`** is the document `quorum post` posts as it is, written from the public view whatever `--view` says: the reviewed commit, the conclusion, the summary and a line comment for each finding on a file of the diff, as `inertJson` writes it: [The Action's payload](../95-reference/50-action-payload.md).
 
 **`sarif`** is SARIF for GitHub's code scanning, written from the public view whatever `--view` says: one run, a result for each kept or unreviewed finding on a file of the diff, at an `error` level exactly when the finding sets exit 1, and a notification for each gap: [Reports for GitHub](./80-reports.md#sarif).
 
