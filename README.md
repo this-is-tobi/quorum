@@ -83,7 +83,7 @@ The report goes to stdout: the text report on a terminal, the JSON result on a p
 - [Lenses and policy](./docs/20-using/50-lenses-and-policy.md) *- The panel's questions, the rules that turn kept votes into a confidence, failed votes, and what a level means*
 - [Prompts](./docs/20-using/60-prompts.md) *- The layout of every request, the templates and their variables, the notices, and what is not configurable*
 - [Benchmarks](./docs/20-using/70-bench.md) *- quorum bench: measure configurations on a suite of real bugs, or of findings with known answers judged by the panel alone, write a suite, resume a run, and read the report and its intervals*
-- [Reports for GitHub](./docs/20-using/80-reports.md) *- The summary, the Action's payload and SARIF, each from the public view, quorum report and a GitHub workflow*
+- [Reports for GitHub](./docs/20-using/80-reports.md) *- The summary, the payload `quorum post` posts and SARIF, each from the public view, quorum report and a GitHub workflow*
 - [Scanner reports](./docs/20-using/85-scanner-reports.md) *- The SARIF logs and SonarQube responses a scan job wrote, read as data: the flags, the paths, what the panel sees, and the gaps*
 - [Test coverage](./docs/20-using/87-test-coverage.md) *- The lcov tracefile a test run wrote: what each changed line's state is, who receives it, and what a coverage report can never say*
 - [Related code](./docs/20-using/88-related-code.md) *- The code of the repository outside the diff that a finding's cited row names: what is read and why it is off by default, the commit it is read at, the files never read, the bounds, and what it cannot do*
@@ -104,7 +104,7 @@ The report goes to stdout: the text report on a terminal, the JSON result on a p
 - [The JSON result](./docs/95-reference/20-json-result.md) *- Every field of a result in the order it is written, the incomplete reasons, and an example*
 - [Library API](./docs/95-reference/30-library-api.md) *- `createQuorum`, its ports, the events, abort, the errors and every export*
 - [Architecture](./docs/95-reference/40-architecture.md) *- The modules, the dependency rule, the stages of a review, and how the suite runs*
-- [The Action's payload](./docs/95-reference/50-action-payload.md) *- The document quorum-action posts: the commit, the conclusion, the summary and the line comments*
+- [The Action's payload](./docs/95-reference/50-action-payload.md) *- The document quorum post posts: the commit, the conclusion, the summary and the line comments*
 - [The contract files](./docs/95-reference/60-contracts.md) *- The JSON Schemas of a config, a result and its public view, a progress line and a panel suite, the inert-text vectors, what the schemas leave to code, and how a release attaches the files*
 
 ## License

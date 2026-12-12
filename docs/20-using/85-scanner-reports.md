@@ -219,7 +219,7 @@ on:
 permissions: {}
 
 env:
-  QUORUM_VERSION: 0.16.0
+  QUORUM_VERSION: 0.21.0
 
 jobs:
   scan:
@@ -355,9 +355,13 @@ jobs:
     needs: review
     if: ${{ !cancelled() && needs.review.result != 'skipped' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: quorum-post-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
+      pull-requests: write
       security-events: write
     steps:
     - name: Download the result the review job saved, by its artifact id
@@ -366,17 +370,27 @@ jobs:
       with:
         artifact-ids: ${{ needs.review.outputs.result-id }}
         path: ${{ runner.temp }}
+        digest-mismatch: error
     - uses: actions/setup-node@v7
       with:
         node-version: 24
     - name: Install quorum
       run: npm install -g "@tobi-or-not/quorum@$QUORUM_VERSION"
-    - name: Render the summary and SARIF from the saved result
+    - name: Post the summary comment and the line comments
+      id: post
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        RESULT_ID: ${{ needs.review.outputs.result-id }}
       run: |
-        quorum report "$RUNNER_TEMP/quorum-result.json" -f brief \
-          --output markdown="$RUNNER_TEMP/quorum-summary.md" --output sarif="$RUNNER_TEMP/quorum.sarif"
-        cat "$RUNNER_TEMP/quorum-summary.md" >> "$GITHUB_STEP_SUMMARY"
-    - uses: github/codeql-action/upload-sarif@v4
+        if [ -z "$RESULT_ID" ]; then exec quorum post --no-result; fi
+        status=0
+        quorum post "$RUNNER_TEMP/quorum-result.json" \
+          --output markdown="$RUNNER_TEMP/quorum-summary.md" --output sarif="$RUNNER_TEMP/quorum.sarif" || status=$?
+        if [ -f "$RUNNER_TEMP/quorum-summary.md" ]; then cat "$RUNNER_TEMP/quorum-summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ -f "$RUNNER_TEMP/quorum.sarif" ]; then echo "sarif=true" >> "$GITHUB_OUTPUT"; fi
+        exit "$status"
+    - if: ${{ !cancelled() && steps.post.outputs.sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: ${{ runner.temp }}/quorum.sarif
         category: quorum
@@ -384,7 +398,7 @@ jobs:
         sha: ${{ github.event.pull_request.head.sha }}
 ```
 
-Set `QUORUM_VERSION` to the release you run: it must be one that reads reports, since the review job uses this page's flags. The scan and test steps are the example's: use your own install, test and scan commands, and any scanner that writes SARIF, as long as each report ends up under `$RUNNER_TEMP/scan`. The model variables are the reference workflow's, and the reasons for its review job, its post job and its pinning hold here too: [A GitHub workflow](./80-reports.md#a-github-workflow).
+Set `QUORUM_VERSION` to the release you run, 0.21.0 or later: it must be one that reads reports, since the review job uses this page's flags, and one with `quorum post`, which the post job runs. The scan and test steps are the example's: use your own install, test and scan commands, and any scanner that writes SARIF, as long as each report ends up under `$RUNNER_TEMP/scan`. The model variables are the reference workflow's, and the reasons for its review job, its post job and its pinning hold here too: [A GitHub workflow](./80-reports.md#a-github-workflow).
 
 ### The scan job
 
@@ -407,7 +421,7 @@ Set `QUORUM_VERSION` to the release you run: it must be one that reads reports, 
 
 - **A fork's pull request runs none of the three jobs.** The scan job's `if` skips a fork's, and so does the review job's: no fork's code meets the scan job or the key, and the workflow never uses `pull_request_target`. A maintainer reviews a fork from a clone of their own: [A pull request from a fork](./15-sources.md#a-pull-request-from-a-fork).
 - **No job holds two of the three: the pull request's code, the model key and the write token.** The scan job runs the code and holds nothing, the review job holds the key and runs none of it, and the post job holds the write token and a result: [The CI workflow](../30-security/10-threat-model.md#the-ci-workflow).
-- **The post job takes the review job's result by its artifact id, never by a name.** The scan job runs the pull request's code, and a process it starts, an install script of a dependency say, can read the job's runtime token and create an artifact of any name. One named `quorum-result` makes the review job's upload fail on the duplicate, and a download by that name would hand the post job its file, which it would render and send to code scanning with `security-events: write`: a repository gated by code scanning merge protection, not by the review job, would merge on a forged "no findings". So the review job's upload step has an `id`, the job exports the upload's `artifact-id` as `result-id`, and the post job downloads that id, which no artifact the scan job made has: [A saved result as input](../30-security/10-threat-model.md#a-saved-result-as-input). A download of one id extracts into `path` itself, as a download by name does, so `quorum report` reads the same file. An empty `result-id`, because the upload failed or the review wrote no result, skips the download, since an empty `artifact-ids` makes the action download every artifact of the run, and the post job then fails at `quorum report`, which finds no file. The review job downloads `quorum-scan` by name, which costs nothing: that artifact is the pull request's data whoever made it.
+- **The post job takes the review job's result by its artifact id, never by a name.** The scan job runs the pull request's code, and a process it starts, an install script of a dependency say, can read the job's runtime token and create an artifact of any name. One named `quorum-result` makes the review job's upload fail on the duplicate, and a download by that name would hand the post job its file, which it would post as the review of the head and send to code scanning with `security-events: write`: a repository gated by code scanning merge protection, not by the review job, would merge on a forged "no findings". So the review job's upload step has an `id`, the job exports the upload's `artifact-id` as `result-id`, and the post job downloads that id, which no artifact the scan job made has: [A saved result as input](../30-security/10-threat-model.md#a-saved-result-as-input). A download of one id extracts into `path` itself, as a download by name does, so `quorum post` reads the same file. An empty `result-id`, because the upload failed or the review wrote no result, skips the download and the SARIF upload, since an empty `artifact-ids` makes the action download every artifact of the run, and the post job says on the pull request that the review wrote no result: `quorum post --no-result`, as [the reference workflow](./80-reports.md#the-post-job) does. The review job downloads `quorum-scan` by name, which costs nothing: that artifact is the pull request's data whoever made it.
 - **Every value reaches a script through `env:`.** No `run:` holds a `${{ }}` expression, the restore step's `$BASE` included.
 - **What the restore step covers.** The files of the list above, and nothing else: a scanner that reads its settings from `package.json` or `pyproject.toml`, from a flag or a variable of the workflow or from a marker in the code is not restored, and a scanner this list lacks is not either. The flags say where a person should look: [Suppressions](#suppressions).
 - **The workflow is the pull request's too.** A pull request from this repository runs its own copy of the workflow, so it can edit every job and not only the scan job, the review job's key and the post job's token included, or stop it. The same-repository author is trusted with the key, as with the reference workflow: the three jobs keep the pull request's code away from the key and the token, never its author. A change to a workflow raises `scanner-config-edited` while the review reads a report, so a person reads it, and the review cannot know what the job did: [Suppressions](#suppressions).
