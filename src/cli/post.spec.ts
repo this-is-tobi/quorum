@@ -299,7 +299,7 @@ describe('quorum post', () => {
       '      --comments <which>            both, summary or lines (both by default); it has no effect with --no-result',
       '      --comment-profile <id>        Post line comments of this profile only; repeat it for several',
       '      --comment-confidence <level>  Post line comments at this confidence only: high, medium, low or unreviewed; repeat it',
-      '      --max-comments <n>            Post at most this many line and file comments, 25 by default; the others stay in the summary',
+      '      --max-comments <n>            Post at most this many line and file comments, 20 by default; the others stay in the summary',
       '      --author <login>              The login the token posts as, github-actions[bot] by default; any other token needs it',
       '      --allow-incomplete            Conclude pass, as the review would with it, when every gap is a vote that failed in passing',
       '      --no-result                   Say on the pull request that its head\'s review wrote no result',
@@ -379,7 +379,11 @@ describe('quorum post', () => {
       },
       ...[
         '0',
+        '26',
+        '100',
         '101',
+        '999',
+        '1000',
         '-1',
         'ten',
         '1.5',
@@ -388,7 +392,7 @@ describe('quorum post', () => {
       ].map(value => ({
         name: `--max-comments ${JSON.stringify(value)}`,
         argv: ['result.json', `--max-comments=${value}`],
-        line: '--max-comments takes a whole number from 1 to 100',
+        line: '--max-comments takes a whole number from 1 to 25',
       })),
       {
         name: '--max-comments given twice',
@@ -399,7 +403,7 @@ describe('quorum post', () => {
           '--max-comments',
           '6',
         ],
-        line: '--max-comments takes a whole number from 1 to 100',
+        line: '--max-comments takes a whole number from 1 to 25',
       },
       ...[
         ['a backtick', 'ev`il'],
@@ -1139,6 +1143,20 @@ describe('quorum post', () => {
       expect(await says('--comment-profile', 'security')).toBe(one)
       expect(await says('--comment-profile', 'security', '--max-comments', '1')).toBe(one)
       expect(requestsOf(github).filter(request => !request.startsWith('GET'))).toEqual([])
+    })
+
+    it('caps the comments at 20 by default, and at the --max-comments it is given, 25 at most', async () => {
+      const { run } = await setup()
+      writeResult(PASS)
+      const capOf = async (...flags: string[]): Promise<number | undefined> => {
+        vi.mocked(post).mockClear()
+        const done = await run(['result.json', '--dry-run', ...flags])
+        expect(done.code).toBe(EXIT.ok)
+        return vi.mocked(post).mock.calls[0]?.[0].maxComments
+      }
+      expect(await capOf()).toBe(20)
+      expect(await capOf('--max-comments', '1')).toBe(1)
+      expect(await capOf('--max-comments', '25')).toBe(25)
     })
 
     it('concludes as the review does with --allow-incomplete', async () => {

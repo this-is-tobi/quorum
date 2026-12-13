@@ -43,7 +43,7 @@ export const POST_USAGE = [
   '      --comments <which>            both, summary or lines (both by default); it has no effect with --no-result',
   '      --comment-profile <id>        Post line comments of this profile only; repeat it for several',
   '      --comment-confidence <level>  Post line comments at this confidence only: high, medium, low or unreviewed; repeat it',
-  '      --max-comments <n>            Post at most this many line and file comments, 25 by default; the others stay in the summary',
+  '      --max-comments <n>            Post at most this many line and file comments, 20 by default; the others stay in the summary',
   '      --author <login>              The login the token posts as, github-actions[bot] by default; any other token needs it',
   '      --allow-incomplete            Conclude pass, as the review would with it, when every gap is a vote that failed in passing',
   '      --no-result                   Say on the pull request that its head\'s review wrote no result',
@@ -77,8 +77,9 @@ export const MODEL_KEY_VARIABLES: readonly string[] = [
 
 const DEFAULT_API_URL = 'https://api.github.com'
 const DEFAULT_DEADLINE_MS = 600_000
-const DEFAULT_MAX_COMMENTS = 25
-const MAX_COMMENTS = 100
+const DEFAULT_MAX_COMMENTS = 20
+/** The most line and file comments one review carries: GitHub answers a review of 50 only after its time limit, and refuses one of 100. */
+const MAX_COMMENTS = 25
 /** The login the token of a workflow's job posts as. */
 const DEFAULT_AUTHOR = 'github-actions[bot]'
 const COMMENT_WHICH = ['both', 'summary', 'lines'] as const
@@ -97,7 +98,7 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '[::1]', 'loca
 const NOT_EVENT_FILE = 'GITHUB_EVENT_PATH is not set, or names no file quorum post can read'
 const NOT_PULL_REQUEST_EVENT = 'the event file is not a pull request event quorum post reads'
 const COMMENTS_WORDS = '--comments takes both, summary or lines'
-const MAX_COMMENTS_WORDS = '--max-comments takes a whole number from 1 to 100'
+const MAX_COMMENTS_WORDS = '--max-comments takes a whole number from 1 to 25'
 const AUTHOR_WORDS = '--author takes a GitHub login'
 
 /** Why a result whose source is no range of commits is no review of a pull request's head: a diff names no commit, and the others hold changes no commit of the pull request does. */
