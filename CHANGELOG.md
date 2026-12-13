@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.21.0](https://github.com/this-is-tobi/quorum/compare/v0.20.0...v0.21.0) (2026-12-13)
+
+
+### Features
+
+* add a GitHub client that reads every page, paces writes and waits out rate limits ([714bd8f](https://github.com/this-is-tobi/quorum/commit/714bd8fe52821744ab99f553ca05e2615ed829aa))
+* add quorum post, which posts a saved review on the GitHub pull request of the run's event ([d49234a](https://github.com/this-is-tobi/quorum/commit/d49234a67642cd6c5aa333893282287725ec5353))
+* decide which findings quorum post comments on, and the fixed words it posts and prints ([e3cdbab](https://github.com/this-is-tobi/quorum/commit/e3cdbab011103029f6c4180ae49d2ec5e80d6eef))
+* post a review on its pull request: the summary updated in place, then one review ([de242ad](https://github.com/this-is-tobi/quorum/commit/de242ad64ea1a4f8b16252e2f4c950e9ed00ff0f))
+
+
+### Bug Fixes
+
+* post at most 25 comments in a review, and 20 by default, the sizes GitHub takes ([98b946d](https://github.com/this-is-tobi/quorum/commit/98b946d598f4386a90d04500ea8b6f7862eb6dfe))
+* refuse an empty --config on quorum check with the usage, as a review does ([8bb5d07](https://github.com/this-is-tobi/quorum/commit/8bb5d07254d8ade09aee21b7a99ef392d56be43b))
+
+
+### Code Refactoring
+
+* export the payload's builder and markers, and send a PATCH through the one request path ([28a6765](https://github.com/this-is-tobi/quorum/commit/28a6765d8241c9215c9580f843c1727ae44efc96))
+
 ## [0.20.0](https://github.com/this-is-tobi/quorum/compare/v0.19.0...v0.20.0) (2026-12-12)
 
 
