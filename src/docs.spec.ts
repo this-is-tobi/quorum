@@ -44,14 +44,24 @@ interface Step { id?: string, name?: string, if?: string, uses?: string, with?: 
 interface Job { if?: string, needs?: string, concurrency?: { group: string, 'cancel-in-progress': boolean }, 'timeout-minutes'?: number, permissions: Record<string, string>, outputs?: Record<string, string>, steps: Step[] }
 interface Workflow { on: Record<string, unknown>, permissions: unknown, env?: Record<string, string>, jobs: Record<string, Job> }
 
-/** The one YAML block under a page's `## <heading>` section, read as a workflow. */
+/** The one YAML block of a page's `## <heading>` section before its first subsection, read as a workflow: the subsections after it may add jobs of their own. */
 function workflowOf(file: string, heading: string): Workflow {
-  const section = text(file).split(`\n## ${heading}\n`)[1]?.split(/^## /m)[0] ?? ''
+  const section = text(file).split(`\n## ${heading}\n`)[1]?.split(/^#{2,3} /m)[0] ?? ''
   const blocks = [
     ...section.matchAll(/^```yaml\n([\s\S]*?)^```/gm),
   ]
   expect(blocks).toHaveLength(1)
   return parse(blocks[0][1]) as Workflow
+}
+
+/** The jobs of the one YAML block of a page's `### <heading>` subsection before its first sub-subsection: jobs to add to the section's workflow. */
+function jobsOf(file: string, heading: string): Record<string, Job> {
+  const subsection = text(file).split(`\n### ${heading}\n`)[1]?.split(/^#{2,4} /m)[0] ?? ''
+  const blocks = [
+    ...subsection.matchAll(/^```yaml\n([\s\S]*?)^```/gm),
+  ]
+  expect(blocks).toHaveLength(1)
+  return (parse(blocks[0][1]) as { jobs: Record<string, Job> }).jobs
 }
 
 function runs(job: Job): string[] {
@@ -237,6 +247,36 @@ describe('the documentation', () => {
     expect(post.steps.indexOf(upload as Step)).toBeGreaterThan(post.steps.indexOf(step))
     expect(upload?.if).toBe('$' + '{{ !cancelled() && steps.post.outputs.sarif == \'true\' }}')
     expect(post.steps.find(each => each.uses?.startsWith('actions/download-artifact@'))?.if).toBe(hasResult)
+  })
+
+  it('holds a submit job that holds the token for the platform alone, and downloads the result as the post job does', () => {
+    const file = join('docs', '20-using', '80-reports.md')
+    const { post } = workflowOf(file, 'A GitHub workflow').jobs
+    const jobs = jobsOf(file, 'Results to quorum-platform')
+    expect(Object.keys(jobs)).toEqual(['submit'])
+    const { submit } = jobs
+    const downloads = (job: Job): Step[] => job.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'))
+
+    // it follows the review job as the post job does, and holds the permission that asks GitHub for a token and no other
+    expect(submit.needs).toBe('review')
+    expect(submit.if).toBe(post.if)
+    expect(submit.permissions).toEqual({ 'id-token': 'write' })
+
+    // it holds no code, no key and no write token: no checkout, no secret, no model key through a variable, and the job's own token is named nowhere
+    expect(submit.steps.some(step => step.uses?.startsWith('actions/checkout@'))).toBe(false)
+    expect(mentions(submit, 'secrets.')).toBe(false)
+    expect(mentions(submit, '_API_KEY')).toBe(false)
+    expect(mentions(submit, 'github.token')).toBe(false)
+
+    // it has two steps and no other: its download is the post job's, by the review job's artifact id, and comes before the one command it runs
+    expect(submit.steps).toHaveLength(2)
+    expect(downloads(submit)).toHaveLength(1)
+    expect(downloads(submit)).toEqual(downloads(post))
+    const [command, ...others] = runs(submit)
+    expect(others).toEqual([])
+    expect(command).toMatch(/^quorum-runner submit --url \S+ --project \S+ "\$RUNNER_TEMP\/quorum-result\.json"$/)
+    expect(command).not.toContain('${{')
+    expect(submit.steps.indexOf(downloads(submit)[0])).toBeLessThan(submit.steps.findIndex(step => step.run !== undefined))
   })
 
   it('holds a scan job that runs the pull request\'s code with no secret, and a review job that reads its reports as data', () => {

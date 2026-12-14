@@ -353,6 +353,81 @@ Set `QUORUM_VERSION` to the release you run, 0.21.0 or later, the first with `qu
 - **Pin each action to a commit,** as this repository's workflows do, with the tag in a comment: `uses: actions/checkout@<commit> # v7.0.1`. The tags above keep the example short, and a tag can be moved.
 - **The comments on the pull request.** `quorum post` posts the summary comment, updated in place, and a review of line comments: [quorum post](./10-cli.md#quorum-post).
 
+### Results to quorum-platform
+
+A project that keeps its reviews on [quorum-platform](https://github.com/this-is-tobi/quorum-platform) can have the workflow send it each result. A third job, `submit`, runs `quorum-runner submit` on the result the review job saved. The platform trusts the job by the token GitHub gives it, so the workflow holds no secret for the platform: [Results from CI](https://github.com/this-is-tobi/quorum-platform/blob/main/docs/20-using/25-results-from-ci.md) says what a project trusts of a workflow, where an admin sets it and what the command prints. It needs quorum-platform 0.3.0 or later, the first release with `quorum-runner`. The block's `jobs:` is the workflow's own, so add the job under it, after the post job, and do not repeat the line, with the platform's address in place of `https://platform.example.com` and the project's slug in place of `example-project`:
+
+```yaml
+jobs:
+  submit:
+    needs: review
+    if: ${{ !cancelled() && needs.review.result != 'skipped' }}
+    runs-on: self-hosted
+    permissions:
+      id-token: write
+    steps:
+    - name: Download the result the review job saved, by its artifact id
+      if: ${{ needs.review.outputs.result-id != '' }}
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ needs.review.outputs.result-id }}
+        path: ${{ runner.temp }}
+        digest-mismatch: error
+    - run: quorum-runner submit --url https://platform.example.com --project example-project "$RUNNER_TEMP/quorum-result.json"
+```
+
+The project's settings page on the platform draws this job with its own address and slug, and with the download step pinned to a commit, as [What the workflow settles](#what-the-workflow-settles) says to pin each action: a tag that moved would run someone else's code in a job that can mint a token the platform accepts.
+
+- **It holds `id-token: write`, nothing else.** `id-token: write` lets the job ask GitHub for the token that the platform trades for a submit token, which is good for one project for 10 minutes and uploads a result to it. It needs no `actions: read`: the download takes an artifact of this same run by its id, which the runner's own token for the run reaches. The job has no checkout, no model key and no write token: no code of the pull request is in it, on a runner that keeps nothing from one job to the next (the `runs-on` bullet below says more), and nothing in it can write to the repository.
+- **It is a job of its own.** The review job holds the model key and reads the pull request's code, and the job that can mint a token for the platform holds neither.
+- **It follows the post job.** `needs: review` and the same `if` make it run when the review job failed, since a failed review may have saved a result, and skip when the review job was skipped. Its download is the post job's, by the artifact id and with `digest-mismatch: error`, skipped when the review job exported no id: [The post job](#the-post-job). With no result there is no file, and the submit step ends with `could not submit: <path> cannot be read` and exit `1`: the review job's own failure is the cause to read.
+- **A fork's pull request runs none of the jobs.** The review job's `if` skips a fork's run of this workflow and the submit job's skips with it. A fork's `pull_request` run uses its own copy of the workflow, which can drop the `if`, so, on a runner that keeps nothing from one job to the next, what keeps a fork from submitting is GitHub's rule: a run from a fork has every write permission adjusted to read only, and `id-token` takes `write` or `none` alone, so the run holds no `id-token: write` ([How permissions are calculated for a workflow job](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#how-permissions-are-calculated-for-a-workflow-job)). The rule has an exception that the platform names: in a private repository whose settings send write tokens to workflows from fork pull requests, a fork's pull request gets a token naming this repository, and there the binding lists `push` alone: [What a project trusts](https://github.com/this-is-tobi/quorum-platform/blob/main/docs/20-using/25-results-from-ci.md#what-a-project-trusts). On a runner that does keep something, a fork can name it: the `runs-on` bullet says what to do.
+- **`runs-on` is a runner that reaches the platform** at the address `--url` names, and has `quorum-runner` on its path. `self-hosted` is the example's: a runner of your own network reaches a platform on it, and can carry the binary in its image. A self-hosted runner runs any job that names it, and a fork's pull request runs its own copy of the workflow, so a fork can name it too. GitHub advises against self-hosted runners in a public repository, and a runner that is not ephemeral can be compromised for the jobs after it, this job on the default branch among them: [Hardening for self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). In a repository that takes pull requests from forks, run the job on a runner that takes one job and is removed (a just-in-time runner, as Actions Runner Controller makes), require approval of every outside contributor's run, or use GitHub's runners when the platform's address is public. The approval is **Require approval for all external contributors** under **Approval for running fork pull request workflows from contributors**, since the two first-time options skip an author who has had a change merged ([Controlling changes from forks to workflows in public repositories](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#controlling-changes-from-forks-to-workflows-in-public-repositories)), and in a private repository **Require approval for fork pull request workflows** under **Fork pull request workflows**.
+- **`quorum-runner` comes from quorum-platform's [releases](https://github.com/this-is-tobi/quorum-platform/releases),** a static binary for `linux` and `darwin` on `amd64` and `arm64`. It is on the runner before the job starts, and [Get it](https://github.com/this-is-tobi/quorum-platform/blob/main/docs/20-using/25-results-from-ci.md#get-it) says how to download it and check it.
+- **A submission is a claim of what the job ran.** The platform checks which job sent the result, by the token's repository, workflow and event, and never what the job ran or the code it ran on, so the review job's exit code is still the gate: [A saved result as input](../30-security/10-threat-model.md#a-saved-result-as-input). A pull request runs the workflow as its own branch has it, so what it submits is the claim of whoever can push that branch.
+
+#### Reviewing pushes to the default branch
+
+The rule on quorum-platform that resolves a finding does so only after complete runs on the default branch, and a pull request's run never counts. A workflow that runs on pull requests alone sends the rule nothing. A workflow that does not use the platform keeps the one above. To review the default branch too, the same workflow takes these changed lines, where `...` stands for the lines left as they are and `main` for the repository's default branch, which the project on the platform names too:
+
+```diff
+ on:
+   pull_request:
++  push:
++    branches: [main]
+ ...
+ jobs:
+   review:
+-    if: github.event.pull_request.head.repo.full_name == github.repository
++    if: (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000') || github.event.pull_request.head.repo.full_name == github.repository
+     ...
+     - name: Check out the base, with the history the range needs
+       uses: actions/checkout@v7
+       with:
+-        ref: ${{ github.event.pull_request.base.sha }}
++        ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+     ...
+     - name: Review the pull request's commits
+       env:
+-        BASE: ${{ github.event.pull_request.base.sha }}
+-        HEAD: ${{ github.event.pull_request.head.sha }}
++        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
++        HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+     ...
+   post:
+     needs: review
+-    if: ${{ !cancelled() && needs.review.result != 'skipped' }}
++    if: ${{ !cancelled() && needs.review.result != 'skipped' && github.event_name == 'pull_request' }}
+```
+
+The `submit` job stays as it is.
+
+- **A push has no pull request, so each value falls back.** `||` gives its first operand that is not empty. On a pull request that is the pull request's own base or head commit. On a push `github.event.pull_request` is empty, so the values are `github.event.before`, the commit the branch held before the push, and `github.sha`, the pushed commit. The checkout takes the first as its `ref`, so on a push too the config file the job reads is not the pushed commit's but the one before it.
+- **`--range "$BASE...$HEAD"` reviews what the push added,** as it reviews what a pull request adds: [A range of commits](./15-sources.md#a-range-of-commits). A merged pull request is reviewed again as a push, which costs the model calls of a second review.
+- **A branch's first push is not reviewed.** Its `before` is forty zeros, which name no commit, so there is no range to review. The review job's `if` skips it, and the post and submit jobs skip with it.
+- **The post job runs on a pull request alone.** `quorum post` refuses any other event with exit `2`: [What it refuses](./10-cli.md#what-it-refuses). Its `if` says so and keeps `!cancelled()`.
+- **The project's trust binding lists `push`,** as the settings form's new binding does, so the platform accepts the job's token on a push: [Results from CI](https://github.com/this-is-tobi/quorum-platform/blob/main/docs/20-using/25-results-from-ci.md#what-a-project-trusts).
+
 ## Next
 
 [Scanner reports](./85-scanner-reports.md) — the SARIF logs and SonarQube responses a scan job wrote, read as data: the flags, the paths, what the panel sees, and every limit that leaves a gap.
