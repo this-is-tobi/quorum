@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/this-is-tobi/quorum/compare/v0.21.0...v0.21.1) (2026-12-21)
+
+
+### Dependencies
+
+* **deps:** update bun to v1.5.0 ([6145f62](https://github.com/this-is-tobi/quorum/commit/6145f62ba74124e539d846aac0ecbba794bff399))
+
 ## [0.21.0](https://github.com/this-is-tobi/quorum/compare/v0.20.0...v0.21.0) (2026-12-13)
 
 
