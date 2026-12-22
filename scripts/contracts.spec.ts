@@ -14,7 +14,8 @@ import { EVENT_SAMPLES, interrupted, longReview, providerDown, slowResearch, str
 import { providerCheck } from '../src/testing/check.ts'
 import { corpusResult } from '../src/testing/github-corpus.ts'
 import { blankResult, judgedResult, relatedResult, reportResult } from '../src/testing/report.ts'
-import { CONTRACTS, contractText } from './contracts.ts'
+import type { ResultContracts } from './contracts.ts'
+import { changesWithAMinor, CONTRACTS, contractText, RESULT_CONTRACTS_FILE, resultContracts } from './contracts.ts'
 
 const DRAFT_07 = 'http://json-schema.org/draft-07/schema#'
 const RESULT_FILE = 'schema/result.schema.json'
@@ -125,6 +126,45 @@ describe('the contract files', () => {
       ].filter(char => char.codePointAt(0)! > 0x7E).map(char => char.codePointAt(0)!.toString(16))
       expect(above, file).toEqual([])
     }
+  })
+})
+
+describe('the releases that change the schemas of a result', () => {
+  const recorded = JSON.parse(read(RESULT_CONTRACTS_FILE)) as ResultContracts
+  const { version } = JSON.parse(read('package.json')) as { version: string }
+
+  it('records the schemas of a result and of its public view as they are committed', () => {
+    expect(recorded, `${RESULT_CONTRACTS_FILE} differs from the code: run bun run schema`).toEqual(resultContracts(recorded, version))
+    expect(Object.keys(recorded.files)).toEqual([
+      RESULT_FILE,
+      VIEW_FILE,
+    ])
+  })
+
+  it('releases a change of them as a minor or a major, never as a patch', () => {
+    expect(changesWithAMinor(recorded, version), `the schemas of a result changed after ${recorded.changedAfter}, and ${version} is a patch of it: release them as a minor, with a feat commit`).toBe(true)
+  })
+
+  it.each([
+    ['the release they changed after, while the change is unreleased', '0.21.1', true],
+    ['a patch', '0.21.2', false],
+    ['a patch with more digits', '0.21.10', false],
+    ['the next minor', '0.22.0', true],
+    ['a patch of a later minor', '0.22.3', true],
+    ['the next major', '1.0.0', true],
+    ['a minor with fewer digits', '0.3.0', false],
+  ])('tells whether a release may hold schemas that changed after 0.21.1: %s', (_, release, may) => {
+    expect(changesWithAMinor({ changedAfter: '0.21.1', files: {} }, release)).toBe(may)
+  })
+
+  it('moves the release they changed after only when a schema changes', () => {
+    const before = resultContracts({ changedAfter: '0.19.0', files: recorded.files }, '0.21.1')
+    expect(before).toEqual({ changedAfter: '0.19.0', files: recorded.files })
+    const other = {
+      ...recorded.files,
+      [VIEW_FILE]: '0'.repeat(64),
+    }
+    expect(resultContracts({ changedAfter: '0.19.0', files: other }, '0.21.1')).toEqual({ changedAfter: '0.21.1', files: recorded.files })
   })
 })
 

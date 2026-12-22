@@ -39,6 +39,12 @@ gh attestation verify result.schema.json --repo this-is-tobi/quorum
 
 A file names no release: the release's version is set after the files are committed. Keep the files of each release you read results of, and read a result with the files of the release its `meta.version` names. `readResult` refuses a result of any other release, as [The JSON result](./20-json-result.md) says. [A release binary](../10-getting-started/10-installation.md#a-release-binary) covers the binaries the same way.
 
+### What a patch release keeps
+
+**A patch release changes neither `result.schema.json` nor `public-view.schema.json`, nor what [code checks](#a-result-and-a-public-view) in either document.** So a program that holds the files of one release reads the results of every later patch of the same minor with them: the files of 0.21.1 read a result of 0.21.2. A minor may change both, and before 1.0 a minor may break them.
+
+A test of the suite holds the two schemas to it. `scripts/result-contracts.json` records their digests and the release they last changed after, `bun run schema` moves it when one changes, and the suite then fails on a version that is a patch of that release, as the pull request of a release sets it. No test holds what code checks: a change of a check is a `feat` commit, which releases a minor. The other files make no such promise: read each with its own release.
+
 ## What a schema says
 
 A schema states structure: the type of each field, the fields an object requires, the closed lists a value belongs to, the pattern of an id, a hash, a commit or a function's name, and a string's most characters. It is strict: `additionalProperties` is `false` wherever a file names an object's fields, so a key the code does not write is refused, in `meta` and in a verdict as at the top. A result and a public view differ by what the view withholds, and each file refuses the other's fields, so a full result read as a view fails, and a view read as a full result fails too.

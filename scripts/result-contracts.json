@@ -1,0 +1,7 @@
+{
+  "changedAfter": "0.19.0",
+  "files": {
+    "schema/result.schema.json": "10a8ed33382db7ec60d7e6441e42510258a0a0d47b04bc56934a04bd1709df80",
+    "schema/public-view.schema.json": "36c07f1f3d90001f64ba4d34cf55f992edf44049d911c849cae1447dd719745d"
+  }
+}

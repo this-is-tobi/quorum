@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { panelSuiteSchema } from '../src/bench/panel.ts'
 import { configJsonSchema } from '../src/config/schema.ts'
@@ -86,4 +87,50 @@ export function contractText(contract: Contract): string {
   const backslash = String.fromCharCode(0x5C)
   const escaped = inertJson(contract.build()).replace(NOT_ASCII, unit => `${backslash}u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
   return `${escaped}\n`
+}
+
+/** Where the schemas of a result are recorded with the release they changed after, relative to the repository root. */
+export const RESULT_CONTRACTS_FILE = 'scripts/result-contracts.json'
+
+/** The files a program reads a result with, and the release they last changed after. */
+export interface ResultContracts {
+  /** The version of package.json when one of the files last changed: the release before the one that ships the change. */
+  readonly changedAfter: string
+  /** The SHA-256 of each file, by its path. */
+  readonly files: Readonly<Record<string, string>>
+}
+
+/** The schemas of a result and of its public view, by which a program tells whether it reads a release's results. */
+const RESULT_SCHEMAS: readonly string[] = [
+  'schema/result.schema.json',
+  'schema/public-view.schema.json',
+]
+
+/** The record of the schemas as the code builds them: `recorded` when none changed, else that they changed after `version`. */
+export function resultContracts(recorded: ResultContracts, version: string): ResultContracts {
+  const files = Object.fromEntries(CONTRACTS
+    .filter(({ file }) => RESULT_SCHEMAS.includes(file))
+    .map(contract => [
+      contract.file,
+      createHash('sha256').update(contractText(contract)).digest('hex'),
+    ]))
+  const changed = Object.entries(files).some(([file, digest]) => recorded.files[file] !== digest)
+  return {
+    changedAfter: changed
+      ? version
+      : recorded.changedAfter,
+    files,
+  }
+}
+
+/**
+ * Whether `version` may hold the schemas `recorded` describes: the release they changed after, whose next one is not
+ * chosen yet, or a release of a later minor or major. A program reads the results of a patch with the schemas of an
+ * earlier patch, as docs/95-reference/60-contracts.md promises, so no patch changes them.
+ */
+export function changesWithAMinor(recorded: ResultContracts, version: string): boolean {
+  if (version === recorded.changedAfter) return true
+  const [major, minor] = version.split('.').map(Number)
+  const [changedMajor, changedMinor] = recorded.changedAfter.split('.').map(Number)
+  return major > changedMajor || (major === changedMajor && minor > changedMinor)
 }
