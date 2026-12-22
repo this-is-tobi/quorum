@@ -10,7 +10,7 @@ import { flagged, memoryReader } from '../testing/related.ts'
 import { splitDiff } from './diff.ts'
 import type { CompletionRequest, Provider, QuorumPorts, ReplyStore } from './ports.ts'
 import { createQuorum } from './quorum.ts'
-import { FUNCTION_NAME, FUNCTION_TEXT_CUT_BYTES, functionOf } from './related.ts'
+import { FUNCTION_NAME, FUNCTION_TEXT_CUT_BYTES, functionName, functionOf, rowsAround } from './related.ts'
 import type { Profile, QuorumOptions, QuorumResult, RelatedCodeReader, ReviewInput, ReviewSource, ScannerReport, Verdict } from './types.ts'
 
 const COMMIT = 'c'.repeat(40)
@@ -436,6 +436,151 @@ describe('a verdict\'s function', () => {
       found,
     })
     expect(unnamed.result.kept[0]).not.toHaveProperty('function')
+  })
+
+  describe('of a row that only closes a block', () => {
+    /** The function of line `line` of a hunk that begins at line 1, with the function text its `@@` line carries. */
+    const functionAt = (path: string, rows: readonly string[], line: number, text = ''): string | undefined =>
+      functionOf(splitDiff(diffOf(path, 1, rows.map(row => `+${row}`), text)), {
+        file: path,
+        line,
+        foundBy: { kind: 'model' },
+      }, 'change')
+
+    it.each([
+      [
+        'the brace that ends a top-level function',
+        'a.ts',
+        ['export function findUser(request) {', '  return db.query(request)', '}'],
+        3,
+        'findUser',
+      ],
+      [
+        'the brace that ends a method, not the function around its class',
+        'a.ts',
+        [
+          'function makeStore() {',
+          '  return class {',
+          '    async load(id) {',
+          '      return id',
+          '    }',
+          '  }',
+          '}',
+        ],
+        5,
+        'load',
+      ],
+      [
+        'the brace that ends a function after a block of its own',
+        'a.ts',
+        [
+          'function findUser(request) {',
+          '  if (request) {',
+          '    return request',
+          '  }',
+          '}',
+        ],
+        5,
+        'findUser',
+      ],
+      [
+        'a brace alone that opens a body',
+        'a.cs',
+        [
+          'public Response ServeUpload(Request request)',
+          '{',
+          '    return Send(request);',
+          '}',
+        ],
+        2,
+        'ServeUpload',
+      ],
+      [
+        'the brace that ends a body opened by a brace alone',
+        'a.cs',
+        [
+          'public Response ServeUpload(Request request)',
+          '{',
+          '    return Send(request);',
+          '}',
+        ],
+        4,
+        'ServeUpload',
+      ],
+      [
+        'an `end`',
+        'a.rb',
+        ['def serve_upload(request)', '  send(request)', 'end'],
+        3,
+        'serve_upload',
+      ],
+    ] as const)('names the function of %s', (_name, path, rows, line, expected) => {
+      expect(functionAt(path, rows, line)).toBe(expected)
+    })
+
+    it('names the function of the @@ line for a brace whose opening row is above the hunk', () => {
+      expect(functionAt('a.ts', ['  return db.query(request)', '}'], 2, ' export function findUser(request) {')).toBe('findUser')
+    })
+
+    it.each([
+      [
+        'the brace that ends a top-level object',
+        [
+          'function findUser(request) {',
+          '  return request',
+          '}',
+          'const LIMITS = {',
+          '  rows: 10,',
+          '}',
+        ],
+        6,
+      ],
+      [
+        'the brace that ends a class',
+        [
+          'class Store {',
+          '  load(id) {',
+          '    return id',
+          '  }',
+          '}',
+        ],
+        5,
+      ],
+      [
+        'a top-level row after a function',
+        [
+          'function findUser(request) {',
+          '  return request',
+          '}',
+          'start()',
+        ],
+        4,
+      ],
+    ] as const)('names none for %s', (_name, rows, line) => {
+      expect(functionAt('a.ts', rows, line)).toBeUndefined()
+    })
+
+    it('keeps the function around a block inside it', () => {
+      expect(functionAt('a.ts', [
+        'function findUser(request) {',
+        '  if (request) {',
+        '    return request',
+        '  }',
+        '}',
+      ], 4)).toBe('findUser')
+    })
+
+    it('leaves the name related code looks up as it was', () => {
+      const rows = ['export function findUser(request) {', '  return db.query(request)', '}']
+      const cited = rowsAround(splitDiff(diffOf('a.ts', 1, rows.map(row => `+${row}`))), {
+        file: 'a.ts',
+        line: 3,
+        foundBy: { kind: 'model' },
+      }, 'change')
+      expect(typeof cited === 'string'
+        ? cited
+        : functionName(cited)).toBeUndefined()
+    })
   })
 
   it('leaves function out for a name over 64 characters, and writes only names FUNCTION_NAME holds', async () => {
