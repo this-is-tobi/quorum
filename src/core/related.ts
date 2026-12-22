@@ -386,11 +386,11 @@ interface Climbed {
   readonly fromHeader: boolean
 }
 
-/** The climb, with the text it read the name from: `climb` gives the name alone. */
-function climbed(rows: readonly string[], index: number, language: Language, header?: string): Climbed | undefined {
+/** The climb, with the text it read the name from: `climb` gives the name alone. Only rows of an indentation under `below` are read, the row's own unless given. */
+function climbed(rows: readonly string[], index: number, language: Language, header?: string, below: number = indentOf(rows[index])): Climbed | undefined {
   const own = headerName(rows[index], language)
   if (own !== undefined) return { name: own, text: rows[index], fromHeader: false }
-  let depth = indentOf(rows[index])
+  let depth = below
   for (let at = index - 1; at >= 0; at--) {
     const row = rows[at]
     if (row.trim() === '' || indentOf(row) >= depth || passesOver(row, language)) continue
@@ -418,8 +418,8 @@ export function climb(rows: readonly string[], index: number, language: Language
 }
 
 /** The function around a cited row, with the text its name was read from, when the name passes the names' rule. */
-function climbedFor(row: CitedRow): Climbed | undefined {
-  const found = climbed(row.rows, row.index, row.language, row.header)
+function climbedFor(row: CitedRow, below?: number): Climbed | undefined {
+  const found = climbed(row.rows, row.index, row.language, row.header, below)
   return found !== undefined && lookable(found.name, row.language)
     ? found
     : undefined
@@ -484,12 +484,16 @@ function isWholeName(found: Climbed, language: Language): boolean {
  * The name of the function around the row a finding cites, read from the rows of the diff alone (`rowsAround`), whatever the listing admits and
  * whether related code reads anything: none when the row stands in top-level code, in a file whose language the table does not know, or has no row
  * of its own, and none when the name read may not be the whole name (`isWholeName`) or is no `FUNCTION_NAME`, which a name the table reads always is
- * but a result is refused for otherwise. Related code's lookups read `functionName`, which keeps what it always kept.
+ * but a result is refused for otherwise. A row that only closes a block (`passesOver`) belongs to the block it closes, whose first row stands at the
+ * same indentation, so the climb reads that indentation too: models often cite a function's last brace. Related code's lookups read `functionName`,
+ * which keeps what it always kept, since what a lookup reads would change under the same `RELATED_RULES_VERSION`.
  */
 export function functionOf(sections: ReadonlyMap<string, string>, finding: Pick<Finding, 'file' | 'line' | 'foundBy'>, review: 'paths' | 'change'): string | undefined {
   const row = rowsAround(sections, finding, review)
   if (typeof row === 'string') return undefined
-  const found = climbedFor(row)
+  const found = climbedFor(row, passesOver(row.text, row.language)
+    ? indentOf(row.text) + 1
+    : undefined)
   return found !== undefined && FUNCTION_NAME.test(found.name) && isWholeName(found, row.language)
     ? found.name
     : undefined
