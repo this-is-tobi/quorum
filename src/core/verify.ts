@@ -53,8 +53,8 @@ const SCAN_FACTOR = 4
 export const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /**
- * Check what the finder reported against the diff itself. A finding must cite a file of the diff
- * and a line inside one of its hunks, otherwise it is dropped with a reason. What reaches the
+ * Check what the finder reported against the diff itself. A finding must cite a file of the diff,
+ * and a line inside one of its hunks or a quote that stands in one, otherwise it is dropped with a reason. What reaches the
  * voters is then taken from the diff, never from the finder: the path is the diff's own, the
  * evidence is the diff's lines around the cited one, and the finder's quote is only compared with
  * them. The summary and category are the only finder-written text left, cleaned and capped. The
@@ -64,37 +64,39 @@ export const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim
  * A finding whose quote is not in that evidence but is elsewhere in the cited file's section moves
  * to the nearest occurrence of the quote (`anchorOf`), before the panel votes: its `line`, evidence
  * and `evidenceRow` are then read from the diff there, `citedLine` keeps the line the finder cited,
- * and `quoteMatched` is true. Every other finding stays where it was cited, and the quote still
+ * and `quoteMatched` is true. That holds for a line no hunk shows too: a finder miscounts lines, by one past the end of a short
+ * file for one, and the quote says which it meant. Every other finding stays where it was cited, and the quote still
  * reaches no voter.
  *
  * The rule a finding cites, when the finder wrote one that is not blank, is carried as it is, trimmed: it is the finder's text
  * and not yet a rule, until `checkCitations` has read it against the rules the review sent.
  *
  * With `anchor: false` no finding moves: each stays where it was cited and `quoteMatched` says whether its quote is in the evidence
- * there, which is how a scanner's candidate is checked, a scanner's line being the scanner's own. `anchor` is true unless it is
- * `false`.
+ * there, which is how a scanner's candidate is checked, a scanner's line being the scanner's own, and one no hunk shows is dropped.
+ * `anchor` is true unless it is `false`.
  */
 export function verifyFindings(details: readonly FindingDetails[], sections: ReadonlyMap<string, string>, options: { readonly anchor?: boolean } = {}): { findings: VerifiedFinding[], invalid: string[] } {
   const findings: VerifiedFinding[] = []
   const invalid: string[] = []
   for (const detail of details) {
     const located = locate(sections, detail.file, detail.line)
-    if (!located) {
+    const matched = located !== undefined && quoteAppearsIn(located.evidence, detail.quote)
+    // A negative line is one no hunk shows and `citedLine` cannot hold.
+    const anchor = matched || options.anchor === false || detail.line < 0
+      ? undefined
+      : anchorOf(sections, detail.file, detail.line, detail.quote)
+    const read = anchor?.located ?? located
+    if (read === undefined) {
       invalid.push(`${plainText(detail.file, MAX_REPORTED_FILE)}:${detail.line} is not in the diff`)
       continue
     }
-    const file = located.path === ''
+    const file = read.path === ''
       ? plainText(detail.file, MAX_FILE)
-      : located.path
+      : read.path
     if (file === '') {
       invalid.push(`line ${detail.line} names no file`)
       continue
     }
-    const matched = quoteAppearsIn(located.evidence, detail.quote)
-    const anchor = matched || options.anchor === false
-      ? undefined
-      : anchorOf(sections, detail.file, detail.line, detail.quote)
-    const read = anchor?.located ?? located
     const evidence = cap(read.evidence, MAX_EVIDENCE)
     const evidenceRow = citedRow(read, evidence)
     const cited = detail.rule?.trim() ?? ''
