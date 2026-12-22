@@ -35,7 +35,7 @@ Every source holds back a file that reads as a secret: no model is sent any of i
 
 A diff file is the one argument of `quorum <diff-file>`, read as UTF-8. With no argument quorum reads stdin until it closes, and when stdin is a terminal it refuses with `no diff given` instead of waiting for input. Nothing is left out but the files [held back as secrets](#files-held-back-as-secrets), and the diff is reviewed as it is made: whatever its producer pinned or did not pin is what quorum reads, so make it as [Using it in CI](./10-cli.md#using-it-in-ci) says, or review a range.
 
-- **The file is named in no message.** A path that does not exist, a directory and a file the process cannot read exit `2` with the usage and one of three texts: `the diff file does not exist`, `the diff file is a directory` and `the diff file cannot be read`.
+- **The file is named in no message.** A path that does not exist, a directory and a file the process cannot read exit `2` with the usage and one of three texts: `the diff file does not exist`, `the diff file is a directory` and `the diff file cannot be read`. A mistyped command is read as a file, so a first argument one letter from a command's name also gets that name: `Did you mean quorum check?`.
 - **A diff over 16 MiB** is refused, counted in UTF-8 bytes as they arrive: `the diff is over 16 MiB, the most quorum reads`. Reading stops at the chunk that crosses the cap.
 - **A second file** is refused: `takes one diff file, and <n> more argument(s) were given`.
 

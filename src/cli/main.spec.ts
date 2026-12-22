@@ -4771,6 +4771,49 @@ describe('the sources', () => {
     }
   })
 
+  it.each([
+    ['two letters swapped', 'chekc', 'check'],
+    ['a letter missing', 'bnch', 'bench'],
+    ['a letter too many', 'reports', 'report'],
+    ['another letter', 'pist', 'post'],
+    ['another case', 'Mcp', 'mcp'],
+  ])('asks after the command a first argument with %s is near, and repeats nothing of it', async (_slip, typed, command) => {
+    const { io, stderr } = harness({
+      argv: [typed],
+      env: MODEL,
+    })
+    expect(await runCli(io)).toBe(EXIT.usage)
+    expect(stderr()).toBe(`Error: the diff file does not exist\nDid you mean quorum ${command}?\n${USAGE}`)
+  })
+
+  it('asks after the command when its own arguments are what the review refuses', async () => {
+    const { io, stderr } = harness({
+      argv: [
+        'reprot',
+        '--format',
+        'sarif',
+        'result.json',
+      ],
+      env: MODEL,
+    })
+    expect(await runCli(io)).toBe(EXIT.usage)
+    expect(stderr()).toBe(`Error: takes one diff file, and 1 more argument(s) were given\nDid you mean quorum report?\n${USAGE}`)
+  })
+
+  it.each([
+    'chekcs',
+    'test',
+    'change.diff',
+    './chekc',
+  ])('asks after no command for %s', async (typed) => {
+    const { io, stderr } = harness({
+      argv: [typed],
+      env: MODEL,
+    })
+    expect(await runCli(io)).toBe(EXIT.usage)
+    expect(stderr()).toBe(`Error: the diff file does not exist\n${USAGE}`)
+  })
+
   it('hands the arguments after report to quorum report, and reviews a file named report as ./report', async () => {
     const cwd = mkdtempSync(join(dir, 'report-'))
     const fetchMock = stubChat()

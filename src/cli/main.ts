@@ -806,9 +806,37 @@ export function interruptSignal(source: SignalSource, exit: (code: number) => vo
   return controller.signal
 }
 
-/** Write a usage error and the usage, and return its exit code. */
+/** The subcommands, which the first argument names. */
+const COMMANDS = [
+  'bench',
+  'report',
+  'mcp',
+  'check',
+  'post',
+] as const
+
+/** Whether one slip of the keyboard makes `typed` of `name`: a letter replaced, added or left out, or two neighbours swapped. */
+function oneSlipFrom(name: string, typed: string): boolean {
+  let same = 0
+  while (same < name.length && typed[same] === name[same]) same += 1
+  const meant = name.slice(same)
+  const read = typed.slice(same)
+  return read.slice(1) === meant.slice(1)
+    || read.slice(1) === meant
+    || read === meant.slice(1)
+    || (read[0] === meant[1] && read[1] === meant[0] && read.slice(2) === meant.slice(2))
+}
+
+/**
+ * Write a usage error and the usage, and return its exit code. A mistyped subcommand is read as a diff file, so a first argument one
+ * slip from a subcommand asks after it, in the subcommand's own name: no message holds what was typed.
+ */
 function usageError(io: CliIO, error: unknown): number {
-  io.stderr.write(`${errorLines(error)}\n${USAGE}`)
+  const near = COMMANDS.find(name => oneSlipFrom(name, io.argv[0] ?? ''))
+  const hint = near === undefined
+    ? ''
+    : `Did you mean quorum ${near}?\n`
+  io.stderr.write(`${errorLines(error)}\n${hint}${USAGE}`)
   return EXIT.usage
 }
 
