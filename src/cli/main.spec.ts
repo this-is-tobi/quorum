@@ -4772,6 +4772,13 @@ describe('the sources', () => {
   })
 
   it.each([
+    '10-getting-started/10-installation.md',
+    '20-using/10-cli.md',
+  ])('is quoted whole by docs/%s', (page) => {
+    expect(readFileSync(new URL(`../../docs/${page}`, import.meta.url), 'utf8')).toContain(USAGE)
+  })
+
+  it.each([
     ['two letters swapped', 'chekc', 'check'],
     ['a letter missing', 'bnch', 'bench'],
     ['a letter too many', 'reports', 'report'],

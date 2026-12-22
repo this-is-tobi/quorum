@@ -170,6 +170,8 @@ Usage: quorum [options] [diff-file]
        quorum bench [options] <suite>
        quorum report [options] [<result>|-]
        quorum mcp [options]
+       quorum check [options]
+       quorum post [options] [result]
 
 Options:
   -c, --config <path>      Read this config file, over QUORUM_CONFIG
