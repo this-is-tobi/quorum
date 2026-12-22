@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.21.2](https://github.com/this-is-tobi/quorum/compare/v0.21.1...v0.21.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* ask after the command a mistyped one is near ([e5dd38f](https://github.com/this-is-tobi/quorum/commit/e5dd38f1093b4b8263d6f60008d49839a59ace11))
+* claim no accepted key when quorum check sent none ([1c5b602](https://github.com/this-is-tobi/quorum/commit/1c5b602b6ad901819768df3807e0b8fce7cd2cac))
+* keep a finding cited just outside the diff when its quote stands in it ([dd2f829](https://github.com/this-is-tobi/quorum/commit/dd2f829d651052a990e42347e4797e84c5de0d85))
+* name the function of a finding cited at its closing brace ([8bbbe71](https://github.com/this-is-tobi/quorum/commit/8bbbe71268e968e0c6ddacf0f75dc92c648c44cf))
+
+
+### Dependencies
+
+* **deps:** update dependency @modelcontextprotocol/server to v2.5.0 ([0d191d6](https://github.com/this-is-tobi/quorum/commit/0d191d65bb843288378770fc864367dc87049610))
+
 ## [0.21.1](https://github.com/this-is-tobi/quorum/compare/v0.21.0...v0.21.1) (2026-12-21)
 
 
