@@ -455,6 +455,101 @@ describe('a finding anchored on its quote', () => {
     expect(cite(twice, 14, SINK)).toMatchObject({ line: 2, citedLine: 14 })
   })
 
+  it.each([
+    ['one line past the end of the file', 41],
+    ['far past it', 4000],
+    ['line 0', 0],
+  ])('moves a finding cited at a line no hunk shows, %s, to its quote', (_name, line) => {
+    const { findings, invalid } = verifyFindings([
+      {
+        ...reported,
+        file: 'a.js',
+        line,
+        quote: SINK,
+      },
+    ], sinkAt30)
+    expect(invalid).toEqual([])
+    expect(findings).toHaveLength(1)
+    expect(findings[0]).toMatchObject({
+      file: 'a.js',
+      line: 30,
+      citedLine: line,
+      quoteMatched: true,
+      evidenceRow: 2,
+      evidence: locate(sinkAt30, 'a.js', 30)?.evidence,
+    })
+  })
+
+  it('moves a finding cited between two hunks to its quote, under the diff\'s own path', () => {
+    const hunks = splitDiff([
+      'diff --git a/src/a.js b/src/a.js',
+      '@@ -1 +1 @@',
+      '+const first = compute(1)',
+      '@@ -40,0 +41 @@',
+      `+${SINK}`,
+    ].join('\n'))
+    expect(cite(hunks, 20, SINK)).toMatchObject({ file: 'src/a.js', line: 41, citedLine: 20 })
+  })
+
+  it.each<[string, Partial<FindingDetails>, ReadonlyMap<string, string>]>([
+    [
+      'its quote is nowhere in the file',
+      { quote: 'never.written(in, this, file)' },
+      sinkAt30,
+    ],
+    [
+      'its quote is too short to say which line it means',
+      { quote: 'exec(cmd)' },
+      file({ 30: 'exec(cmd)' }),
+    ],
+    [
+      'its quote stands at the nearest distance twice',
+      { line: 50, quote: 'twice(on, one, side)' },
+      splitDiff([
+        'diff --git a/a.js b/a.js',
+        '@@ -40,0 +40 @@',
+        '+twice(on, one, side)',
+        '@@ -60,0 +60 @@',
+        '+twice(on, one, side)',
+      ].join('\n')),
+    ],
+    [
+      'the diff does not hold its file',
+      { file: 'other.js', quote: SINK },
+      sinkAt30,
+    ],
+    [
+      'it cites a negative line, which no result can carry as citedLine',
+      { line: -1, quote: SINK },
+      sinkAt30,
+    ],
+  ])('still drops a finding cited at a line no hunk shows when %s', (_name, cited, sections) => {
+    const detail = {
+      ...reported,
+      file: 'a.js',
+      line: 41,
+      ...cited,
+    }
+    expect(verifyFindings([detail], sections)).toEqual({
+      findings: [],
+      invalid: [`${detail.file}:${detail.line} is not in the diff`],
+    })
+  })
+
+  it('still drops a finding cited at a line no hunk shows when told not to anchor it, a scanner\'s line being its own', () => {
+    expect(verifyFindings([
+      {
+        ...reported,
+        file: 'a.js',
+        line: 41,
+        quote: SINK,
+      },
+    ], sinkAt30, { anchor: false })).toEqual({
+      findings: [],
+      invalid: ['a.js:41 is not in the diff'],
+    })
+  })
+
   it('reads the evidence of a moved finding from the diff, never from the quote the finder wrote', () => {
     const spaced = `  ${SINK.replace('SELECT *', 'SELECT   *')}\n`
     const finding = cite(sinkAt30, 11, spaced)

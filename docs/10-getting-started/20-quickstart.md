@@ -43,7 +43,7 @@ incomplete: finding-unreadable (findings[4]: quote: Invalid input: expected stri
 ```
 
 - `Research (…)...` and `Panel will use …` name the model of each role and the origin of its endpoint: the scheme, host and port, never a path, a key or credentials.
-- `invalid finding dropped:` is a finding that cites code outside the diff, dropped with its reason. Here the finder named a file the diff does not touch.
+- `invalid finding dropped:` is a finding that cites code outside the diff and quotes none of the cited file's part of it, dropped with its reason. Here the finder named a file the diff does not touch.
 - `incomplete:` is a gap in the review, with its reason and its detail, as the result records it. Here the finder reported a finding without its `quote` field, which the harness could not read.
 - `3 candidate(s) after dedup` counts the findings the panel judges.
 - The last line says where they landed.
