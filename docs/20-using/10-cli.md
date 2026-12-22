@@ -973,7 +973,7 @@ quorum check --progress plain
 
 | Line | Meaning |
 | --- | --- |
-| `local: reached, its key accepted` | The first request was answered |
+| `local: reached, and it answered` | The first request was answered, so the key it carries, if any, was accepted |
 | `local: not reached (network): check baseUrl, and that the server runs` | The request was lost |
 | `local: its key was refused (http 401): check apiKey or its variable` | The server answered 401 or 403 |
 | `local: failed (http 404): check model and baseUrl` | Any other failure of the first request, as the status it came with or its code word |
@@ -1036,7 +1036,7 @@ A file named `check` is reviewed as `quorum ./check`.
 
 ```text
 checking 3 provider(s): local, research, api
-local: reached, its key accepted
+local: reached, and it answered
 local: JSON mode works
 local: answers in its reply
 local: the reply limit is honoured

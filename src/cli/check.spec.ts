@@ -241,7 +241,7 @@ describe('quorum check', () => {
     expect(code).toBe(EXIT.ok)
     expect(stdout).toBe('')
     const own = (id: string): string[] => [
-      `${id}: reached, its key accepted`,
+      `${id}: reached, and it answered`,
       `${id}: JSON mode works`,
       `${id}: answers in its reply`,
       `${id}: the reply limit is honoured`,
@@ -472,7 +472,7 @@ describe('quorum check', () => {
     })
     const { stderr, stdout } = await check(['-c', path, '-p', 'security'], cwd)
     expect(stderr).not.toContain(String.fromCharCode(0x202E))
-    expect(stderr).toContain('lo<U+202E>cal: reached, its key accepted\n')
+    expect(stderr).toContain('lo<U+202E>cal: reached, and it answered\n')
     expect(stderr).toContain('lo<U+202E>cal: passed (0.0s)\n')
     expect(stdout).not.toContain(String.fromCharCode(0x202E))
     expect(stdout).toContain('lo<U+202E>cal:')
@@ -505,7 +505,7 @@ const PANEL_ROW = /^─+ \d|^(?:research|local) {2,}\S/
 /** The own lines of a provider that passed on the fake llama.cpp server, with a glyph before the verdict. */
 function passedLines(id: string): Array<string | RegExp> {
   return [
-    `${id}: reached, its key accepted`,
+    `${id}: reached, and it answered`,
     `${id}: JSON mode works`,
     `${id}: answers in its reply`,
     `${id}: the reply limit is honoured`,
@@ -662,7 +662,7 @@ describe('quorum check\'s view', () => {
     await vi.waitFor(() => expect(stderr()).toContain('local: passed (50s)\n'))
     expect(stderr().split('\n').slice(0, 2)).toEqual([
       'checking 2 provider(s): research, local',
-      'local: reached, its key accepted',
+      'local: reached, and it answered',
     ])
     expect(stderr().split('\n').filter(line => line.startsWith('research'))).toEqual([])
     expect(heartbeats()).toEqual([])
