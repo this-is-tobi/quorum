@@ -8,7 +8,7 @@ const texts = (check: ProviderCheck): string[] => checkLines(check).map(line => 
 
 describe('checkLines', () => {
   it.each<[string, Partial<ProviderCheck>, string]>([
-    ['reached', {}, 'local: reached, its key accepted'],
+    ['reached', {}, 'local: reached, and it answered'],
     [
       'unreached',
       {
@@ -398,7 +398,7 @@ describe('checkLines', () => {
       capped: true,
       durationMs: 4200,
     }))).toEqual([
-      'local: reached, its key accepted',
+      'local: reached, and it answered',
       'local: JSON mode failed, prompt mode works: set structuredOutput: prompt',
       'local: answers in its reply',
       'local: the reply limit is honoured',
@@ -418,7 +418,7 @@ describe('checkLines', () => {
       passed: true,
     }))
     expect(lines).toEqual([
-      'lo<U+202E>cal: reached, its key accepted',
+      'lo<U+202E>cal: reached, and it answered',
       'lo<U+202E>cal: JSON mode works',
       'lo<U+202E>cal: passed (0.0s)',
     ])

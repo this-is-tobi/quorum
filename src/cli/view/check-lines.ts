@@ -20,7 +20,7 @@ function reachedLine(id: string, { reached }: ProviderCheck): string {
     : ` (${kindWords(reached.failure)})`
   switch (reached.outcome) {
     case 'answered':
-      return `${id}: reached, its key accepted`
+      return `${id}: reached, and it answered`
     case 'unsent':
       return `${id}: not checked: its first request's worst case is over the check's cap of ${CHECK_CAP_TOKENS} tokens`
     case 'unreachable':
