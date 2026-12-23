@@ -27,7 +27,7 @@ export const MAX_RULE_TEXT = 1024
 /** The most UTF-8 bytes the cleaned texts of a profile's rules take in all. */
 export const RULES_CAP = 32_768
 
-/** The most patterns a rule's `paths` holds. */
+/** The most patterns a rule's `paths`, or a profile's, holds. */
 export const MAX_RULE_PATHS = 20
 
 const SHAPE = 'must be an object with an id and a text'
@@ -61,8 +61,8 @@ function idProblem(id: unknown, seen: ReadonlySet<string>): string | undefined {
     : undefined
 }
 
-/** The issues of a rule's `paths` at `path`: none when it is unset, else a list of 1 to 20 patterns `exclude` accepts. */
-function pathsIssues(paths: unknown, path: string): ConfigIssue[] {
+/** The issues of a rule's or a profile's `paths` at `path`: none when it is unset, else a list of 1 to 20 patterns `exclude` accepts. */
+export function pathsIssues(paths: unknown, path: string): ConfigIssue[] {
   if (paths === undefined) return []
   if (!Array.isArray(paths)) {
     return [

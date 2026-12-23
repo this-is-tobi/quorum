@@ -324,6 +324,34 @@ describe('profileIssues', () => {
     }
   })
 
+  it('refuses paths that are not 1 to 20 patterns, each at its own path', () => {
+    const issuesOf = (paths: unknown): ReturnType<typeof profileIssues> => profileIssues({
+      ...valid,
+      id: 'naming',
+      paths,
+    } as unknown as Profile)
+    for (const paths of ['src/**', {}, null, 1]) {
+      expect(issuesOf(paths), JSON.stringify(paths)).toEqual([
+        { path: 'naming.paths', message: 'must be an array of patterns' },
+      ])
+    }
+    for (const paths of [
+      [],
+      Array.from({ length: 21 }, (_, index) => `src/${index}.ts`),
+    ]) {
+      expect(issuesOf(paths), String(paths.length)).toEqual([
+        { path: 'naming.paths', message: 'must hold 1 to 20 patterns' },
+      ])
+    }
+    expect(issuesOf(['src/**', 7, '', 'dist/'])).toEqual([
+      { path: 'naming.paths.1', message: 'must be a string' },
+      { path: 'naming.paths.2', message: 'must not be empty' },
+      { path: 'naming.paths.3', message: 'ends with /, so it matches no file: end it with /** to match what the directory holds' },
+    ])
+    expect(issuesOf(undefined)).toEqual([])
+    expect(issuesOf(Array.from({ length: 20 }, (_, index) => `src/${index}.ts`))).toEqual([])
+  })
+
   it('refuses a changedLinesOnly that is not true or false', () => {
     for (const changedLinesOnly of ['yes', 'true', 1, 0, null, [], {}]) {
       expect(profileIssues({

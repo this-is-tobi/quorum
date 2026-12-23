@@ -121,6 +121,7 @@ const FULL: QuorumConfigFile = {
       ],
       builtInRules: false,
       requireRule: true,
+      paths: ['src/**', '*.md'],
       maxFindings: 20,
       changedLinesOnly: true,
       lenses: [
@@ -177,7 +178,7 @@ describe('configFileSchema', () => {
         'a'.repeat(300),
       ],
     })).toEqual([
-      at('exclude.1', 'ends with /, so it matches no file: end it with /** to leave out what the directory holds'),
+      at('exclude.1', 'ends with /, so it matches no file: end it with /** to match what the directory holds'),
       at('exclude.2', 'must be a string'),
       at('exclude.3', 'must be at most 256 characters long'),
     ])
@@ -390,6 +391,18 @@ describe('configFileSchema', () => {
     'access-control',
   ])('accepts extends: %s', (id) => {
     expect(issuesOf(profile({ extends: id }))).toEqual([])
+  })
+
+  it('refuses a profile\'s paths that are no list of patterns, each pattern at its index', () => {
+    expect(issuesOf(profile({ paths: 'src/**' }))).toEqual([
+      at('profiles.team.paths', 'must be an array'),
+    ])
+    expect(issuesOf(profile({
+      paths: ['src/**', '!src/a.ts', 'dist/'],
+    }))).toEqual([
+      at('profiles.team.paths.1', 'holds !, which negates nothing here: list only the paths to match'),
+      at('profiles.team.paths.2', 'ends with /, so it matches no file: end it with /** to match what the directory holds'),
+    ])
   })
 
   it('refuses an extends that names no built-in profile, and a maxFindings or changedLinesOnly of the wrong shape, at the entry', () => {
@@ -1293,7 +1306,7 @@ describe('configFileSchema', () => {
         ],
       },
       [
-        at('profiles.team.rules.0.paths.1', 'holds !, which negates nothing here: list only the paths to leave out'),
+        at('profiles.team.rules.0.paths.1', 'holds !, which negates nothing here: list only the paths to match'),
       ],
     ],
     [

@@ -122,7 +122,7 @@ describe('ruleIssues', () => {
         },
       ],
       [
-        ['naming.rules.0.paths.1', 'ends with /, so it matches no file: end it with /** to leave out what the directory holds'],
+        ['naming.rules.0.paths.1', 'ends with /, so it matches no file: end it with /** to match what the directory holds'],
       ],
     ],
     [

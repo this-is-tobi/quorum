@@ -1,7 +1,7 @@
 import { presentOf, researchProbe, voteProbe } from './budgets.ts'
 import type { ProfileBudgets } from './budgets.ts'
 import { MAX_SCANNER_RULE, scanReports } from './candidates.ts'
-import { reviewScope } from './coverage.ts'
+import { finderRead, reviewScope } from './coverage.ts'
 import { diffSections, splitDiff } from './diff.ts'
 import type { DiffSection } from './diff.ts'
 import { DOCUMENT_KINDS } from './documents.ts'
@@ -71,6 +71,10 @@ interface Section {
  * requires a rule and sends none asks its research nothing (`asksNothing`): it makes no call, and costs nothing as a profile with nothing
  * left to read does.
  *
+ * A run whose profile has `paths` is planned on the files its finder reads (`finderRead`), as the review plans it: its parts, its rules and the
+ * bound of the votes on its finder's findings are those of a change of these files alone, and one with none of them makes no call. The votes on
+ * its scanner candidates, and on the findings a judgment gives it, are bounded by the whole filtered diff, since its panel judges them on any file.
+ *
  * A vote's reservation depends on a finding that does not exist yet, so each lens's is a bound: the request for
  * a finding at the caps the harness cleans a finder's text to, citing the largest section of the filtered
  * diff and the largest rule the review sends, whole for a voter that states no room or whose room holds it, else the partial context filled to its
@@ -115,8 +119,6 @@ interface Section {
 export function estimateReview(given: readonly ProfileRun[], settings: EstimateSettings, diff: string, sent: (path: string) => boolean = () => false, reports: readonly ScannerReport[] = [], coverage: readonly CoverageReport[] = [], judged?: ReadonlyMap<string, number>): Estimate {
   const scope = reviewScope(diff, settings.excluded, sent)
   const filtered = diffSections(scope.diff)
-  // Each run sends the rules whose paths match a file of the filtered diff, as the review does.
-  const runs = given.map(run => withSent(run, filtered))
   const sections = scope.diff.trim() === ''
     ? undefined
     : splitDiff(scope.diff)
@@ -131,24 +133,35 @@ export function estimateReview(given: readonly ProfileRun[], settings: EstimateS
   })
   const states = readStates(coverage)
   const { relatedCode } = settings
-  const planned = runs.map((run) => {
+  const planned = given.map((compiled) => {
+    // The files its finder reads, and the rules whose paths match one of them, as the review sends them: a judgment asks no finder.
+    const own = finderRead({ scope, sections, filtered }, judged === undefined
+      ? compiled.inPaths
+      : undefined)
+    const run = withSent(compiled, own.filtered)
     const budgets = settings.budgets[run.id]
+    // A finder's finding stands on a file it read: the votes on it are bounded by the largest of those, and a candidate's by the largest of all.
+    const cited = own.filtered === filtered
+      ? largest
+      : own.filtered.length === 0
+        ? undefined
+        : largestSection(own.sections, own.scope.diff)
     const judging = judgingOf(run, largest, budgets, scanned.get(run.id)?.candidates.length ?? 0, states, relatedCode)
     return {
       id: run.id,
       run,
       ...judged !== undefined
         ? noCall(budgets, run, judging, relatedCode, givenOf(run, largest, budgets, judged.get(run.id) ?? 0, states, relatedCode))
-        : largest === undefined || asksNothing(run)
+        : cited === undefined || asksNothing(run)
           ? noCall(budgets, run, judging, relatedCode)
-          : profileEstimate(run, planResearch(run, scope.diff, filtered, {
+          : profileEstimate(run, planResearch(run, own.scope.diff, own.filtered, {
               partTokens: settings.partTokens,
               maxFindings: run.maxFindings,
               replyTokens: budgets.research.replyTokens,
               ...states === undefined
                 ? {}
                 : { coverage: states },
-            }), scope.diff, largest, settings, judging, states),
+            }), own.scope.diff, cited, settings, judging, states),
     }
   })
   const profiles = planned.map(({ estimate }) => estimate)

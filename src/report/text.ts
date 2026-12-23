@@ -319,7 +319,7 @@ function profileLines(result: ReportInput): string[] {
       : ''
     return [
       ...wrap(`${id} (fail-on ${profileFailOn(result, id)}):`, `${count(result.kept as ReadonlyArray<Verdict | PublicVerdict>)} kept, ${count(result.unreviewed as ReadonlyArray<Verdict | PublicVerdict>)} unreviewed, ${discardedOf(result, id)} discarded${outside}${away}${rulesClause(profile)}`).map(inertLine),
-      inertLine(`  ${coverageWords(profile.coverage)}`),
+      inertLine(`  ${coverageWords(profile.coverage, result.meta.leftOut)}`),
       ...full === undefined
         ? []
         : wrap('  ', researchLine(full.meta.profiles[id].research)).map(inertLine),

@@ -3,6 +3,7 @@ import type { ConfigIssue } from './errors.ts'
 import { isRecord } from './output.ts'
 import { defaultPolicy, resolvePolicy } from './policy.ts'
 import { templateParts } from './prompts.ts'
+import { pathsIssues } from './rules.ts'
 import type { FailOn, Profile, Thresholds } from './types.ts'
 
 /** What a profile id matches: the core's own pattern. */
@@ -28,7 +29,7 @@ const OPEN_PART_ISSUE = 'holds a {{ that opens no placeholder: write \\{{ for a 
 /**
  * Every problem that keeps a profile from running, all at once. Each field is checked by shape
  * first, because an untyped caller can hand over anything and a `TypeError` is no report: the
- * profile itself, the id, the lenses (at most `MAX_LENSES`, refused before any is read, and each lens, its `testCoverage` and its `relatedCode` too), the policy, both prompts, `failOn`, `gating`, `requireRule`, `changedLinesOnly`, `testCoverage`, `maxFindings` and
+ * profile itself, the id, the lenses (at most `MAX_LENSES`, refused before any is read, and each lens, its `testCoverage` and its `relatedCode` too), the policy, both prompts, `failOn`, `gating`, `requireRule`, `paths`, `changedLinesOnly`, `testCoverage`, `maxFindings` and
  * the documents (`guidelines`, `doNotReport`, `rules` and `documents`, which are cleaned as a review sends them and refused
  * over their caps, too deep to clean or, for the rules, a repeated id: see `profileDocumentIssues`). What follows the shape
  * is the policy for the lens count and both templates, so a library caller gets the checks a config file gets, and a typo
@@ -56,6 +57,7 @@ export function profileIssues(profile: Profile, fallbackRoot = 'profile'): Confi
   if (profile.gating !== undefined && typeof profile.gating !== 'boolean') issues.push({ path: `${root}.gating`, message: 'must be true or false' })
   else if (profile.gating !== undefined && profile.failOn !== undefined) issues.push({ path: `${root}.gating`, message: 'is deprecated and cannot be set with failOn: remove it' })
   if (profile.requireRule !== undefined && typeof profile.requireRule !== 'boolean') issues.push({ path: `${root}.requireRule`, message: 'must be true or false' })
+  issues.push(...pathsIssues(profile.paths, `${root}.paths`))
   if (profile.changedLinesOnly !== undefined && typeof profile.changedLinesOnly !== 'boolean') issues.push({ path: `${root}.changedLinesOnly`, message: 'must be true or false' })
   if (profile.testCoverage !== undefined && typeof profile.testCoverage !== 'boolean') issues.push({ path: `${root}.testCoverage`, message: 'must be true or false' })
   const maxFindings = positiveIntegerProblem(profile.maxFindings)

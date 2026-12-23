@@ -489,7 +489,7 @@ describe('printConfig', () => {
     expect(print({ profile: securityProfile })).not.toMatch(/\brules\b|requireRule|builtInRules/)
   })
 
-  it('prints a built-in profile\'s maxFindings, changedLinesOnly and unmeasured, and a profile that extends one unmeasured too', () => {
+  it('prints a profile\'s paths, a built-in profile\'s maxFindings, changedLinesOnly and unmeasured, and a profile that extends one unmeasured too', () => {
     const text = printConfig(resolvedConfig({
       providers: { a: SPEC },
       profiles: {
@@ -502,7 +502,12 @@ describe('printConfig', () => {
           requireRule: false,
           builtInRules: false,
         },
-        strict: { extends: 'security', maxFindings: 5, changedLinesOnly: true },
+        strict: {
+          extends: 'security',
+          paths: ['src/**', '*.sql'],
+          maxFindings: 5,
+          changedLinesOnly: true,
+        },
         own: {
           prompts: { research: 'Find style issues.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
           lenses: [
@@ -518,13 +523,13 @@ describe('printConfig', () => {
       const length = lines.slice(from + 1).findIndex(line => /^ {0,2}\S/.test(line))
       return lines.slice(from, from + 1 + length).join('\n')
     }
-    expect(block('security')).not.toMatch(/maxFindings|changedLinesOnly|unmeasured/)
+    expect(block('security')).not.toMatch(/paths|maxFindings|changedLinesOnly|unmeasured/)
     expect(block('code-review')).toMatch(/\n {4}maxFindings: 20\n {4}changedLinesOnly: true\n {4}unmeasured: true$/)
     // The entry's own maxFindings over the base's; changedLinesOnly false is no key; the test coverage and unmeasured follow the base.
     expect(block('team')).toMatch(/\n {4}maxFindings: 40\n {4}testCoverage:\n {6}lenses:\n {8}- absent\n {4}unmeasured: true$/)
     expect(block('team')).not.toMatch(/changedLinesOnly|requireRule/)
-    // A profile that extends security and sets both prints them, and never unmeasured.
-    expect(block('strict')).toMatch(/\n {4}maxFindings: 5\n {4}changedLinesOnly: true$/)
+    // A profile that extends security and sets the three prints them, and never unmeasured.
+    expect(block('strict')).toMatch(/\n {4}paths:\n {6}- src\/\*\*\n {6}- "\*\.sql"\n {4}maxFindings: 5\n {4}changedLinesOnly: true$/)
     expect(block('strict')).not.toContain('unmeasured')
     expect(block('own')).not.toMatch(/maxFindings|changedLinesOnly|unmeasured/)
   })

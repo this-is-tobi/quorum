@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { credentialPlaceholder, fakeCredential } from '../testing/credentials.ts'
 import * as git from '../testing/fixtures/git.ts'
-import { leftOutGaps, reviewScope } from './coverage.ts'
+import { finderRead, leftOutGaps, reviewScope } from './coverage.ts'
 import { diffSections, splitDiff } from './diff.ts'
 import { excludeMatcher } from './exclude.ts'
 import { isWholeDeletion } from './secrets.ts'
+import type { FinderRead, StageRead } from './coverage.ts'
 import type { LeftOutReason } from './types.ts'
 
 const DONNEES = `donn${String.fromCharCode(0xE9)}es.bin`
@@ -538,5 +539,212 @@ describe('leftOutGaps', () => {
     expect(leftOutGaps('security', [
       { file: 'old/.env', reason: 'deleted-secret', rule: 'name' },
     ])).toEqual([])
+  })
+})
+
+describe('finderRead', () => {
+  const workflow = '.github/workflows/ci.yml'
+  const inWorkflows = excludeMatcher(['.github/workflows/*'])
+  const change = (file: string, line = 'x'): string => [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    '@@ -1 +1 @@',
+    '-old',
+    `+${line}`,
+  ].join('\n')
+  const binary = (file: string): string => [`diff --git a/${file} b/${file}`, 'index 1a2b3c4..5d6e7f8 100644', `Binary files a/${file} and b/${file} differ`].join('\n')
+  const stage = (diff: string, excluded?: (path: string) => boolean): StageRead => {
+    const scope = reviewScope(diff, excluded)
+    return {
+      scope,
+      sections: splitDiff(scope.diff),
+      filtered: diffSections(scope.diff),
+    }
+  }
+  const scoped = (diff: string, excluded?: (path: string) => boolean): FinderRead => finderRead(stage(diff, excluded), inWorkflows)
+
+  it('reads what the stages read, the same objects, for a profile with no paths', () => {
+    const read = stage([
+      change('src/a.js'),
+      binary('img.png'),
+    ].join('\n'))
+    const own = finderRead(read)
+    expect(own.scope).toBe(read.scope)
+    expect(own.sections).toBe(read.sections)
+    expect(own.filtered).toBe(read.filtered)
+    expect(own.reads('src/a.js')).toBe(true)
+  })
+
+  it('reads the sections of the files its paths match, in the diff\'s order, and calls every other file excluded', () => {
+    const own = scoped([
+      change('src/a.js'),
+      change(workflow),
+      change('src/b.js'),
+      change('.github/workflows/release.yml'),
+    ].join('\n'))
+    expect(own.scope.diff).toBe([
+      change(workflow),
+      change('.github/workflows/release.yml'),
+    ].join('\n'))
+    expect(own.filtered).toEqual(diffSections(own.scope.diff))
+    expect([
+      ...own.sections.keys(),
+    ]).toEqual([workflow, '.github/workflows/release.yml'])
+    expect(own.scope.files).toEqual([
+      'src/a.js',
+      workflow,
+      'src/b.js',
+      '.github/workflows/release.yml',
+    ])
+    expect(own.scope.leftOut).toEqual([
+      { file: 'src/a.js', reason: 'excluded' },
+      { file: 'src/b.js', reason: 'excluded' },
+    ])
+    expect(own.reads(workflow)).toBe(true)
+    expect(own.reads('src/a.js')).toBe(false)
+    // A file the source left out before it made the diff is judged by its path as well.
+    expect(own.reads('.github/workflows/gone.yml')).toBe(true)
+  })
+
+  it('reads the same diff, and the same sections, when its paths match every file', () => {
+    const read = stage(change(workflow))
+    const own = finderRead(read, inWorkflows)
+    expect(own.scope.diff).toBe(read.scope.diff)
+    expect(own.sections).toBe(read.sections)
+    expect(own.filtered).toBe(read.filtered)
+    expect(own.scope.leftOut).toEqual([])
+  })
+
+  it('reads nothing when its paths match no file, the text before the first header included', () => {
+    const own = scoped([
+      'From 1a2b3c4 Mon Sep 17 00:00:00 2001',
+      'Subject: [PATCH] edit',
+      '',
+      change('src/a.js'),
+    ].join('\n'))
+    expect(own.scope.diff).toBe('')
+    expect(own.filtered).toEqual([])
+    expect(own.sections.size).toBe(0)
+    expect(own.scope.leftOut).toEqual([
+      { file: 'src/a.js', reason: 'excluded' },
+      { file: '', reason: 'excluded' },
+    ])
+  })
+
+  it('keeps the text before the first header beside a file it reads', () => {
+    const mail = ['From 1a2b3c4 Mon Sep 17 00:00:00 2001', 'Subject: [PATCH] edit', ''].join('\n')
+    const own = scoped([
+      mail,
+      change('src/a.js'),
+      change(workflow),
+    ].join('\n'))
+    expect(own.scope.diff).toBe([
+      mail,
+      change(workflow),
+    ].join('\n'))
+    expect(own.scope.leftOut).toEqual([
+      { file: 'src/a.js', reason: 'excluded' },
+    ])
+  })
+
+  it('reads the whole diff when a hunk stands before the first header, and when no header names a file, since its files cannot be told', () => {
+    const plain = [
+      '--- src/a.js',
+      '+++ src/a.js',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+    for (const diff of [
+      plain,
+      [
+        plain,
+        change('src/b.js'),
+      ].join('\n'),
+    ]) {
+      const read = stage(diff)
+      const own = finderRead(read, inWorkflows)
+      expect(own.scope).toBe(read.scope)
+      expect(own.filtered).toBe(read.filtered)
+      expect(own.reads('src/b.js')).toBe(true)
+    }
+  })
+
+  it('reads a section whose header names no path it can read', () => {
+    const unreadable = [
+      'diff --git what',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+    const own = scoped([
+      change('src/a.js'),
+      unreadable,
+    ].join('\n'))
+    expect(own.scope.diff).toBe(unreadable)
+    expect(own.scope.leftOut).toEqual([
+      { file: 'src/a.js', reason: 'excluded' },
+    ])
+  })
+
+  it('reads every section of a file whose own lines name another path than its header, as exclude keeps it', () => {
+    // Git does not quote a path that holds a space, so this header reads as a rename to dist/auth.js.
+    const moved = [
+      'diff --git a/src/auth.js b/src/x b/dist/auth.js',
+      'similarity index 90%',
+      'rename from src/auth.js',
+      'rename to src/x b/dist/auth.js',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+    const own = scoped([
+      change('src/a.js'),
+      moved,
+      change('dist/auth.js'),
+    ].join('\n'))
+    expect(own.scope.diff).toBe([
+      moved,
+      change('dist/auth.js'),
+    ].join('\n'))
+    expect(own.reads('dist/auth.js')).toBe(true)
+  })
+
+  it('reads a file by the name a rename gives it', () => {
+    const renamed = (from: string, to: string): string => [
+      `diff --git a/${from} b/${to}`,
+      'similarity index 90%',
+      `rename from ${from}`,
+      `rename to ${to}`,
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+    expect(scoped(renamed('ci.yml', workflow)).filtered).toHaveLength(1)
+    expect(scoped(renamed(workflow, 'ci.yml')).filtered).toEqual([])
+  })
+
+  it('leaves the files outside its paths out of what it cannot read, and keeps its own and the ones with no name', () => {
+    const secret = change('src/key.js', `const k = '${fakeCredential('aws-key')}'`)
+    const held = change('.github/workflows/key.yml', `k: ${fakeCredential('aws-key')}`)
+    const diff = [
+      binary('img.png'),
+      secret,
+      held,
+      change('package-lock.json'),
+      change(workflow),
+      'Submodule vendor/lib 1a2b3c4..5d6e7f8:',
+    ].join('\n')
+    const read = stage(diff, excludeMatcher(['package-lock.json']))
+    const own = finderRead(read, inWorkflows)
+    expect(leftOutGaps('ci', read.scope.leftOut).map(({ reason }) => reason)).toEqual(['binary', 'submodule', 'secret'])
+    expect(own.scope.leftOut).toEqual([
+      { file: '.github/workflows/key.yml', reason: 'secret', rule: 'aws-key' },
+      { file: '', reason: 'submodule' },
+      { file: 'img.png', reason: 'excluded' },
+      { file: 'src/key.js', reason: 'excluded' },
+      { file: 'package-lock.json', reason: 'excluded' },
+    ])
   })
 })

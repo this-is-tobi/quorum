@@ -2898,7 +2898,7 @@ describe('excludes', () => {
       profiles: [securityProfile],
       exclude: ['vendor/', 7] as never,
     }, portsFor(securityProfile, provider)))).toEqual([
-      'exclude.0: ends with /, so it matches no file: end it with /** to leave out what the directory holds',
+      'exclude.0: ends with /, so it matches no file: end it with /** to match what the directory holds',
       'exclude.1: must be a string',
     ])
     expect(issuesOf(() => createQuorum({
@@ -6655,7 +6655,7 @@ describe('adaptations', () => {
       { file: 'b.js', status: 'reviewed' },
       { file: 'c.js', status: 'reviewed' },
     ])
-    expect(coverageWords(coverage)).toBe('2 of 3 files reviewed, 1 in part')
+    expect(coverageWords(coverage, result.meta.leftOut)).toBe('2 of 3 files reviewed, 1 in part')
     expect(resultSchema.parse(JSON.parse(JSON.stringify(result)))).toEqual(JSON.parse(JSON.stringify(result)))
   })
 
@@ -13045,5 +13045,275 @@ describe('the servers\' windows at a review\'s start', () => {
     expect(result.meta.incomplete.map(entry => entry.reason)).toEqual(['interrupted'])
     expect(research.requests).toEqual([])
     expect(clock.pending()).toBe(0)
+  })
+})
+
+describe('a profile\'s paths', () => {
+  const WORKFLOW = '.github/workflows/ci.yml'
+  /** `naming`, for the workflow files of a change alone. */
+  const scoped: Profile = {
+    ...naming,
+    id: 'ci',
+    paths: ['.github/workflows/*'],
+  }
+  /** A file one of whose lines the change replaces with `line`. */
+  const change = (file: string, line: string): string => [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    '@@ -1 +1 @@',
+    '-old',
+    `+${line}`,
+  ].join('\n')
+  const image = ['diff --git a/img.png b/img.png', 'index 1a2b3c4..5d6e7f8 100644', 'Binary files a/img.png and b/img.png differ'].join('\n')
+  const both = [
+    change('src/a.js', 'run(IN_SOURCE)'),
+    change(WORKFLOW, 'run: IN_WORKFLOW'),
+  ].join('\n')
+  const cites = (file: string, quote: string): Record<string, unknown> => ({
+    file,
+    line: 1,
+    category: 'naming',
+    quote,
+    summary: 'misleads',
+  })
+  const diffOf = (request: CompletionRequest): string => request.messages[0].content
+
+  /** A review by `profiles`, each with the finder and the voter of its id, or the `finder` and the `voter` every one shares. */
+  async function reviewed(profiles: readonly Profile[], input: ReviewInput, finder: Provider, voter: Provider = fake('voter', () => vote(true)), options: Omit<QuorumOptions, 'profiles'> = {}): Promise<{ readonly result: QuorumResult, readonly events: QuorumEvent[] }> {
+    const events: QuorumEvent[] = []
+    const result = await createQuorum({ ...options, profiles }, {
+      profiles: Object.assign({}, ...profiles.map(profile => portsFor(profile, finder, voter).profiles)) as QuorumPorts['profiles'],
+      events: event => events.push(event),
+    }).review(input)
+    return { result, events }
+  }
+
+  it('sends the finder of a profile the files its paths match, and every other profile the whole change', async () => {
+    const finder = fake('finder', () => findings())
+    const { result } = await reviewed([scoped, naming], { diff: both }, finder)
+    const [own, whole] = finder.requests.map(diffOf)
+    expect(own).toContain('IN_WORKFLOW')
+    expect(own).not.toContain('IN_SOURCE')
+    expect(own).not.toContain('src/a.js')
+    expect(whole).toContain('IN_WORKFLOW')
+    expect(whole).toContain('IN_SOURCE')
+    expect(result.meta.profiles.ci.coverage).toEqual([
+      { file: 'src/a.js', status: 'excluded' },
+      { file: WORKFLOW, status: 'reviewed' },
+    ])
+    expect(result.meta.profiles.naming.coverage.map(({ status }) => status)).toEqual(['reviewed', 'reviewed'])
+    // The list of the files left out is the review's: a profile's paths leave none out of it.
+    expect(result.meta.leftOut).toEqual([])
+    expect(result.meta.incomplete).toEqual([])
+    expect(resultSchema.safeParse(JSON.parse(JSON.stringify(result))).success).toBe(true)
+  })
+
+  it('sends the request it would send for a change of its files alone', async () => {
+    const [mixed, alone, unscoped] = [
+      fake('finder', () => findings()),
+      fake('finder', () => findings()),
+      fake('finder', () => findings()),
+    ]
+    await reviewed([scoped], { diff: both }, mixed)
+    await reviewed([scoped], {
+      diff: change(WORKFLOW, 'run: IN_WORKFLOW'),
+    }, alone)
+    const { paths: _paths, ...open } = scoped
+    await reviewed([open], {
+      diff: change(WORKFLOW, 'run: IN_WORKFLOW'),
+    }, unscoped)
+    expect(plain(mixed.requests[0])).toEqual(plain(alone.requests[0]))
+    expect(plain(alone.requests[0])).toEqual(plain(unscoped.requests[0]))
+  })
+
+  it('drops a finding on a file its finder was not sent, and has the others voted on their file', async () => {
+    const finder = fake('finder', () => findings(cites('src/a.js', 'run(IN_SOURCE)'), cites(WORKFLOW, 'run: IN_WORKFLOW')))
+    const voter = fake('voter', () => vote(true))
+    const { result } = await reviewed([scoped], { diff: both }, finder, voter)
+    expect(result.kept.map(({ file }) => file)).toEqual([WORKFLOW])
+    expect(result.meta.profiles.ci.invalidFindings).toBe(1)
+    expect(voter.requests).toHaveLength(1)
+    expect(diffOf(voter.requests[0])).toContain('IN_WORKFLOW')
+    expect(diffOf(voter.requests[0])).not.toContain('IN_SOURCE')
+  })
+
+  it('makes no call and records no gap when its paths match no file of the change', async () => {
+    const finder = fake('finder', () => findings())
+    const { result, events } = await reviewed([scoped], {
+      diff: [
+        change('src/a.js', 'x'),
+        image,
+      ].join('\n'),
+    }, finder)
+    expect(finder.requests).toEqual([])
+    expect(result.meta.profiles.ci).toMatchObject({
+      research: { parts: 0, listed: 0, panel: 0 },
+      coverage: [
+        { file: 'src/a.js', status: 'excluded' },
+        { file: 'img.png', status: 'excluded' },
+      ],
+    })
+    // It requires no rule: the words of a profile that asks nothing for want of one are not its own.
+    expect(Object.hasOwn(result.meta.profiles.ci, 'asksNothing')).toBe(false)
+    expect(result.meta.incomplete).toEqual([])
+    expect(events.find(event => event.type === 'stage:start' && event.stage === 'research')).toMatchObject({ parts: 0 })
+  })
+
+  it('leaves its unread files as no gap of the profile, and a gap of every profile that reads them', async () => {
+    const wide = change('src/wide.js', 'y'.repeat(60_000))
+    const finder: Fake = {
+      ...fake('finder', () => findings()),
+      window: 32_768,
+      room: request => 32_768 - requestTokens(request) - 512 - (request.replyTokens ?? 16_000),
+    }
+    const skipped: LeftOutFile = { file: 'vendor/lib', reason: 'submodule' }
+    const { result } = await reviewed([scoped, naming], {
+      diff: [
+        image,
+        wide,
+        change(WORKFLOW, 'run: x'),
+      ].join('\n'),
+      leftOut: [skipped],
+    }, finder)
+    expect(result.meta.incomplete.map(({ profile, reason }) => [profile, reason])).toEqual([
+      ['naming', 'binary'],
+      ['naming', 'submodule'],
+      ['naming', 'too-large'],
+    ])
+    expect(result.meta.leftOut).toEqual([
+      skipped,
+      { file: 'img.png', reason: 'binary' },
+    ])
+    expect(result.meta.profiles.ci.coverage).toEqual([
+      { file: 'img.png', status: 'excluded' },
+      { file: 'src/wide.js', status: 'excluded' },
+      { file: WORKFLOW, status: 'reviewed' },
+    ])
+  })
+
+  it('packs its own files into parts, and lists no other in them', async () => {
+    const hunks = (file: string): string => [
+      `diff --git a/${file} b/${file}`,
+      `--- a/${file}`,
+      `+++ b/${file}`,
+      ...[1, 11].flatMap(line => [`@@ -${line} +${line} @@`, '-old', `+${'y'.repeat(700)}`]),
+    ].join('\n')
+    const finder: Fake = {
+      ...fake('finder', () => findings()),
+      window: 200_000,
+      room: request => 200_000 - requestTokens(request) - 512 - (request.replyTokens ?? 16_000),
+    }
+    const { result } = await reviewed([scoped], {
+      diff: [
+        hunks('src/a.js'),
+        hunks(WORKFLOW),
+      ].join('\n'),
+    }, finder, undefined, { partTokens: 1024 })
+    expect(finder.requests).toHaveLength(2)
+    for (const request of finder.requests) expect(diffOf(request)).not.toContain('src/a.js')
+    expect(result.meta.profiles.ci.research.parts).toBe(2)
+  })
+
+  it('sends the rules that apply to a file its finder reads', async () => {
+    const ruled: Profile = {
+      ...scoped,
+      rules: [
+        {
+          id: 'source',
+          text: 'No any.',
+          paths: ['src/**'],
+        },
+        { id: 'pinned', text: 'Pin each action.' },
+      ],
+    }
+    const finder = fake('finder', () => findings())
+    const { result } = await reviewed([ruled], { diff: both }, finder)
+    expect(diffOf(finder.requests[0])).toContain('Pin each action.')
+    expect(diffOf(finder.requests[0])).not.toContain('No any.')
+    expect(result.meta.profiles.ci.rules).toEqual({ listed: 2, sent: 1 })
+  })
+
+  it('has its panel judge a scanner\'s issue on any file, since the operator named the profile for the report', async () => {
+    const voter = fake('voter', () => vote(true))
+    const { result } = await reviewed([scoped], {
+      diff: change('src/a.js', 'run(IN_SOURCE)'),
+      context: {
+        reports: [
+          {
+            format: 'sarif',
+            profile: 'ci',
+            scanner: 'Semgrep',
+            problems: [],
+            skipped: 0,
+            unreadable: 0,
+            issues: [
+              {
+                path: 'src/a.js',
+                line: 1,
+                scanner: 'Semgrep',
+                ruleId: 'js.exec',
+                ruleText: 'Runs its input.',
+                message: 'runs its input',
+                level: 'warning',
+              },
+            ],
+          },
+        ],
+      },
+    }, fake('finder', () => findings()), voter)
+    expect(result.kept.map(({ file, foundBy }) => [file, foundBy.kind])).toEqual([
+      ['src/a.js', 'scanner'],
+    ])
+    expect(diffOf(voter.requests[0])).toContain('IN_SOURCE')
+  })
+
+  it('has its panel judge a given finding on any file, with the rules of the whole change', async () => {
+    const voter = fake('voter', () => vote(true))
+    const ruled: Profile = {
+      ...scoped,
+      rules: [
+        {
+          id: 'source',
+          text: 'No any.',
+          paths: ['src/**'],
+        },
+      ],
+    }
+    const result = await createQuorum({
+      profiles: [ruled],
+    }, portsFor(ruled, voter)).judge({
+      diff: both,
+      findings: [
+        {
+          profile: 'ci',
+          file: 'src/a.js',
+          line: 1,
+          category: 'naming',
+          rule: 'source',
+          summary: 'misleads',
+        },
+      ],
+    })
+    expect(result.kept.map(({ file, rule }) => [file, rule])).toEqual([
+      ['src/a.js', 'source'],
+    ])
+    expect(result.meta.profiles.ci.coverage.map(({ status }) => status)).toEqual(['unreviewed', 'unreviewed'])
+  })
+
+  it('rejects a review whose every call found its provider down, whatever a profile with nothing to read made', async () => {
+    const down = fake('finder', () => {
+      throw new ProviderError({ providerId: 'finder', kind: 'network', message: 'refused' })
+    })
+    const error = await reviewed([scoped, naming], {
+      diff: change('src/a.js', 'x'),
+    }, down).catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(ProviderDownError)
+  })
+
+  it('refuses paths that are no list of patterns', () => {
+    const create = (paths: unknown) => () => run({ ...scoped, paths } as unknown as Profile)
+    expect(issuesOf(create('src/**'))).toEqual(['ci.paths: must be an array of patterns'])
+    expect(issuesOf(create([]))).toEqual(['ci.paths: must hold 1 to 20 patterns'])
   })
 })

@@ -113,6 +113,8 @@ export interface ProfileRun {
   readonly sent?: readonly ReviewRule[]
   /** Whether every finding must cite a rule the review sent (`Profile.requireRule`): a finding that cites none, or whose citation fails its check, is dropped. */
   readonly requireRule: boolean
+  /** Whether the finder reads a file by its path (`Profile.paths`), compiled once from the patterns: undefined for a profile with none, whose finder reads every file. */
+  readonly inPaths?: (path: string) => boolean
   /** The findings each research request of the profile asks for at most: its own `maxFindings`, else the quorum's. It sizes the profile's requests, its reply budgets and rooms, and the saturation of its replies; the panel's cap is the review's `findingsCap`. */
   readonly maxFindings: number
   /** Whether `maxFindings` is the profile's own: the lever a gap or a summary names to raise it is then the profile's setting, not the quorum's. */

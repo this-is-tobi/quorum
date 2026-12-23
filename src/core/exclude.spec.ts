@@ -53,9 +53,9 @@ describe('patternProblem', () => {
       'must be at most 256 characters long',
     ],
     ['src\\gen\\*.ts', 'holds \\, which escapes nothing here: write / between directories, and every other character as it is'],
-    ['!keep.lock', 'holds !, which negates nothing here: list only the paths to leave out'],
+    ['!keep.lock', 'holds !, which negates nothing here: list only the paths to match'],
     ['*.{js,ts}', 'holds {, which lists no alternatives here: write one pattern for each'],
-    ['vendor/', 'ends with /, so it matches no file: end it with /** to leave out what the directory holds'],
+    ['vendor/', 'ends with /, so it matches no file: end it with /** to match what the directory holds'],
     ['**.js', 'holds ** inside a name: ** stands for whole directories, as in **/*.min.js, and * for any characters of a name'],
     ['a//b', EMPTY_OR_DOT_NAME],
     ['./dist/**', EMPTY_OR_DOT_NAME],
@@ -84,7 +84,7 @@ describe('excludeIssues', () => {
     ])
     expect(excludeIssues(['*.lock', 3, 'vendor/'])).toEqual([
       { path: 'exclude.1', message: 'must be a string' },
-      { path: 'exclude.2', message: 'ends with /, so it matches no file: end it with /** to leave out what the directory holds' },
+      { path: 'exclude.2', message: 'ends with /, so it matches no file: end it with /** to match what the directory holds' },
     ])
     expect(excludeIssues(Array.from({ length: 101 }).fill('*.lock'))).toEqual([
       { path: 'exclude', message: 'must hold at most 100 patterns' },

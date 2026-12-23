@@ -493,7 +493,7 @@ function rulesOf(id: string, entry: ProfileEntry, base: readonly ReviewRule[], a
  * Whether an entry is the shape a 0.14.0 config gave a profile of its own under the id of a built-in profile released since: its id is
  * a built-in profile's other than `security` (the one 0.14.0 shipped), it has no `extends`, and it brings both its own research
  * template and its own lenses. It would now start from the built-in and silently take what it sets none of (the finding cap,
- * `changedLinesOnly`, the do-not-report text, the rules and the `failOn`), so it is refused for the entry to say which it means.
+ * `changedLinesOnly`, its `paths`, the do-not-report text, the rules and the `failOn`), so it is refused for the entry to say which it means.
  */
 function namesBuiltInProfileOfItsOwn(id: string, entry: ProfileEntry, builtIn: ReadonlyMap<string, Profile>): boolean {
   return own(entry, 'extends') === undefined
@@ -585,6 +585,7 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
     ...ruleRepository,
   ]
   const requireRule = own(entry, 'requireRule') ?? base?.requireRule
+  const paths = own(entry, 'paths') ?? base?.paths
   const maxFindings = own(entry, 'maxFindings') ?? base?.maxFindings
   const changedLinesOnly = own(entry, 'changedLinesOnly') ?? base?.changedLinesOnly
 
@@ -617,6 +618,9 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
     ...requireRule === true
       ? { requireRule }
       : {},
+    ...paths === undefined
+      ? {}
+      : { paths },
     ...maxFindings === undefined
       ? {}
       : { maxFindings },
@@ -701,7 +705,8 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
  * profile then says so in `builtInRules`), then the entry's `rules`, each rule written in the config and each rules file a
  * document of kind `rules`, checked together with the base's (`ruleIssues`) and told at the entry that repeats an id or takes a
  * cap over, as `rulesOf` words it; a `{ repository }` rules file joins `repository`, kind `rules`. Its `requireRule` is the
- * entry's, else the base's, and is set only when `true`. Its `maxFindings` is the entry's, else the base's, and its `changedLinesOnly`
+ * entry's, else the base's, and is set only when `true`. Its `paths` are the entry's, else the base's, never both, so an entry's `['**']`
+ * reads every file over a base that names some. Its `maxFindings` is the entry's, else the base's, and its `changedLinesOnly`
  * the entry's, else the base's, set only when `true`, so an entry's `false` turns a base's off and a profile that sets neither holds neither key.
  * Its `testCoverage` is the entry's, else the base's, set only when `true` too, and so is each lens's: as the entry writes it for the lenses
  * it writes, else the base's lens's, which an entry that turns the profile's off leaves behind with it. Each lens's `relatedCode` is

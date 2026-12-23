@@ -185,7 +185,7 @@ function profileTable(view: PublicView): Listing {
   return listing(`${TABLE_HEAD}\n${TABLE_RULE}`, {
     headSep: '\n',
     countSep: '\n\n',
-  }, Object.entries(view.meta.profiles).map(([id, profile]) => textItem(`| ${id} | ${profileFailOn(view, id)} | ${kept.get(id) ?? 0} | ${unreviewed.get(id) ?? 0} | ${discardedOf(view, id)} | ${profile.invalidFindings} | ${coverageWords(profile.coverage)}${awayWords(profile)}${askedNothing(profile)} |`)))
+  }, Object.entries(view.meta.profiles).map(([id, profile]) => textItem(`| ${id} | ${profileFailOn(view, id)} | ${kept.get(id) ?? 0} | ${unreviewed.get(id) ?? 0} | ${discardedOf(view, id)} | ${profile.invalidFindings} | ${coverageWords(profile.coverage, view.meta.leftOut)}${awayWords(profile)}${askedNothing(profile)} |`)))
 }
 
 /** What a changed-lines profile that dropped findings for standing away from the change adds to its coverage cell, `; 2 finding(s) away from the changed lines`: nothing for a profile with none, and the column of the findings outside the diff keeps its own count. No `|` and no text of a model or a diff. */

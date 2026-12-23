@@ -153,7 +153,7 @@ Its do-not-report list, 392 bytes, reaches the finder alone:
 
 A program spreads a built-in profile into a new object, as it does `securityProfile`, and sets what it wants over it: `{ ...codeReviewProfile, maxFindings: 40 }` asks the finder for 40 findings a request, over the profile's 20 ([Reply budgets](./20-configuration.md#reply-budgets) says what the ask costs and what limits it), and `{ ...performanceProfile, changedLinesOnly: false }` keeps a finding anywhere in the diff. A config entry named for a built-in profile starts from it and takes what it does not set: an entry named `code-review`, `best-practices`, `performance` or `access-control` keeps the built-in's finding cap, `changedLinesOnly`, do-not-report text and `failOn: none`, and, for `best-practices` and `performance`, its rules and `requireRule`. A profile of your own that took one of these names before they were built in would take all of that without a word, and its `failOn` would read as it was set while most findings that could trip it were dropped. So an entry named after one of them that has no `extends` and brings both its own research template and its own lenses, the shape of a profile of its own, is refused before any call, `--print-config` included: `profiles.<id>: is named after the built-in <id> profile and brings its own research template and lenses: set extends: <id> to start from the built-in, or rename the profile to keep it your own`. Say `extends` to start from the built-in, or rename the profile to keep it yours. An entry that sets only the template, or only the lenses, starts from the built-in as written. `builtInDoNotReport: false` drops its do-not-report text and `builtInRules: false` its rules, as [Rules and guidelines](./45-rules-and-guidelines.md#builtindonotreport) says. A profile that requires a rule and lists none asks its finder nothing, so drop the rules of `best-practices` or `performance` only to put others in their place.
 
-A config does the same without code. An entry `extends` any built-in profile, not `security` alone, and sets `maxFindings`, `changedLinesOnly` and `testCoverage` of its own, each the base's when unset; `changedLinesOnly: false` turns off a base that sets it, `testCoverage: false` turns off the test coverage `best-practices` reads (and the flag its `absent` lens carries with it, so a profile that extends `best-practices` is sent none, and warns of none), a lens an entry writes holds the `testCoverage` it states (the entry's lenses replace the base's, so a profile that extends `best-practices` and writes its own lenses sets `testCoverage: true` on the one that asks for the line), a lens an entry writes holds the `relatedCode` it states too, while a profile that extends a built-in profile and writes no lenses inherits the flags of its lenses (`extends: security` asks on `reachability` and `defenses`, and a profile that writes its own `lenses` asks on the ones that set `relatedCode: true`), and `maxFindings` is a positive integer (`profiles.<id>.maxFindings: must be at least 1`, at the entry, exit `2`, for a `0`). A profile that `extends` an advisory built-in (`code-review`, `best-practices`, `performance` or `access-control`) takes its `failOn: none` unless it sets one, so a team that wants it to gate sets `failOn`. An `extends` that names no built-in profile is refused: `profiles.<id>.extends: must be one of security, code-review, best-practices, performance or access-control`.
+A config does the same without code. An entry `extends` any built-in profile, not `security` alone, and sets `paths`, `maxFindings`, `changedLinesOnly` and `testCoverage` of its own, each the base's when unset; `paths` replace the base's, never add to them; `changedLinesOnly: false` turns off a base that sets it, `testCoverage: false` turns off the test coverage `best-practices` reads (and the flag its `absent` lens carries with it, so a profile that extends `best-practices` is sent none, and warns of none), a lens an entry writes holds the `testCoverage` it states (the entry's lenses replace the base's, so a profile that extends `best-practices` and writes its own lenses sets `testCoverage: true` on the one that asks for the line), a lens an entry writes holds the `relatedCode` it states too, while a profile that extends a built-in profile and writes no lenses inherits the flags of its lenses (`extends: security` asks on `reachability` and `defenses`, and a profile that writes its own `lenses` asks on the ones that set `relatedCode: true`), and `maxFindings` is a positive integer (`profiles.<id>.maxFindings: must be at least 1`, at the entry, exit `2`, for a `0`). A profile that `extends` an advisory built-in (`code-review`, `best-practices`, `performance` or `access-control`) takes its `failOn: none` unless it sets one, so a team that wants it to gate sets `failOn`. An `extends` that names no built-in profile is refused: `profiles.<id>.extends: must be one of security, code-review, best-practices, performance or access-control`.
 
 ```yaml
 profiles:
@@ -164,7 +164,7 @@ profiles:
     changedLinesOnly: false
 ```
 
-`--print-config` prints both under a profile that holds them, `testCoverage: { lenses: [<ids>] }` under a profile that reads test coverage, naming the lenses that are sent it, `relatedCode: { lenses: [<ids>] }` under every profile while the config's `relatedCode` is on, naming the lenses that ask for it (`[]` for a profile with none), and `unmeasured: true` under a profile that is or extends one no labelled set measures, so `team-practices` prints `maxFindings: 40`, `testCoverage` with its `absent` lens and `unmeasured: true` (it holds no `changedLinesOnly`), and `code-review` prints `maxFindings: 20`, `changedLinesOnly: true` and `unmeasured: true`: [Printing the resolved config](./10-cli.md#printing-the-resolved-config). A config's top-level `maxFindings` sizes the requests of a profile that holds none, so it never changes the 20 of a built-in profile or of one that extends it.
+`--print-config` prints `paths`, `maxFindings` and `changedLinesOnly` under a profile that holds them, `testCoverage: { lenses: [<ids>] }` under a profile that reads test coverage, naming the lenses that are sent it, `relatedCode: { lenses: [<ids>] }` under every profile while the config's `relatedCode` is on, naming the lenses that ask for it (`[]` for a profile with none), and `unmeasured: true` under a profile that is or extends one no labelled set measures, so `team-practices` prints `maxFindings: 40`, `testCoverage` with its `absent` lens and `unmeasured: true` (it holds no `changedLinesOnly`), and `code-review` prints `maxFindings: 20`, `changedLinesOnly: true` and `unmeasured: true`: [Printing the resolved config](./10-cli.md#printing-the-resolved-config). A config's top-level `maxFindings` sizes the requests of a profile that holds none, so it never changes the 20 of a built-in profile or of one that extends it.
 
 ## Writing a profile
 
@@ -182,6 +182,7 @@ profiles:
 | `documents` | `ReviewDocument[]` | Optional: the guidelines, do-not-report and rules documents of the profile's configuration, [Guidelines](#guidelines) |
 | `rules` | `ReviewRule[]` | Optional: the profile's own review rules, a finding may cite by id: [Review rules](./45-rules-and-guidelines.md#review-rules) |
 | `requireRule` | `boolean` | Optional, `false` when unset: every finding must cite a rule the review sent, or it is dropped: [Review rules](./45-rules-and-guidelines.md#review-rules) |
+| `paths` | `string[]` | Optional, every file when unset: 1 to 20 patterns of the files the profile's research reads: [The files a profile reads](#the-files-a-profile-reads) |
 | `changedLinesOnly` | `boolean` | Optional, `false` when unset: a finding stands only within two rows of a row the change adds or removes, and any other is dropped as away from the change. quorum's git sources show three rows of context, so on such a diff it drops a finding on the outermost context row of a hunk; on a `-U20` diff, whose hunks hold twenty rows of context, it drops every finding more than two rows from a changed one; on a path review, whose diff only adds, none. Each is counted in `meta.profiles.<id>.awayFromChange`, apart from the findings outside the diff: [Per profile](../95-reference/20-json-result.md#per-profile) |
 | `testCoverage` | `boolean` | Optional, `false` when unset (`best-practices` sets it): the profile reads test coverage. When the review reads a coverage report (`ReviewContext.testCoverage`: [Test coverage](../95-reference/30-library-api.md#test-coverage)), each research request of the profile carries a block of the changed lines of its own files by the state the report gives them (`covered`, `zero` hits, a missed branch or not measured), within a quarter of the request's room so no part outgrows its window, each of its findings carries the state of its line (`testCoverage` of [a verdict](../95-reference/20-json-result.md#a-verdict)), and a lens that sets `testCoverage` is sent the cited file's line. No finding is dropped on a report's word, and a profile that sets none sends and records what it always did, while a review that reads no report sends a profile that sets it the requests it always sent. The profile records `meta.profiles.<id>.testCoverage`, `read` or `none`: [Per profile](../95-reference/20-json-result.md#per-profile) |
 | `maxFindings` | `number` | Optional, the review's `maxFindings` when unset (50): the findings each research request of the profile asks for at most, a positive integer, over the review's for this profile alone. It is the profile's ask, never the panel's cap, which stays the review's `findingsCap`, one for every profile: [Reply budgets](./20-configuration.md#reply-budgets) |
@@ -217,6 +218,31 @@ export const naming: Profile = {
 
 With two lenses, that policy makes 2 of 2 kept votes `high` and 1 of 2 `medium`.
 
+### The files a profile reads
+
+A profile made for one kind of file names those files in `paths`, and its research is sent them alone:
+
+```yaml
+profiles:
+  security: {}
+  migrations:
+    extends: security
+    paths:
+    - db/migrations/**
+    - "*.sql"
+```
+
+A pattern is one of [`exclude`'s](./20-configuration.md#excludes): `*.sql` matches a name in any directory, and `db/migrations/**` everything inside that one, from the root.
+
+- **What it saves.** The research of `migrations` is planned, estimated and sent on the files its patterns match, as if the change held no other. A change with none of them costs it nothing: it makes no research call, and the log says `no research call to make for this change`.
+- **What it does not read is said, and is no gap.** Every other file is `excluded` in that profile's [coverage](../95-reference/20-json-result.md#coverage), and the reports count it apart from the files `exclude` left out: `2 of 40 files reviewed, 38 outside its paths`. A binary file, a submodule, a held secret or a hunk too large is a gap only of the profiles whose paths match the file.
+- **Keep a profile that reads every file.** A file outside the paths of every profile that runs is read by none, and nothing fails for it.
+- **What quorum cannot place is read all the same**, since leaving it out would hide code: a section whose header names no path quorum can read, a renamed file whose lines name another path than its header, and the whole diff when a hunk stands before its first header.
+- **Rules follow.** The profile sends the [review rules](./45-rules-and-guidelines.md#review-rules) that apply to a file it reads.
+- **The panel is not bound by it.** A [scanner's report](./85-scanner-reports.md) names the profile that judges its issues, and so does a finding given to [`judge`](../95-reference/30-library-api.md#judge): that profile's panel judges them on any file.
+
+`paths` narrow one profile, and `exclude` the whole review: a file `exclude` matches is read by no profile, whatever its paths say.
+
 ### The checks
 
 `createQuorum` checks every profile before any call, and reports every problem at once in one `ConfigError`, one `path: message` line each. A path starts at the profile's id, or at `profiles.<index>` while that id is invalid:
@@ -238,6 +264,8 @@ With two lenses, that policy makes 2 of 2 kept votes `high` and 1 of 2 `medium`.
 | `<id>.prompts.vote` | `the placeholder "lens.name" is not allowed: the vote template takes {{lens.id}}, {{lens.question}} and {{panel.size}}` |
 | `<id>.failOn` | `must be one of high, medium, low or none` |
 | `<id>.gating` | `must be true or false`, or `is deprecated and cannot be set with failOn: remove it` |
+| `<id>.paths` | `must be an array of patterns`, or `must hold 1 to 20 patterns` |
+| `<id>.paths.<index>` | `must be a string`, or what is wrong with the pattern, in the words `exclude` has for it: [Excludes](./20-configuration.md#excludes) |
 | `<id>.changedLinesOnly` | `must be true or false` |
 | `<id>.testCoverage`, `<id>.lenses.<index>.testCoverage` | `must be true or false` |
 | `<id>.lenses.<index>.relatedCode` | `must be true or false` |

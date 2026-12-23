@@ -1929,3 +1929,87 @@ describe('estimate for a provider that counts', () => {
     expect(counted.parts.toSorted((a, b) => a - b)[0]).toBeLessThan(WINDOW)
   })
 })
+
+describe('the estimate of a profile with paths', () => {
+  const open: Profile = {
+    id: 'ci',
+    prompts: { research: 'Review the workflows.', vote: 'Judge {{lens.id}}: {{lens.question}}' },
+    lenses: [
+      { id: 'outsider', question: 'Can someone with no write access control it?' },
+    ],
+  }
+  const scoped: Profile = {
+    ...open,
+    paths: ['.github/workflows/*'],
+  }
+  const workflow = addedFile('.github/workflows/ci.yml', 100)
+  const source = addedFile('src/a.ts', 400)
+  const both = [source, workflow].join('\n')
+  const quorumOf = (profile: Profile): Quorum => createQuorum({
+    profiles: [profile],
+    partTokens: 8192,
+  }, portsFor(profile, windowed(200_000, () => '{"findings":[]}')))
+  const report: ScannerReport = {
+    format: 'sarif',
+    profile: 'ci',
+    scanner: 'Semgrep',
+    problems: [],
+    skipped: 0,
+    unreadable: 0,
+    issues: [
+      {
+        path: 'src/a.ts',
+        line: 1,
+        scanner: 'Semgrep',
+        ruleId: 'js.exec',
+        ruleText: 'Runs its input.',
+        message: 'runs its input',
+        level: 'warning',
+      },
+    ],
+  }
+
+  it('is the estimate of a change of its files alone, the votes of its finder\'s findings included', () => {
+    expect(quorumOf(scoped).estimate({ diff: both })).toEqual(quorumOf(open).estimate({ diff: workflow }))
+    expect(quorumOf(open).estimate({ diff: both }).worst).toBeGreaterThan(quorumOf(scoped).estimate({ diff: both }).worst)
+  })
+
+  it('states no call for a change with none of its files', () => {
+    expect(quorumOf(scoped).estimate({ diff: source })).toMatchObject({
+      profiles: {
+        ci: { parts: [], votes: 0, worst: 0 },
+      },
+      worst: 0,
+      fits: true,
+    })
+  })
+
+  it('bounds the vote on a scanner\'s issue by the whole change, since its panel judges one on any file', () => {
+    const context = {
+      reports: [report],
+    }
+    const [own, whole] = [scoped, open].map(profile => quorumOf(profile).estimate({ diff: both, context }).profiles.ci)
+    expect(own.candidates).toBe(1)
+    expect(own.vote).toEqual(whole.vote)
+    // The finder's own votes keep the bound of the files it reads, so the panel's come to less in all.
+    expect(own.worst).toBeLessThan(whole.worst)
+    // A change with none of its files still reserves for the candidate it judges.
+    expect(quorumOf(scoped).estimate({ diff: source, context }).profiles.ci).toMatchObject({ parts: [], votes: 1, candidates: 1 })
+  })
+
+  it('is the estimate of the same judgment without them, for the findings it is given', () => {
+    const input = {
+      diff: both,
+      findings: [
+        {
+          profile: 'ci',
+          file: 'src/a.ts',
+          line: 1,
+          category: 'injection',
+          summary: 'runs its input',
+        },
+      ],
+    }
+    expect(quorumOf(scoped).estimate(input)).toEqual(quorumOf(open).estimate(input))
+  })
+})
