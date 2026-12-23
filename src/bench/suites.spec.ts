@@ -17,6 +17,7 @@ const BENCH = fileURLToPath(new URL('../../bench', import.meta.url))
 const BUGS = join(BENCH, 'bugs')
 const ACCESS_CONTROL = join(BENCH, 'access-control')
 const CI_WORKFLOWS = join(BENCH, 'ci-workflows')
+const LLM_APPS = join(BENCH, 'llm-apps')
 const FINDINGS = join(BENCH, 'findings')
 
 /** The language of a file by its extension. An extension this lacks fails the spread test, so a new language adds its row here. */
@@ -58,6 +59,12 @@ const REAL_FLAWS = [
     dir: CI_WORKFLOWS,
     bugs: 11,
     controls: 8,
+  },
+  {
+    name: 'llm-apps',
+    dir: LLM_APPS,
+    bugs: 17,
+    controls: 10,
   },
 ]
 
@@ -172,7 +179,8 @@ describe('bench/LICENSES', () => {
 /**
  * The suites of one profile, each with the weaknesses its bug cases may be of: those the profile looks for. The `access-control`
  * profile names its own, and CWE-287 stands beside one of them. `ci-workflows` names CWE-94 for an outsider's text run as a script,
- * which an advisory files under CWE-77, CWE-78 or CWE-20 as often.
+ * which an advisory files under CWE-77, CWE-78 or CWE-20 as often. An advisory of a model's text files it under the sink it
+ * reaches or the check it passes: `llm-apps` names most of these, and CWE-95, CWE-77, CWE-20 and CWE-863 stand beside one of them.
  */
 const OF_A_PROFILE = [
   {
@@ -194,6 +202,23 @@ const OF_A_PROFILE = [
       'CWE-77',
       'CWE-78',
       'CWE-20',
+    ],
+  },
+  {
+    name: 'llm-apps',
+    dir: LLM_APPS,
+    cwes: [
+      'CWE-94',
+      'CWE-95',
+      'CWE-77',
+      'CWE-78',
+      'CWE-88',
+      'CWE-89',
+      'CWE-22',
+      'CWE-918',
+      'CWE-20',
+      'CWE-863',
+      'CWE-200',
     ],
   },
 ]

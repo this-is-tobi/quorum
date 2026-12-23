@@ -1,0 +1,375 @@
+diff --git a/plotai/code/__init__.py b/plotai/code/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/plotai/code/executor.py b/plotai/code/executor.py
+new file mode 100644
+index 0000000..4213ab7
+--- /dev/null
++++ b/plotai/code/executor.py
+@@ -0,0 +1,18 @@
++
++
++from tempfile import TemporaryFile
++
++
++class Executor:
++
++    def run(self, code, globals_env=None, locals_env=None):
++        try:
++            tmp_code = ""
++            for line in code.split("\n"):
++                if not line.startswith("```"):
++                    tmp_code += line + "\n"
++
++            exec(tmp_code, globals_env, locals_env)
++        except Exception as e:
++            return str(e)
++        return None
+\ No newline at end of file
+diff --git a/plotai/code/logger.py b/plotai/code/logger.py
+new file mode 100644
+index 0000000..ea0860e
+--- /dev/null
++++ b/plotai/code/logger.py
+@@ -0,0 +1,59 @@
++
++
++class Logger:
++
++    def __init__(self):
++        self.is_nb = self.is_notebook()
++
++    def is_notebook(self):
++        try:
++            from IPython import get_ipython
++            if "IPKernelApp" not in get_ipython().config:
++                return False
++        except Exception as e:
++            return False
++        return True
++
++    def log(self, msg):
++        if self.is_nb:
++            from IPython.display import display, HTML
++            display(HTML(f"""
++<details>
++  <summary>{msg.get("title")}</summary>
++  <pre>
++  {msg.get("details")}
++  </pre>
++</details>
++"""
+++
++"""
++
++<style>
++details {
++  border: 1px solid #aaa;
++  border-radius: 4px;
++  padding: 0.5em 0.5em 0;
++  margin-top: 3px;
++}
++
++summary {
++  font-weight: bold;
++  margin: -0.5em -0.5em 0;
++  padding: 0.5em;
++}
++
++details[open] {
++  padding: 0.5em;
++}
++
++details[open] summary {
++  border-bottom: 1px solid #aaa;
++  margin-bottom: 0.5em;
++}
++</style>
++
++"""))
++        else:
++            print(msg.get("title"))
++            print(msg.get("details"))
++
+diff --git a/plotai/llm/openai.py b/plotai/llm/openai.py
+index be1c88f..5e4a876 100644
+--- a/plotai/llm/openai.py
++++ b/plotai/llm/openai.py
+@@ -46,6 +46,4 @@ class ChatGPT():
+             ],
+         }
+         response = openai.ChatCompletion.create(**params)
+-
+-        print(response)
+-        print(response["choices"][0]["message"]["content"])
++        return response["choices"][0]["message"]["content"]
+diff --git a/plotai/plotai.py b/plotai/plotai.py
+index b966b8e..4bf3ed1 100644
+--- a/plotai/plotai.py
++++ b/plotai/plotai.py
+@@ -1,55 +1,64 @@
++import pandas as pd
++import numpy as np
++from plotai.prompt.prompt import Prompt
+ from plotai.llm.openai import ChatGPT
++from plotai.code.executor import Executor
++from plotai.code.logger import Logger
+ 
+ class PlotAI:
+ 
+     def __init__(self, *args, **kwargs):
+ 
+-        print("args")
+-        print(args)
+-        print("kwargs")
+-        print(kwargs)
++        self.df, self.x, self.y, self.z = None, None, None, None
++        if len(args) > 1:
++            for i in range(len(args)):
++                if isinstance(args[i], pd.DataFrame):
++                    raise Exception("You can pass only one DataFrame")
+ 
+-
+-        if len(args) == 2:
++        if len(args) == 1:
++            if isinstance(args[0], pd.DataFrame):
++                self.df = args[0]
++            else:
++                self.x = args[0]
++        elif len(args) == 2:
+             self.x = args[0]
+             self.y = args[1]
+-        
++        elif len(args) == 3:
++            self.x = args[0]
++            self.y = args[1]
++            self.z = args[2]
++
++        for k in kwargs:
++            for expected_k in ["x", "y", "z", "df"]:
++                if k == expected_k:
++                    setattr(self, k, kwargs[k])
+ 
+     def make(self, prompt):
+-        print(prompt)
++
++        df, x, y, z = self.df, self.x, self.y, self.z
++        p = Prompt(prompt, self.df, self.x, self.y, self.z)    
++
++        Logger().log({"title": "Prompt", "details": p.value})
++
++        response = ChatGPT().chat(p.value)
++
++        Logger().log({"title": "Response", "details": response})
++
++        executor = Executor()
++        error = executor.run(response, globals(), locals())
++        if error is not None:
++            Logger().log({"title": "Error in code execution", "details": error})
+ 
+ 
+-        print(self.x[:5])
+-        print(self.y[:5])
++            # p_again = Prompt(prompt, self.df, self.x, self.y, self.z, previous_code=response, previous_error=error)  
+ 
+-        msg = f"""
+-You are provided two NumPy arrays:
++            # Logger().log({"title": "Prompt with fix", "details": p_again.value})
+ 
+-x=np.array({self.x[:5]})
+-y=np.array({self.y[:5]})
++            # response = ChatGPT().chat(p.value)
+ 
++            # Logger().log({"title": "Response", "details": response})
+ 
+-Initial python code to be updated        
+-
+-```
+-# TODO import required dependencies
+-# Provide the plot
+-```
+-
+-Output only Python code. Plot should be 
+-
+-{prompt}
+-"""
+-        print(msg)
+-        ChatGPT().chat(msg)
+-
+-
+-    def code(self):
+-        print("aa")
+-
+-    def save(self):
+-        pass
+-
+-
+-    def plot(self):
+-        pass
+\ No newline at end of file
++            # executor = Executor()
++            # error = executor.run(response, globals(), locals())
++            # if error is not None:
++            #     Logger().log({"title": "Error in code execution", "details": error})
+diff --git a/plotai/prompt/prompt.py b/plotai/prompt/prompt.py
+new file mode 100644
+index 0000000..8d83392
+--- /dev/null
++++ b/plotai/prompt/prompt.py
+@@ -0,0 +1,65 @@
++
++
++class Prompt:
++
++    def __init__(self, prompt="", df=None, x=None, y=None, z=None, previous_code="", previous_error="", data={}):
++
++        self.prompt = prompt
++        self.df = df
++        self.x, self.y, self.z = x, y, z
++        self.previous_code = previous_code
++        self.previous_error = previous_error
++
++    def input_data_str(self):
++        if self.df is not None:
++            return f"""
++```python
++# pandas DataFrame
++'''
++{self.df.head(5)}
++'''
++# DataFrame columns
++'''
++{self.df.columns.to_list()}
++'''
++
++# pandas data frame variable is df
++```
++            """
++        else:
++            pass
++
++
++    @property
++    def value(self):
++        v = f"""Create a plot in Python with matplotlib package.
++
++Input data:
++
++{self.input_data_str()}
++
++
++Plot should contain: {self.prompt}
++
++Initial python code to be updated        
++
++```python
++# TODO import required dependencies
++# TODO Provide the plot
++```
++
++Output only Python code.
++"""
++
++        if self.previous_code != "":
++            v += f"""
++            
++            You generated previously below code:
++            {self.previous_code}
++
++            It returned below error:
++            {self.previous_error}
++
++            Fix it. Do not return the same code again.
++            """
++        return v
+\ No newline at end of file
+diff --git a/setup.py b/setup.py
+index ec738b9..23eb30b 100644
+--- a/setup.py
++++ b/setup.py
+@@ -27,6 +27,8 @@ setup(
+         "Programming Language :: Python :: 3.7",
+         "Programming Language :: Python :: 3.8",
+         "Programming Language :: Python :: 3.9",
++        "Programming Language :: Python :: 3.10",
++        "Programming Language :: Python :: 3.11",
+     ],
+     keywords=[
+         "plot",
+diff --git a/tests/test_executor.py b/tests/test_executor.py
+new file mode 100644
+index 0000000..54a2319
+--- /dev/null
++++ b/tests/test_executor.py
+@@ -0,0 +1,25 @@
++import unittest
++from plotai.code.executor import Executor
++
++
++class ExecutorTest(unittest.TestCase):
++
++    def test_run(self):
++        code = """from matplotlib import pyplot as plt
++plt.plot(1)
++"""
++        executor = Executor()
++        executor.run(code)
++
++    def test_run_with_error(self):
++        code = """print(a)"""
++        executor = Executor()
++        error = executor.run(code)
++        self.assertTrue(error is not None)
++
++    def test_run_with_variable(self):
++        executor = Executor()
++        a = 2
++        code = """print(a)"""
++        error = executor.run(code, globals(), locals())
++        self.assertTrue(error is None)
+\ No newline at end of file
+diff --git a/tests/test_plotai.py b/tests/test_plotai.py
+index 9d529ae..6a9bd62 100644
+--- a/tests/test_plotai.py
++++ b/tests/test_plotai.py
+@@ -1,4 +1,5 @@
+ import unittest
++import pandas as pd
+ import numpy as np
+ 
+ from plotai import PlotAI
+@@ -7,9 +8,12 @@ class PlotAITest(unittest.TestCase):
+ 
+     def test_init(self):
+         rows = 100
+-        x = np.random.rand(rows)
+-        y = np.random.rand(rows)
+-        
+-        plot = PlotAI(x,y, config={"a":2})
+-        plot.make("Plot a scatter plot")
++        df = pd.DataFrame({"x":np.random.rand(rows), "y": np.random.rand(rows)})
++        plot = PlotAI(df)
++        #plot.make("Plot a scatter plot")
+ 
++    def test_pass_data(self):
++        rows = 100
++        df2 = pd.DataFrame({"x":np.random.rand(rows), "y": np.random.rand(rows)})
++        plot = PlotAI(df=df2)
++        #plot.make("Plot a scatter plot")
+diff --git a/tests/test_prompt.py b/tests/test_prompt.py
+index 78fffdf..08ed2c0 100644
+--- a/tests/test_prompt.py
++++ b/tests/test_prompt.py
+@@ -1,6 +1,9 @@
+ import unittest
+ 
++from plotai.prompt.prompt import Prompt
++
+ class PromptTest(unittest.TestCase):
+ 
+     def test_init(self):
+-        pass
+\ No newline at end of file
++        p = Prompt("do scatter plot")
++        self.assertTrue(p.value is not None)
+\ No newline at end of file

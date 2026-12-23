@@ -5,8 +5,8 @@ import { REFUTATION_VOTE } from './vote.ts'
  * What a language model can be made to do through the code around it, as an advisory review: whoever wrote a text the model reads can
  * steer its reply and the arguments of the tools it calls, so both are an outsider's input wherever they reach a shell, a query, a path,
  * an address, an act or a secret. It fails nothing (`failOn: none`), asks for 20 findings a request and keeps a finding only near a line
- * the change adds or removes, and it is deep-frozen data as the other built-in profiles are. No labelled set measures it yet: it is
- * design intent, not measured precision.
+ * the change adds or removes, and it is deep-frozen data as the other built-in profiles are. Its labelled set is `bench/llm-apps/`, of
+ * which no figure is published yet: it is design intent, not measured precision.
  *
  * It sets no `paths`, since a call to a model sits in any source file. Its `steered` and `unguarded` lenses set `relatedCode`: who fills a
  * tool's arguments and what checks them often stand in another file, which a review with related code on gives their votes; `gains` judges
