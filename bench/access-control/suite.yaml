@@ -1,0 +1,384 @@
+name: access-control
+cases:
+- id: neko-ghsa-5cp7-fp4j-wwcv
+  kind: bug
+  patch: neko-ghsa-5cp7-fp4j-wwcv.patch
+  locations:
+  - file: server/internal/session/session.go
+    start: 72
+    end: 75
+  - file: server/internal/webrtc/legacyhandler.go
+    start: 47
+    end: 49
+  repo: https://github.com/m1k1o/neko
+  fixCommit: 395ca1a6f62b7b0e270e654d366a2d57b8042efd
+  introducingCommit: 9ea9c1c208ec1417e6b76c08b78fc760bf901087
+  license: Apache-2.0
+  copyright:
+  - "Copyright 2020 Nurdism <nurdism.io@gmail.com>, 2020- https://github.com/m1k1o"
+  date: 2026-08-05
+  note: "GHSA-5cp7-fp4j-wwcv (CVE-2026-116679), CWE-863: LegacyIsHost() closes its parenthesis one term too early, so with implicit hosting on it answers true for a member who may not host, and the legacy WebRTC handler lets their mouse and keyboard input through"
+- id: neko-control-96ab1c5
+  kind: control
+  patch: neko-control-96ab1c5.patch
+  repo: https://github.com/m1k1o/neko
+  commit: 96ab1c53bb45749fe8a1c92fe64e0405389696ef
+  license: Apache-2.0
+  copyright:
+  - "Copyright 2020 Nurdism <nurdism.io@gmail.com>, 2020- https://github.com/m1k1o"
+  date: 2024-09-06
+  note: "Control: the commit that lets the display that is captured and the one that is controlled be set apart, made the day of the commit that introduced the input flaw; no advisory names it"
+- id: capsule-ghsa-fcpm-6mxq-m5vv
+  kind: bug
+  patch: capsule-ghsa-fcpm-6mxq-m5vv.patch
+  locations:
+  - file: pkg/webhook/namespace/patch.go
+    start: 72
+    end: 77
+  repo: https://github.com/projectcapsule/capsule
+  fixCommit: e1f47feade6e1695b2204407607d07c3b3994f6e
+  introducingCommit: 78b0c32056a9c5787a2fb64ca92f54997a4037ff
+  license: Apache-2.0
+  copyright:
+  - "Copyright [2020] Clastix Labs"
+  date: 2025-08-14
+  note: "GHSA-fcpm-6mxq-m5vv (CVE-2025-55205), CWE-863: the webhook that guards the patch of a namespace stops denying one that no tenant owns, so a tenant's owner can label a system namespace as their tenant's; the flaw is lines removed, and the location is the rows around them"
+- id: mattermost-plugin-zoom-ghsa-w65c-fvp5-fvc5
+  kind: bug
+  patch: mattermost-plugin-zoom-ghsa-w65c-fvp5-fvc5.patch
+  locations:
+  - file: server/http.go
+    start: 95
+    end: 96
+  - file: server/http.go
+    start: 110
+    end: 110
+  - file: server/http.go
+    start: 117
+    end: 117
+  repo: https://github.com/mattermost/mattermost-plugin-zoom
+  fixCommit: a8b58c43625ab25746e451acc4f71515d52c8122
+  introducingCommit: 598725e18ce1cb1adf1aa9644e5d52e09239d443
+  license: Apache-2.0
+  copyright:
+  - "Copyright (c) 2017-present Mattermost, Inc. All Rights Reserved."
+  date: 2025-11-15
+  note: "GHSA-w65c-fvp5-fvc5 (CVE-2026-0998), CWE-862: the handler of a button starts a meeting, and updates a post, as the user and in the channel that the request's body names, and never reads who is signed in. The same fix closes GHSA-2phx-frhf-xr55, whose endpoint a later commit added. The LICENSE file holds only the unfilled Apache template, so the copyright line is the header of the files the patch touches, at that commit"
+- id: external-secrets-ghsa-77v3-r3jw-j2v2
+  kind: bug
+  patch: external-secrets-ghsa-77v3-r3jw-j2v2.patch
+  locations:
+  - file: pkg/template/v2/kubernetes.go
+    start: 36
+    end: 53
+  - file: pkg/template/v2/template.go
+    start: 55
+    end: 55
+  repo: https://github.com/external-secrets/external-secrets
+  fixCommit: 17d3e22b8d3fbe339faf8515a95ec06ec92b1feb
+  introducingCommit: de3036042c54ba49b2607401cdff08bea6a4979a
+  license: Apache-2.0
+  copyright:
+  - Copyright © 2025 ESO Maintainer Team
+  date: 2025-12-17
+  note: "GHSA-77v3-r3jw-j2v2 (CVE-2026-22822), CWE-863: the getSecretKey function of the templates reads any secret of any namespace with the operator's own rights, whatever the template's author may read. The patch leaves out template_test.go, which holds test keys. The LICENSE file holds only the unfilled Apache template, so the copyright line is the header of the files the patch touches, at that commit"
+- id: fedify-ghsa-6jcc-xgcr-q3h4
+  kind: bug
+  patch: fedify-ghsa-6jcc-xgcr-q3h4.patch
+  locations:
+  - file: src/federation/handler.ts
+    start: 637
+    end: 653
+  repo: https://github.com/fedify-dev/fedify
+  fixCommit: 14a2f8c6d2c3cbc00c3170a86ad3b7b8555c6847
+  introducingCommit: 6bbdcb1dd3a17308d5b1306327bb80202f52ecf1
+  license: MIT
+  copyright:
+  - Copyright 2024 Hong Minhee
+  date: 2025-08-08
+  note: "GHSA-6jcc-xgcr-q3h4 (CVE-2025-54888), CWE-287 and CWE-863: the inbox hands an activity to its listeners before it checks that the key that signed the request is its actor's, so anyone can act as another actor"
+- id: fedify-control-49db883
+  kind: control
+  patch: fedify-control-49db883.patch
+  repo: https://github.com/fedify-dev/fedify
+  commit: 49db8830cba69d065bb3c05a10456fdb67f0ab52
+  license: MIT
+  copyright:
+  - Copyright 2024 Hong Minhee
+  date: 2024-11-27
+  note: "Control: the commit that makes sendActivity() and forwardActivity() reject when a message cannot be queued, made two days before the commit that introduced the inbox flaw; no advisory names it"
+- id: trigger-dev-ghsa-59h8-w5q6-mfmp
+  kind: bug
+  patch: trigger-dev-ghsa-59h8-w5q6-mfmp.patch
+  locations:
+  - file: apps/webapp/app/routes/realtime.v1.streams.$runId.$streamId.ts
+    start: 14
+    end: 39
+  - file: apps/webapp/app/routes/realtime.v1.streams.$runId.$streamId.ts
+    start: 68
+    end: 68
+  repo: https://github.com/triggerdotdev/trigger.dev
+  fixCommit: 73d966ad226548b5f96fb5b4fc6fa607a3b7b8f8
+  introducingCommit: 343ba54c692e289f0e0ef63a8bbb1376145eb801
+  license: Apache-2.0
+  copyright:
+  - "Copyright [2023] [Trigger.dev]"
+  date: 2026-07-17
+  note: "GHSA-59h8-w5q6-mfmp, CWE-306: the action that writes to a run's stream takes no credentials, and finds the run by an id of the path with no environment to hold it to"
+- id: trigger-dev-control-2283ca6
+  kind: control
+  patch: trigger-dev-control-2283ca6.patch
+  repo: https://github.com/triggerdotdev/trigger.dev
+  commit: 2283ca6ad35e53fb556d8a38b3c334c2868e46c4
+  license: Apache-2.0
+  copyright:
+  - "Copyright [2023] [Trigger.dev]"
+  date: 2025-10-28
+  note: "Control: the commit that keeps an overridden concurrency limit when a new version is deployed, made sixteen days before the commit that introduced the stream flaw; no advisory names it"
+- id: deepseek-mcp-server-ghsa-72f3-6w86-7rv3
+  kind: bug
+  patch: deepseek-mcp-server-ghsa-72f3-6w86-7rv3.patch
+  locations:
+  - file: src/transport-http.ts
+    start: 17
+    end: 17
+  - file: src/transport-http.ts
+    start: 31
+    end: 31
+  - file: src/transport-http.ts
+    start: 72
+    end: 72
+  - file: src/transport-http.ts
+    start: 86
+    end: 86
+  - file: src/transport-http.ts
+    start: 107
+    end: 107
+  repo: https://github.com/arikusi/deepseek-mcp-server
+  fixCommit: dab07ed93ddde0ab219d4cb7066785847db53a32
+  introducingCommit: 9e364641ed058d311518ae2261fc5c5d95e34c53
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 DeepSeek MCP Server Contributors
+  date: 2026-06-14
+  note: "GHSA-72f3-6w86-7rv3 (CVE-2026-55605), CWE-306: the HTTP transport serves the MCP endpoint on every interface with no authentication, so whoever reaches it spends the server's API key. The patch leaves out package-lock.json"
+- id: laravel-framework-ghsa-gvpq-g4gw-8p4x
+  kind: bug
+  patch: laravel-framework-ghsa-gvpq-g4gw-8p4x.patch
+  locations:
+  - file: src/Illuminate/Filesystem/ReceiveFile.php
+    start: 47
+    end: 47
+  - file: src/Illuminate/Filesystem/ServeFile.php
+    start: 57
+    end: 57
+  repo: https://github.com/laravel/framework
+  fixCommit: 2d3d4655f4bba6da039d6a3467c16dc89369c0c2
+  introducingCommit: 042bc5d67ee51463885386092b6a59c8ed806480
+  license: MIT
+  copyright:
+  - Copyright (c) Taylor Otwell
+  date: 2026-08-12
+  note: "GHSA-gvpq-g4gw-8p4x (CVE-2026-142648), CWE-863: whether a signed URL reads or uploads is told by the upload input, which a request's body can set, and not by what was signed, so a URL signed for a read can be sent as an upload that overwrites the file"
+- id: winter-ghsa-mpmw-f6h6-3g26
+  kind: bug
+  patch: winter-ghsa-mpmw-f6h6-3g26.patch
+  locations:
+  - file: modules/backend/controllers/MyAccount.php
+    start: 26
+    end: 34
+  repo: https://github.com/wintercms/winter
+  fixCommit: cdbc8f5a23db27f72ccec658a8e5769e6d9f6dcb
+  introducingCommit: 7f450741125f8e4d1661c81e9b2219424cf22ece
+  license: MIT
+  copyright:
+  - Copyright (c) 2013-2021.03.01 October CMS
+  - Copyright (c) 2021 Winter CMS
+  date: 2026-08-15
+  note: "GHSA-mpmw-f6h6-3g26 (CVE-2026-126061), CWE-639: the account page asks for no permission and carries the whole form controller, whose actions take a record's id, so any user of the backend reads another's profile"
+- id: symfony-ghsa-59f3-vp2f-mp9w
+  kind: bug
+  patch: symfony-ghsa-59f3-vp2f-mp9w.patch
+  locations:
+  - file: src/Symfony/Component/Mailer/Bridge/Mailtrap/Webhook/MailtrapRequestParser.php
+    start: 43
+    end: 45
+  repo: https://github.com/symfony/symfony
+  fixCommit: 4e0467e4e182cf2e704a3d9e1bc1a6be65d52ab8
+  introducingCommit: c79a984ee87a588d6ed1baba43c2558cdd677434
+  license: MIT
+  copyright:
+  - Copyright (c) 2004-present Fabien Potencier
+  date: 2026-05-13
+  note: "GHSA-59f3-vp2f-mp9w (CVE-2026-45755), CWE-306 and CWE-347: the parser of the Mailtrap webhook is given the secret and never verifies the signature with it, so anyone can post events"
+- id: symfony-control-8806e24
+  kind: control
+  patch: symfony-control-8806e24.patch
+  repo: https://github.com/symfony/symfony
+  commit: 8806e24dd888d93aca700e57fbbac895ac8c71dc
+  license: MIT
+  copyright:
+  - Copyright (c) 2004-present Fabien Potencier
+  date: 2024-09-27
+  note: "Control: the commit that adds a search and filters to the debug:asset-mapper command, made the day of the commit that introduced the webhook flaw; no advisory names it"
+- id: langflow-ghsa-cf6m-vc3m-7cgm
+  kind: bug
+  patch: langflow-ghsa-cf6m-vc3m-7cgm.patch
+  locations:
+  - file: src/backend/base/langflow/services/settings/auth.py
+    start: 43
+    end: 43
+  - file: src/backend/base/langflow/services/auth/utils.py
+    start: 282
+    end: 288
+  repo: https://github.com/langflow-ai/langflow
+  fixCommit: cb6f7508dda83ead9c3e4417e96e4b5bd9a260c3
+  introducingCommit: 836faa73d6b73cfde1c38f7ecb0f1a9607f9c04c
+  license: MIT
+  copyright:
+  - Copyright (c) 2024 Langflow
+  date: 2026-04-22
+  note: "GHSA-cf6m-vc3m-7cgm (CVE-2026-8505), CWE-306: the webhook asks for an API key only when a setting that is off by default is on, and otherwise runs any flow as its owner"
+- id: marimo-ghsa-2679-6mx9-h9xc
+  kind: bug
+  patch: marimo-ghsa-2679-6mx9-h9xc.patch
+  locations:
+  - file: marimo/_server/api/endpoints/terminal.py
+    start: 61
+    end: 66
+  repo: https://github.com/marimo-team/marimo
+  fixCommit: c24d4806398f30be6b12acd6c60d1d7c68cfd12a
+  introducingCommit: 63a254854e66356ffe04edfa9dd974bd2582408e
+  license: Apache-2.0
+  copyright:
+  - Copyright 2024 Marimo. All rights reserved.
+  date: 2026-04-08
+  note: "GHSA-2679-6mx9-h9xc (CVE-2026-39987), CWE-306: the terminal's WebSocket checks the mode of the server and not who connects, so anyone who reaches it has a shell. The LICENSE file holds only the unfilled Apache template, so the copyright line is the header of the files the patch touches, at that commit"
+- id: marimo-control-c67a2cb
+  kind: control
+  patch: marimo-control-c67a2cb.patch
+  repo: https://github.com/marimo-team/marimo
+  commit: c67a2cb44f66a3c827071050e7f5e627c0829482
+  license: Apache-2.0
+  copyright:
+  - Copyright 2024 Marimo. All rights reserved.
+  date: 2024-07-18
+  note: "Control: the commit that stops the installation of a package that was tried once already, made four days before the commit that introduced the terminal flaw; no advisory names it. The LICENSE file holds only the unfilled Apache template, so the copyright line is the header of the files the patch touches, at that commit"
+- id: prefect-ghsa-c635-393c-hcx2
+  kind: bug
+  patch: prefect-ghsa-c635-393c-hcx2.patch
+  locations:
+  - file: src/prefect/server/api/server.py
+    start: 360
+    end: 363
+  repo: https://github.com/PrefectHQ/prefect
+  fixCommit: e21617125335025b4b27e7d6f0ca028e8e8f3b79
+  introducingCommit: c4b74cfd3b3b693fc228261abee00a8b3bef6f43
+  license: Apache-2.0
+  copyright:
+  - "Copyright 2019- Prefect Technologies, Inc."
+  date: 2026-03-10
+  note: "GHSA-c635-393c-hcx2 (CVE-2026-3514), CWE-863: the middleware that asks for the password lets through every GET whose path ends in health or ready, where it compared two whole paths, so a path that ends so by the caller's choice needs no password"
+- id: prefect-control-b6b3339
+  kind: control
+  patch: prefect-control-b6b3339.patch
+  repo: https://github.com/PrefectHQ/prefect
+  commit: b6b3339c1a862434bfddfe11f3add073812ff9ee
+  license: Apache-2.0
+  copyright:
+  - "Copyright 2019- Prefect Technologies, Inc."
+  date: 2025-02-20
+  note: "Control: the commit that loads only the columns that the clean-up of cancelled runs reads, made the day of the commit that introduced the middleware flaw; no advisory names it"
+- id: uptime-kuma-ghsa-c7hf-c5p5-5g6h
+  kind: bug
+  patch: uptime-kuma-ghsa-c7hf-c5p5-5g6h.patch
+  locations:
+  - file: server/routers/api-router.js
+    start: 337
+    end: 343
+  repo: https://github.com/louislam/uptime-kuma
+  fixCommit: 303a609c05d0b174a5045c90f53c2b557d4febae
+  introducingCommit: 2a6d98ff01cd8fd4d43a1380b129df96c3371a17
+  license: MIT
+  copyright:
+  - Copyright (c) 2021 Louis Lam
+  date: 2026-03-05
+  note: "GHSA-c7hf-c5p5-5g6h (CVE-2026-32230), CWE-862: the ping badge reads the average ping of a monitor with a query that never holds it to the public ones, as heartbeat is not joined to its group, so it answers for a private monitor"
+- id: actual-ghsa-m2cq-xjgm-f668
+  kind: bug
+  patch: actual-ghsa-m2cq-xjgm-f668.patch
+  locations:
+  - file: packages/sync-server/src/app-pluggyai/app-pluggyai.js
+    start: 9
+    end: 12
+  - file: packages/sync-server/src/app.js
+    start: 57
+    end: 57
+  repo: https://github.com/actualbudget/actual
+  fixCommit: ea937d100956ca56689ff852d99c28589e2a7d88
+  introducingCommit: d5e2030d2359f9807c47e868694efcf7fed1cdbb
+  license: MIT
+  copyright:
+  - Copyright James Long
+  date: 2026-02-21
+  note: "GHSA-m2cq-xjgm-f668 (CVE-2026-27584), CWE-306: the routes that read bank accounts are mounted with no check of the session, so they answer whoever reaches the server. The patch leaves out yarn.lock"
+- id: actual-control-3628dee
+  kind: control
+  patch: actual-control-3628dee.patch
+  repo: https://github.com/actualbudget/actual
+  commit: 3628deee958c35e993cdddb0818476f0184fc062
+  license: MIT
+  copyright:
+  - Copyright James Long
+  date: 2025-03-03
+  note: "Control: the commit that computes the budget templates of one kind together, made the day before the commit that introduced the bank route flaw; no advisory names it"
+- id: mcp-server-plugin-ghsa-mpff-xhg4-vr45
+  kind: bug
+  patch: mcp-server-plugin-ghsa-mpff-xhg4-vr45.patch
+  locations:
+  - file: src/main/java/io/jenkins/plugins/mcp/server/extensions/DefaultMcpServer.java
+    start: 373
+    end: 380
+  repo: https://github.com/jenkinsci/mcp-server-plugin
+  fixCommit: ffe5ae770f3bd7e88c99aea3018263af0b2f9cc4
+  introducingCommit: 37876a8c2c6fb8bda1e1f77a5307b6b9f1cccb6b
+  license: MIT
+  copyright:
+  - Copyright 2025
+  date: 2026-06-12
+  note: "GHSA-mpff-xhg4-vr45 (CVE-2026-57300), CWE-862: the tool that returns a build's pipeline scripts checks no permission, where the tool beside it asks for Item.BUILD, so a user who may only see the job reads them"
+- id: mcp-server-plugin-control-2cf45ce
+  kind: control
+  patch: mcp-server-plugin-control-2cf45ce.patch
+  repo: https://github.com/jenkinsci/mcp-server-plugin
+  commit: 2cf45ce5b21592ea0404c0e56b14099326c85c69
+  license: MIT
+  copyright:
+  - Copyright 2025
+  date: 2026-04-06
+  note: "Control: the commit that reads the value of a parameter that lists git branches, made the day of the commit that introduced the script flaw; no advisory names it"
+- id: oban-web-ghsa-389x-rgxr-8m33
+  kind: bug
+  patch: oban-web-ghsa-389x-rgxr-8m33.patch
+  locations:
+  - file: lib/oban/web/live/jobs/detail_component.ex
+    start: 536
+    end: 550
+  repo: https://github.com/oban-bg/oban_web
+  fixCommit: ab3c5d1d3eba06c62045f16f2cd7781c7752e248
+  introducingCommit: a17bc8c31286c9d516e2892cf5483d1c95e65d6c
+  license: Apache-2.0
+  copyright:
+  - Copyright 2025 The Oban Team
+  date: 2026-05-26
+  note: "GHSA-389x-rgxr-8m33 (CVE-2026-48592), CWE-862: the handler of save-job changes a job with no check that the user may, and hiding the form in the page stops no event sent by hand"
+- id: oban-web-control-fa990fe
+  kind: control
+  patch: oban-web-control-fa990fe.patch
+  repo: https://github.com/oban-bg/oban_web
+  commit: fa990fe6397535ffbecdb7a1a6397389dfa533f2
+  license: Apache-2.0
+  copyright:
+  - Copyright 2025 The Oban Team
+  date: 2026-02-20
+  note: "Control: the commit that polls the registry when the dashboard starts, and waits on no event, made the day of the commit that introduced the job flaw; no advisory names it"

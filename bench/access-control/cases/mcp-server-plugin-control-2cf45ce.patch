@@ -1,0 +1,136 @@
+diff --git a/pom.xml b/pom.xml
+index 3392e79..ade151e 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -208,6 +208,12 @@
+       <classifier>tests</classifier>
+       <scope>test</scope>
+     </dependency>
++    <dependency>
++      <groupId>org.jenkins-ci.plugins</groupId>
++      <artifactId>list-git-branches-parameter</artifactId>
++      <version>0.0.13</version>
++      <scope>test</scope>
++    </dependency>
+     <dependency>
+       <groupId>org.jenkins-ci.plugins</groupId>
+       <artifactId>scm-api</artifactId>
+diff --git a/src/main/java/io/jenkins/plugins/mcp/server/extensions/util/ParameterValueFactory.java b/src/main/java/io/jenkins/plugins/mcp/server/extensions/util/ParameterValueFactory.java
+index 22a79e0..0ebefdc 100644
+--- a/src/main/java/io/jenkins/plugins/mcp/server/extensions/util/ParameterValueFactory.java
++++ b/src/main/java/io/jenkins/plugins/mcp/server/extensions/util/ParameterValueFactory.java
+@@ -48,6 +48,8 @@ public final class ParameterValueFactory {
+ 
+     public static final String GIT_PARAMETER_DEFINITION =
+             "net.uaznia.lukanus.hudson.plugins.gitparameter.GitParameterDefinition";
++    public static final String LIST_GIT_BRANCHES_PARAMETER_DEFINITION =
++            "com.syhuang.hudson.plugins.listgitbranchesparameter.ListGitBranchesParameterDefinition";
+     public static final String EXTENDED_CHOICE_PARAMETER_DEFINITION =
+             "com.cwctravel.hudson.plugins.extended_choice_parameter.ExtendedChoiceParameterDefinition";
+ 
+@@ -63,6 +65,8 @@ public final class ParameterValueFactory {
+         try {
+             if (isParameterDefinitionOf(param, GIT_PARAMETER_DEFINITION)) {
+                 return createGitParameterValue(param, inputValue);
++            } else if (isParameterDefinitionOf(param, LIST_GIT_BRANCHES_PARAMETER_DEFINITION)) {
++                return createListGitBranchesParameterValue(param, inputValue);
+             } else if (isParameterDefinitionOf(param, EXTENDED_CHOICE_PARAMETER_DEFINITION)) {
+                 return createExtendedChoiceParameterValue(param, inputValue);
+             } else if (param instanceof StringParameterDefinition) {
+@@ -178,6 +182,10 @@ public final class ParameterValueFactory {
+         return createParameterValueViaCli(param, String.valueOf(inputValue));
+     }
+ 
++    private static ParameterValue createListGitBranchesParameterValue(ParameterDefinition param, Object inputValue) {
++        return createParameterValueViaCli(param, String.valueOf(inputValue));
++    }
++
+     private static ParameterValue createExtendedChoiceParameterValue(ParameterDefinition param, Object inputValue) {
+         String valuesAsString;
+         if (inputValue instanceof List<?> l) {
+diff --git a/src/test/java/com/syhuang/hudson/plugins/listgitbranchesparameter/TestListGitBranchesParameterDefinition.java b/src/test/java/com/syhuang/hudson/plugins/listgitbranchesparameter/TestListGitBranchesParameterDefinition.java
+new file mode 100644
+index 0000000..a07c882
+--- /dev/null
++++ b/src/test/java/com/syhuang/hudson/plugins/listgitbranchesparameter/TestListGitBranchesParameterDefinition.java
+@@ -0,0 +1,43 @@
++package com.syhuang.hudson.plugins.listgitbranchesparameter;
++
++import hudson.cli.CLICommand;
++import hudson.model.Failure;
++import hudson.model.ParameterValue;
++import hudson.model.StringParameterValue;
++
++/**
++ * Test helper that bypasses SCM validation by returning the provided value directly.
++ */
++public class TestListGitBranchesParameterDefinition extends ListGitBranchesParameterDefinition {
++    private final boolean failValidation;
++
++    public TestListGitBranchesParameterDefinition(boolean failValidation) {
++        super(
++                "branch",
++                "PT_BRANCH",
++                ".*",
++                "*",
++                "",
++                SortMode.NONE,
++                SelectedValue.DEFAULT,
++                false,
++                "main",
++                "5",
++                "https://example.invalid/repo.git",
++                "");
++        this.failValidation = failValidation;
++    }
++
++    @Override
++    public ParameterValue createValue(CLICommand command, String value) {
++        if (failValidation) {
++            throw new Failure("invalid value");
++        }
++        return new StringParameterValue(getName(), value);
++    }
++
++    @Override
++    public ParameterValue getDefaultParameterValue() {
++        return new StringParameterValue(getName(), "main");
++    }
++}
+diff --git a/src/test/java/io/jenkins/plugins/mcp/server/extensions/util/ParameterValueFactoryListGitBranchesParameterTest.java b/src/test/java/io/jenkins/plugins/mcp/server/extensions/util/ParameterValueFactoryListGitBranchesParameterTest.java
+new file mode 100644
+index 0000000..4dd17db
+--- /dev/null
++++ b/src/test/java/io/jenkins/plugins/mcp/server/extensions/util/ParameterValueFactoryListGitBranchesParameterTest.java
+@@ -0,0 +1,31 @@
++package io.jenkins.plugins.mcp.server.extensions.util;
++
++import static org.assertj.core.api.Assertions.assertThat;
++
++import com.syhuang.hudson.plugins.listgitbranchesparameter.TestListGitBranchesParameterDefinition;
++import hudson.model.ParameterValue;
++import hudson.model.StringParameterValue;
++import org.junit.jupiter.api.Test;
++
++class ParameterValueFactoryListGitBranchesParameterTest {
++
++    @Test
++    void createsListGitBranchesParameterValueUsingCliOverload() {
++        var param = new TestListGitBranchesParameterDefinition(false);
++
++        ParameterValue value = ParameterValueFactory.createParameterValue(param, "release/1.0");
++
++        assertThat(value).isInstanceOfSatisfying(StringParameterValue.class, v -> assertThat(v.getValue())
++                .isEqualTo("release/1.0"));
++    }
++
++    @Test
++    void fallsBackToDefaultWhenListGitBranchesParameterRejectsValue() {
++        var param = new TestListGitBranchesParameterDefinition(true);
++
++        ParameterValue value = ParameterValueFactory.createParameterValue(param, "bad-branch");
++
++        assertThat(value).isInstanceOfSatisfying(StringParameterValue.class, v -> assertThat(v.getValue())
++                .isEqualTo("main"));
++    }
++}

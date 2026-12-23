@@ -1,0 +1,405 @@
+diff --git a/src/Illuminate/Filesystem/FilesystemAdapter.php b/src/Illuminate/Filesystem/FilesystemAdapter.php
+index 846125b..2eecc00 100644
+--- a/src/Illuminate/Filesystem/FilesystemAdapter.php
++++ b/src/Illuminate/Filesystem/FilesystemAdapter.php
+@@ -91,6 +91,13 @@ class FilesystemAdapter implements CloudFilesystemContract
+      */
+     protected $temporaryUrlCallback;
+ 
++    /**
++     * The temporary upload URL builder callback.
++     *
++     * @var \Closure|null
++     */
++    protected $temporaryUploadUrlCallback;
++
+     /**
+      * Create a new filesystem adapter instance.
+      *
+@@ -793,6 +800,16 @@ class FilesystemAdapter implements CloudFilesystemContract
+         return method_exists($this->adapter, 'getTemporaryUrl') || isset($this->temporaryUrlCallback);
+     }
+ 
++    /**
++     * Determine if temporary upload URLs can be generated.
++     *
++     * @return bool
++     */
++    public function providesTemporaryUploadUrls()
++    {
++        return method_exists($this->adapter, 'temporaryUploadUrl') || isset($this->temporaryUploadUrlCallback);
++    }
++
+     /**
+      * Get a temporary URL for the file at the given path.
+      *
+@@ -834,6 +851,12 @@ class FilesystemAdapter implements CloudFilesystemContract
+             return $this->adapter->temporaryUploadUrl($path, $expiration, $options);
+         }
+ 
++        if ($this->temporaryUploadUrlCallback) {
++            return $this->temporaryUploadUrlCallback->bindTo($this, static::class)(
++                $path, $expiration, $options
++            );
++        }
++
+         throw new RuntimeException('This driver does not support creating temporary upload URLs.');
+     }
+ 
+@@ -1042,6 +1065,17 @@ class FilesystemAdapter implements CloudFilesystemContract
+         $this->temporaryUrlCallback = $callback;
+     }
+ 
++    /**
++     * Define a custom temporary upload URL builder callback.
++     *
++     * @param  \Closure  $callback
++     * @return void
++     */
++    public function buildTemporaryUploadUrlsUsing(Closure $callback)
++    {
++        $this->temporaryUploadUrlCallback = $callback;
++    }
++
+     /**
+      * Determine if Flysystem exceptions should be thrown.
+      *
+diff --git a/src/Illuminate/Filesystem/FilesystemServiceProvider.php b/src/Illuminate/Filesystem/FilesystemServiceProvider.php
+index 5fe6b9e..241538f 100644
+--- a/src/Illuminate/Filesystem/FilesystemServiceProvider.php
++++ b/src/Illuminate/Filesystem/FilesystemServiceProvider.php
+@@ -102,6 +102,14 @@ class FilesystemServiceProvider extends ServiceProvider
+                         $isProduction
+                     ))($request, $path);
+                 })->where('path', '.*')->name('storage.'.$disk);
++
++                Route::put($uri.'/{path}', function (Request $request, string $path) use ($disk, $config, $isProduction) {
++                    return (new ReceiveFile(
++                        $disk,
++                        $config,
++                        $isProduction
++                    ))($request, $path);
++                })->where('path', '.*')->name('storage.'.$disk.'.upload');
+             });
+         }
+     }
+diff --git a/src/Illuminate/Filesystem/LocalFilesystemAdapter.php b/src/Illuminate/Filesystem/LocalFilesystemAdapter.php
+index bca0ea4..e246c8b 100644
+--- a/src/Illuminate/Filesystem/LocalFilesystemAdapter.php
++++ b/src/Illuminate/Filesystem/LocalFilesystemAdapter.php
+@@ -43,6 +43,18 @@ class LocalFilesystemAdapter extends FilesystemAdapter
+         );
+     }
+ 
++    /**
++     * Determine if temporary upload URLs can be generated.
++     *
++     * @return bool
++     */
++    public function providesTemporaryUploadUrls()
++    {
++        return $this->temporaryUploadUrlCallback || (
++            $this->shouldServeSignedUrls && $this->urlGeneratorResolver instanceof Closure
++        );
++    }
++
+     /**
+      * Get a temporary URL for the file at the given path.
+      *
+@@ -73,6 +85,39 @@ class LocalFilesystemAdapter extends FilesystemAdapter
+         ));
+     }
+ 
++    /**
++     * Get a temporary upload URL for the file at the given path.
++     *
++     * @param  string  $path
++     * @param  \DateTimeInterface  $expiration
++     * @param  array  $options
++     * @return array
++     */
++    public function temporaryUploadUrl($path, $expiration, array $options = [])
++    {
++        if ($this->temporaryUploadUrlCallback) {
++            return $this->temporaryUploadUrlCallback->bindTo($this, static::class)(
++                $path, $expiration, $options
++            );
++        }
++
++        if (! $this->providesTemporaryUploadUrls()) {
++            throw new RuntimeException('This driver does not support creating temporary upload URLs.');
++        }
++
++        $url = call_user_func($this->urlGeneratorResolver);
++
++        return [
++            'url' => $url->to($url->temporarySignedRoute(
++                'storage.'.$this->disk.'.upload',
++                $expiration,
++                ['path' => $path, 'upload' => true],
++                absolute: false
++            )),
++            'headers' => [],
++        ];
++    }
++
+     /**
+      * Specify the name of the disk the adapter is managing.
+      *
+diff --git a/src/Illuminate/Filesystem/ReceiveFile.php b/src/Illuminate/Filesystem/ReceiveFile.php
+new file mode 100644
+index 0000000..bc488d1
+--- /dev/null
++++ b/src/Illuminate/Filesystem/ReceiveFile.php
+@@ -0,0 +1,49 @@
++<?php
++
++namespace Illuminate\Filesystem;
++
++use Illuminate\Http\Request;
++use Illuminate\Http\Response;
++use Illuminate\Support\Facades\Storage;
++use League\Flysystem\PathTraversalDetected;
++
++class ReceiveFile
++{
++    /**
++     * Create a new invokable controller to receive files.
++     */
++    public function __construct(
++        protected string $disk,
++        protected array $config,
++        protected bool $isProduction,
++    ) {
++        //
++    }
++
++    /**
++     * Handle the incoming request.
++     */
++    public function __invoke(Request $request, string $path): Response
++    {
++        abort_unless(
++            $this->hasValidSignature($request),
++            $this->isProduction ? 404 : 403
++        );
++
++        try {
++            Storage::disk($this->disk)->put($path, $request->getContent());
++
++            return response()->noContent();
++        } catch (PathTraversalDetected $e) {
++            abort(404);
++        }
++    }
++
++    /**
++     * Determine if the request has a valid signature if applicable.
++     */
++    protected function hasValidSignature(Request $request): bool
++    {
++        return $request->boolean('upload') && $request->hasValidRelativeSignature();
++    }
++}
+diff --git a/src/Illuminate/Filesystem/ServeFile.php b/src/Illuminate/Filesystem/ServeFile.php
+index 64c47fa..e8732cb 100644
+--- a/src/Illuminate/Filesystem/ServeFile.php
++++ b/src/Illuminate/Filesystem/ServeFile.php
+@@ -54,7 +54,9 @@ class ServeFile
+      */
+     protected function hasValidSignature(Request $request): bool
+     {
+-        return ($this->config['visibility'] ?? 'private') === 'public' ||
+-               $request->hasValidRelativeSignature();
++        return ! $request->boolean('upload') && (
++            ($this->config['visibility'] ?? 'private') === 'public' ||
++            $request->hasValidRelativeSignature()
++        );
+     }
+ }
+diff --git a/src/Illuminate/Support/Facades/Storage.php b/src/Illuminate/Support/Facades/Storage.php
+index 9a42e0a..2d21439 100644
+--- a/src/Illuminate/Support/Facades/Storage.php
++++ b/src/Illuminate/Support/Facades/Storage.php
+@@ -63,6 +63,7 @@ use function Illuminate\Support\enum_value;
+  * @method static string|false mimeType(string $path)
+  * @method static string url(string $path)
+  * @method static bool providesTemporaryUrls()
++ * @method static bool providesTemporaryUploadUrls()
+  * @method static string temporaryUrl(string $path, \DateTimeInterface $expiration, array $options = [])
+  * @method static array temporaryUploadUrl(string $path, \DateTimeInterface $expiration, array $options = [])
+  * @method static \League\Flysystem\FilesystemOperator getDriver()
+@@ -70,6 +71,7 @@ use function Illuminate\Support\enum_value;
+  * @method static array getConfig()
+  * @method static void serveUsing(\Closure $callback)
+  * @method static void buildTemporaryUrlsUsing(\Closure $callback)
++ * @method static void buildTemporaryUploadUrlsUsing(\Closure $callback)
+  * @method static \Illuminate\Filesystem\FilesystemAdapter|mixed when(\Closure|mixed|null $value = null, callable|null $callback = null, callable|null $default = null)
+  * @method static \Illuminate\Filesystem\FilesystemAdapter|mixed unless(\Closure|mixed|null $value = null, callable|null $callback = null, callable|null $default = null)
+  * @method static void macro(string $name, object|callable $macro)
+@@ -110,8 +112,14 @@ class Storage extends Facade
+             self::buildDiskConfiguration($disk, $config, root: $root)
+         ));
+ 
+-        return tap($fake)->buildTemporaryUrlsUsing(function ($path, $expiration) {
+-            return URL::to($path.'?expiration='.$expiration->getTimestamp());
++        return tap($fake, function ($fake) {
++            $fake->buildTemporaryUrlsUsing(function ($path, $expiration) {
++                return URL::to($path.'?expiration='.$expiration->getTimestamp());
++            });
++
++            $fake->buildTemporaryUploadUrlsUsing(function ($path, $expiration) {
++                return ['url' => URL::to($path.'?expiration='.$expiration->getTimestamp()), 'headers' => []];
++            });
+         });
+     }
+ 
+diff --git a/tests/Filesystem/FilesystemAdapterTest.php b/tests/Filesystem/FilesystemAdapterTest.php
+index a8c8f7c..a04e886 100644
+--- a/tests/Filesystem/FilesystemAdapterTest.php
++++ b/tests/Filesystem/FilesystemAdapterTest.php
+@@ -768,4 +768,63 @@ class FilesystemAdapterTest extends TestCase
+         $path = $filesystemAdapter->path('different');
+         $this->assertEquals('my-root/someprefix/different', $path);
+     }
++
++    public function testTemporaryUploadUrlWithCustomCallback()
++    {
++        $filesystemAdapter = new FilesystemAdapter($this->filesystem, $this->adapter);
++
++        $filesystemAdapter->buildTemporaryUploadUrlsUsing(function ($path, Carbon $expiration, $options) {
++            return [
++                'url' => $path.$expiration->toString().implode('', $options),
++                'headers' => ['X-Custom' => 'header'],
++            ];
++        });
++
++        $path = 'foo';
++        $expiration = Carbon::create(2021, 18, 12, 13);
++        $options = ['bar' => 'baz'];
++
++        $result = $filesystemAdapter->temporaryUploadUrl($path, $expiration, $options);
++
++        $this->assertSame($path.$expiration->toString().implode('', $options), $result['url']);
++        $this->assertSame(['X-Custom' => 'header'], $result['headers']);
++    }
++
++    public function testProvidesTemporaryUploadUrls()
++    {
++        $localAdapter = new class($this->tempDir) extends LocalFilesystemAdapter
++        {
++            public function temporaryUploadUrl($path, $expiration, $options): array
++            {
++                return [
++                    'url' => $path,
++                    'headers' => [],
++                ];
++            }
++        };
++        $filesystemAdapter = new FilesystemAdapter($this->filesystem, $localAdapter);
++
++        $this->assertTrue($filesystemAdapter->providesTemporaryUploadUrls());
++    }
++
++    public function testProvidesTemporaryUploadUrlsWithCustomCallback()
++    {
++        $filesystemAdapter = new FilesystemAdapter($this->filesystem, $this->adapter);
++
++        $filesystemAdapter->buildTemporaryUploadUrlsUsing(function ($path, Carbon $expiration, $options) {
++            return [
++                'url' => $path.$expiration->toString().implode('', $options),
++                'headers' => [],
++            ];
++        });
++
++        $this->assertTrue($filesystemAdapter->providesTemporaryUploadUrls());
++    }
++
++    public function testProvidesTemporaryUploadUrlsForAdapterWithoutTemporaryUploadUrlSupport()
++    {
++        $filesystemAdapter = new FilesystemAdapter($this->filesystem, $this->adapter);
++
++        $this->assertFalse($filesystemAdapter->providesTemporaryUploadUrls());
++    }
+ }
+diff --git a/tests/Integration/Filesystem/ReceiveFileTest.php b/tests/Integration/Filesystem/ReceiveFileTest.php
+new file mode 100644
+index 0000000..227841e
+--- /dev/null
++++ b/tests/Integration/Filesystem/ReceiveFileTest.php
+@@ -0,0 +1,75 @@
++<?php
++
++namespace Illuminate\Tests\Integration\Filesystem;
++
++use Illuminate\Support\Facades\Storage;
++use Orchestra\Testbench\Attributes\WithConfig;
++use Orchestra\Testbench\TestCase;
++
++#[WithConfig('filesystems.disks.local.serve', true)]
++class ReceiveFileTest extends TestCase
++{
++    protected function setUp(): void
++    {
++        $this->beforeApplicationDestroyed(function () {
++            Storage::delete('receive-file-test.txt');
++        });
++
++        parent::setUp();
++    }
++
++    public function testItCanReceiveAFile()
++    {
++        $result = Storage::temporaryUploadUrl('receive-file-test.txt', now()->addMinutes(1));
++
++        $response = $this->call('PUT', $result['url'], [], [], [], [], 'Hello World');
++
++        $response->assertNoContent();
++        Storage::assertExists('receive-file-test.txt', 'Hello World');
++    }
++
++    public function testItWill403OnWrongSignature()
++    {
++        $result = Storage::temporaryUploadUrl('receive-file-test.txt', now()->addMinutes(1));
++
++        $url = $result['url'].'c';
++
++        $response = $this->call('PUT', $url, [], [], [], [], 'Hello World');
++
++        $response->assertForbidden();
++        Storage::assertMissing('receive-file-test.txt');
++    }
++
++    public function testItWill403OnExpiredUrl()
++    {
++        $result = Storage::temporaryUploadUrl('receive-file-test.txt', now()->subMinutes(1));
++
++        $response = $this->call('PUT', $result['url'], [], [], [], [], 'Hello World');
++
++        $response->assertForbidden();
++        Storage::assertMissing('receive-file-test.txt');
++    }
++
++    public function testDownloadUrlCannotBeUsedForUpload()
++    {
++        Storage::put('receive-file-test.txt', 'Original Content');
++
++        $downloadUrl = Storage::temporaryUrl('receive-file-test.txt', now()->addMinutes(1));
++
++        $response = $this->call('PUT', $downloadUrl, [], [], [], [], 'Malicious Content');
++
++        $response->assertForbidden();
++        $this->assertSame('Original Content', Storage::get('receive-file-test.txt'));
++    }
++
++    public function testUploadUrlCannotBeUsedForDownload()
++    {
++        Storage::put('receive-file-test.txt', 'Secret Content');
++
++        $uploadUrl = Storage::temporaryUploadUrl('receive-file-test.txt', now()->addMinutes(1));
++
++        $response = $this->get($uploadUrl['url']);
++
++        $response->assertForbidden();
++    }
++}
