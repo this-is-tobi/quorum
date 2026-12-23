@@ -390,6 +390,7 @@ describe('configFileSchema', () => {
     'performance',
     'access-control',
     'ci-workflows',
+    'llm-apps',
   ])('accepts extends: %s', (id) => {
     expect(issuesOf(profile({ extends: id }))).toEqual([])
   })
@@ -413,7 +414,7 @@ describe('configFileSchema', () => {
         'code-review': { maxFindings: 0, changedLinesOnly: 'yes' },
       },
     })).toEqual([
-      at('profiles.team.extends', 'must be one of security, code-review, best-practices, performance, access-control or ci-workflows'),
+      at('profiles.team.extends', 'must be one of security, code-review, best-practices, performance, access-control, ci-workflows or llm-apps'),
       at('profiles.code-review.maxFindings', 'must be at least 1'),
       at('profiles.code-review.changedLinesOnly', 'must be true or false'),
     ])
@@ -746,7 +747,7 @@ describe('configFileSchema', () => {
       'extends',
       profile({ extends: 'team-base' }),
       [
-        at('profiles.team.extends', 'must be one of security, code-review, best-practices, performance, access-control or ci-workflows'),
+        at('profiles.team.extends', 'must be one of security, code-review, best-practices, performance, access-control, ci-workflows or llm-apps'),
       ],
     ],
     [

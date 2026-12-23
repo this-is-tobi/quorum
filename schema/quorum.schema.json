@@ -336,7 +336,8 @@
               "best-practices",
               "performance",
               "access-control",
-              "ci-workflows"
+              "ci-workflows",
+              "llm-apps"
             ]
           },
           "failOn": {

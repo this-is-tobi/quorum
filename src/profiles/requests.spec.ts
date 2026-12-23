@@ -9,6 +9,7 @@ import { accessControlProfile } from './access-control.ts'
 import { bestPracticesProfile } from './best-practices.ts'
 import { ciWorkflowsProfile } from './ci-workflows.ts'
 import { codeReviewProfile } from './code-review.ts'
+import { llmAppsProfile } from './llm-apps.ts'
 import { performanceProfile } from './performance.ts'
 import { securityProfile } from './security.ts'
 
@@ -61,6 +62,7 @@ const REPORTED = {
     summary: 'the title of an issue runs as a script',
     category: 'CWE-94',
   },
+  'llm-apps': { ...LOOP, category: 'CWE-89' },
 } as const
 
 const isVote = (request: CompletionRequest): boolean => request.output.name === 'panel_vote'
@@ -167,6 +169,12 @@ const NEW_PROFILES: ReadonlyArray<[string, Profile, string, string]> = [
     FINDING_FIELDS,
     '45ac724059d7e036d4498f8cf067c524b075ab1387dad80f8c226bb4976ec616',
   ],
+  [
+    llmAppsProfile.id,
+    llmAppsProfile,
+    FINDING_FIELDS,
+    'fa681fe27bc52243aee8f1d18fec0b1b8c721460feadd3a886cd8c3cc3b795ce',
+  ],
 ]
 
 describe('the requests of the built-in profiles', () => {
@@ -243,12 +251,14 @@ describe('the requests of the built-in profiles', () => {
         performanceProfile,
         accessControlProfile,
         ciWorkflowsProfile,
+        llmAppsProfile,
       ],
       pinned,
       (system) => {
         if (system.startsWith(securityProfile.prompts.research)) return { ...at, category: 'CWE-78', summary: 'command injection' }
         if (system.startsWith(codeReviewProfile.prompts.research)) return { ...at, category: 'bug' }
         if (system.startsWith(accessControlProfile.prompts.research)) return { ...at, category: 'CWE-862' }
+        if (system.startsWith(llmAppsProfile.prompts.research)) return { ...at, category: 'CWE-78' }
         return system.startsWith(performanceProfile.prompts.research)
           ? { ...at, category: 'perf', rule: 'query-in-loop' }
           : { ...at, category: 'error-handling', rule: 'io-errors' }
@@ -258,7 +268,7 @@ describe('the requests of the built-in profiles', () => {
     const reachability = requests.find(request => isVote(request) && request.system.includes('Refutation angle: reachability.'))
     expect(research?.system).toContain('List at most 50 findings, the most serious first.')
     // The change holds no file a CI system runs, so ci-workflows asks nothing of it.
-    expect(requests.filter(request => !isVote(request))).toHaveLength(5)
+    expect(requests.filter(request => !isVote(request))).toHaveLength(6)
     expect(keys).toContain(keyOf('research', '9332a0a8136fce260d587532024e35f86770b01eca89c4fbf8f5467d327ea63f', research!))
     expect(keys).toContain(keyOf('vote', 'fe469cddd24059068c2f23e261a56dce57d0d262ba03bb18040463909015542d', reachability!))
   })

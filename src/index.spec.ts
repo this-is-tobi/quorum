@@ -28,7 +28,7 @@ afterEach(() => {
 })
 
 describe('the public API', () => {
-  it('exports createQuorum, defineConfig, fileStore, fromConfig, loadConfig, openRelatedCode, outcome, readContext, readSource, renderReport, the security, code-review, best-practices, performance, access-control and ci-workflows profiles, the default policy, the adapters, the presets, the errors, the sanitizer, cleanProse, publicView, readResult, reviewSettings and runQuorum', () => {
+  it('exports createQuorum, defineConfig, fileStore, fromConfig, loadConfig, openRelatedCode, outcome, readContext, readSource, renderReport, the security, code-review, best-practices, performance, access-control, ci-workflows and llm-apps profiles, the default policy, the adapters, the presets, the errors, the sanitizer, cleanProse, publicView, readResult, reviewSettings and runQuorum', () => {
     expect(Object.keys(api).sort()).toEqual([
       'ConfigError',
       'GitError',
@@ -57,6 +57,7 @@ describe('the public API', () => {
       'inertJson',
       'inertLine',
       'inertPlain',
+      'llmAppsProfile',
       'loadConfig',
       'ollama',
       'openRelatedCode',

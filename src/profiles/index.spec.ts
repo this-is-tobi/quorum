@@ -7,12 +7,13 @@ import { bestPracticesProfile } from './best-practices.ts'
 import { ciWorkflowsProfile } from './ci-workflows.ts'
 import { codeReviewProfile } from './code-review.ts'
 import { BUILT_IN, BUILT_IN_IDS, BUILT_IN_PROFILES, UNMEASURED } from './index.ts'
+import { llmAppsProfile } from './llm-apps.ts'
 import { performanceProfile } from './performance.ts'
 import { securityProfile } from './security.ts'
 import { REFUTATION_VOTE } from './vote.ts'
 
 describe('the built-in profiles', () => {
-  it('lists security, code-review, best-practices, performance, access-control and ci-workflows by their own ids, security alone measured', () => {
+  it('lists security, code-review, best-practices, performance, access-control, ci-workflows and llm-apps by their own ids, security alone measured', () => {
     expect(BUILT_IN_IDS).toEqual([
       'security',
       'code-review',
@@ -20,6 +21,7 @@ describe('the built-in profiles', () => {
       'performance',
       'access-control',
       'ci-workflows',
+      'llm-apps',
     ])
     expect(UNMEASURED).toEqual(new Set([
       'code-review',
@@ -27,6 +29,7 @@ describe('the built-in profiles', () => {
       'performance',
       'access-control',
       'ci-workflows',
+      'llm-apps',
     ]))
     expect(BUILT_IN.get('code-review')).toBe(codeReviewProfile)
     expect([
@@ -39,6 +42,7 @@ describe('the built-in profiles', () => {
       [performanceProfile, false],
       [accessControlProfile, false],
       [ciWorkflowsProfile, false],
+      [llmAppsProfile, false],
     ])
     expect(Object.isFrozen(BUILT_IN_PROFILES)).toBe(true)
     expect(BUILT_IN_PROFILES.every(entry => Object.isFrozen(entry))).toBe(true)
@@ -72,6 +76,7 @@ describe('the built-in profiles', () => {
       performanceProfile,
       accessControlProfile,
       ciWorkflowsProfile,
+      llmAppsProfile,
     ]) {
       expect(Object.hasOwn(profile, 'testCoverage')).toBe(false)
       expect(profile.lenses.some(lens => Object.hasOwn(lens, 'testCoverage'))).toBe(false)
@@ -82,7 +87,7 @@ describe('the built-in profiles', () => {
     expect(BUILT_IN_PROFILES.filter(({ profile }) => profile.paths !== undefined).map(({ profile }) => profile.id)).toEqual(['ci-workflows'])
   })
 
-  it('flags the six built-in lenses and no other', () => {
+  it('flags the eight built-in lenses and no other', () => {
     expect([
       ...BUILT_IN.values(),
     ].flatMap(profile => profile.lenses.filter(lens => lens.relatedCode === true).map(lens => `${profile.id}/${lens.id}`))).toEqual([
@@ -92,6 +97,8 @@ describe('the built-in profiles', () => {
       'performance/hot',
       'access-control/unguarded',
       'access-control/exposed',
+      'llm-apps/steered',
+      'llm-apps/unguarded',
     ])
     // A lens that does not ask holds no key, so a profile that spreads one and a record that lists its fields read what they did.
     for (const profile of BUILT_IN.values()) {
@@ -132,6 +139,11 @@ describe('the built-in profiles', () => {
       'ci-workflows',
       ciWorkflowsProfile,
       flagged(ciWorkflowsProfile),
+    ],
+    [
+      'llm-apps',
+      llmAppsProfile,
+      flagged(llmAppsProfile, 'steered', 'unguarded'),
     ],
   ])('holds %s as the flagged copy the core\'s specs of related code run on', (_id, shipped, copy) => {
     expect(shipped).toStrictEqual(copy)
