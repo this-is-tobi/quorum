@@ -67,7 +67,7 @@ When the review read a tracefile, each profile that reads test coverage is sent 
 
 Why one lens, where every voter of the profile could be sent it: a text sent to every voter lowered kept recall in an ablation of 0.13, from 60% to 40%, the voters rejecting true findings. The coverage line is evidence for one refutation angle, and a voter that judges something else gains only a reason to doubt. So the line goes to the lens that asks for it, and each of the others votes on what it always did: [Test coverage in a lens](./50-lenses-and-policy.md#test-coverage-in-a-lens).
 
-A profile that reads none, `security`, `code-review` and `performance` among them, is sent nothing of a tracefile, even in a review that reads one beside a profile that does: its requests, its findings and its record are as they were.
+A profile that reads none, `security`, `code-review`, `performance` and `access-control` among them, is sent nothing of a tracefile, even in a review that reads one beside a profile that does: its requests, its findings and its record are as they were.
 
 ## What a person sees
 

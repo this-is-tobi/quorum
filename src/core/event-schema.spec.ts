@@ -822,9 +822,8 @@ function found(profile: Profile): string {
 }
 
 describe('a fake review', () => {
-  it('reads every event a fake review of the four built-in profiles sends, related code on', async () => {
+  it('reads every event a fake review of every built-in profile sends, related code on', async () => {
     const profiles = BUILT_IN_PROFILES.map(({ profile }) => profile)
-    expect(profiles).toHaveLength(4)
     const events: QuorumEvent[] = []
     const ports: QuorumPorts = {
       profiles: Object.fromEntries(profiles.map(profile => [

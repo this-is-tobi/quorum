@@ -12,7 +12,7 @@ For each finding of a profile with a lens that asks, code works out a short list
 Each excerpt is a few rows of code with its file and its lines, at most 1536 bytes, its comment lines left out ([Comments](#comments)). A vote of a lens that asks is sent them as one block, `related-code`, first in its user message, before the claim, fenced as data like the diff, and the notice of the request says what it holds: code of the repository outside the diff, read by code, where a comment proves nothing.
 
 - **Code picks, no model chooses.** The excerpts come from the cited row and the read commit, never from a vote and never from the claim's words, so no text a model wrote names a file, a commit or a read. Every voter of a finding receives the same excerpts in the same order, a prefix each, and the votes stay blind and the confidence arithmetic: [Lenses and policy](./50-lenses-and-policy.md#confidence).
-- **Only the lenses that ask.** A lens sets `relatedCode: true`. Of the built-in lenses, `security`'s `reachability` and `defenses` do, `code-review`'s `real` does and `performance`'s `hot` does, since each asks something that code outside the diff can answer. The others, `impact` among them, and the whole of `best-practices`, are sent what they always were: [Related code in a lens](./50-lenses-and-policy.md#related-code-in-a-lens).
+- **Only the lenses that ask.** A lens sets `relatedCode: true`. Of the built-in lenses, `security`'s `reachability` and `defenses` do, `code-review`'s `real` does, `performance`'s `hot` does, and `access-control`'s `unguarded` and `exposed` do, since each asks something that code outside the diff can answer. The others, `impact` among them, and the whole of `best-practices`, are sent what they always were: [Related code in a lens](./50-lenses-and-policy.md#related-code-in-a-lens).
 - **Never the finder, never a system message.** Related code is untrusted text at the trust level `repository`, the trust of a `{ repository }` document: whoever writes the read commit writes it. It is data in a vote's user message and nothing else.
 - **A result records no code.** It records each excerpt's path, lines, kind, name and size, and counts of what was dropped: [Related code](../95-reference/20-json-result.md#related-code).
 
@@ -39,7 +39,7 @@ profiles:
 | --- | --- | --- |
 | The config, at the top | `relatedCode: true` | `false` |
 | One review | `--related-code`, or `--no-related-code` to turn a config's off | the config's |
-| A lens of a profile | `relatedCode: true` | `false`; `true` for `security`'s `reachability` and `defenses`, `code-review`'s `real` and `performance`'s `hot`, inherited with a base's lenses |
+| A lens of a profile | `relatedCode: true` | `false`; `true` for `security`'s `reachability` and `defenses`, `code-review`'s `real`, `performance`'s `hot` and `access-control`'s `unguarded` and `exposed`, inherited with a base's lenses |
 
 No `QUORUM_*` variable sets it. A flag on a lens changes nothing while the switch is off, so the built-in lenses carry theirs always. `--print-config` prints the switch, and under each profile the lenses that ask, while it is on: [Printing the resolved config](./10-cli.md#printing-the-resolved-config).
 

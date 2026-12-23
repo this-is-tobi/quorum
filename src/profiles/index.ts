@@ -1,4 +1,5 @@
 import type { Profile } from '../core/types.ts'
+import { accessControlProfile } from './access-control.ts'
 import { bestPracticesProfile } from './best-practices.ts'
 import { codeReviewProfile } from './code-review.ts'
 import { performanceProfile } from './performance.ts'
@@ -16,11 +17,12 @@ const OTHERS: readonly BuiltInProfile[] = [
   Object.freeze({ profile: codeReviewProfile, measured: false }),
   Object.freeze({ profile: bestPracticesProfile, measured: false }),
   Object.freeze({ profile: performanceProfile, measured: false }),
+  Object.freeze({ profile: accessControlProfile, measured: false }),
 ]
 
 /**
- * The profiles a config can run or extend, in the order they are listed: `security`, `code-review`, `best-practices` and
- * `performance`. A later pack of profiles is one more list of entries, joined here.
+ * The profiles a config can run or extend, in the order they are listed: `security`, `code-review`, `best-practices`,
+ * `performance` and `access-control`. A later pack of profiles is one more list of entries, joined here.
  */
 export const BUILT_IN_PROFILES: readonly BuiltInProfile[] = Object.freeze([SECURITY, ...OTHERS])
 

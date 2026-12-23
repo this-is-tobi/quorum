@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { bestPracticesProfile } from '../profiles/best-practices.ts'
 import { codeReviewProfile } from '../profiles/code-review.ts'
+import { accessControlProfile } from '../profiles/access-control.ts'
 import { performanceProfile } from '../profiles/performance.ts'
 import { securityProfile } from '../profiles/security.ts'
 import { renderReport, REPORT_FORMATS } from '../report/registry.ts'
@@ -289,6 +290,7 @@ describe('a verdict\'s function', () => {
     ['code-review', codeReviewProfile],
     ['best-practices', bestPracticesProfile],
     ['performance', performanceProfile],
+    ['access-control', accessControlProfile],
     ['a profile of the user\'s', style],
     [
       'a copy of security under another id',

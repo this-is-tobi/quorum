@@ -18,7 +18,7 @@ The security profile has three lenses, reachability, impact and defenses, each a
 
 ### The built-in profiles' lenses
 
-The other three built-in profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) have three lenses each, nine in all, under the same policy as the security profile's and the same vote template: a refutation angle, `keep=false` unless genuinely convinced. A lens's question is the only text of the profile a voter reads, with the rule its finding cites.
+The other built-in profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) have three lenses each, under the same policy as the security profile's and the same vote template: a refutation angle, `keep=false` unless genuinely convinced. A lens's question is the only text of the profile a voter reads, with the rule its finding cites.
 
 `code-review`:
 
@@ -43,6 +43,14 @@ The other three built-in profiles ([The built-in profiles](./40-profiles.md#the-
 | `visible` | Do the changed lines show both halves: the loop, handler or growing structure, and the costly operation inside it? Keep=false when either half is inferred rather than shown. |
 | `hot` | Does this run often or on input that can grow: per request, per item or per message, on data a user or the outside world controls? Keep=false for code that runs once or on small fixed input. |
 | `unmitigated` | Is the cost left in place: does no batching, cache, index, limit, pagination or early exit, in the diff or the other blocks, already bound it? |
+
+`access-control`:
+
+| Lens | Question |
+| --- | --- |
+| `unguarded` | Is the access check really missing or wrong where this code runs? Keep=false when a middleware, a decorator, a route group, a policy, a query limited to the caller, or the code that calls this one, in any block you receive, already makes it. |
+| `exposed` | Can a caller who lacks that right reach this code: does a route, a message, a job or an exported action run it on their input or on their behalf? Keep=false for code that only an operator, a test or a trusted internal caller runs. |
+| `restricted` | Is what the code gives away meant to be restricted: the data of another user, tenant or role, or an action only they may take? Keep=false for what is public by design or already belongs to the caller. |
 
 Every lens's vote receives the one rule its finding cites, in the `rule` block ([The citation](./60-prompts.md#the-citation)), and the `asked` lens judges by it. `absent` speaks of a test-coverage block, which a lens that sets `testCoverage` is sent in a review that reads a coverage report ([Test coverage in a lens](#test-coverage-in-a-lens)). The built-in `best-practices` profile reads test coverage and its `absent` lens alone is sent the cited file's line, in a review given an lcov report with `--lcov` ([Test coverage](./87-test-coverage.md)); in any other review, its voters judge from the diff and the other blocks they do receive, as they always did. The clause about the block is in the lens's text whatever the review reads, so the text, and with it every vote's digest, is the same with a coverage report and without, and a bench of `best-practices` before and after compares.
 
@@ -87,7 +95,7 @@ Only the lenses that ask are sent it, and not every voter of the profile. A text
 
 A lens sets `relatedCode: true` to be given related code: the excerpts of the repository's code outside the diff that its finding's cited row names, which rules of code pick and no model chooses, read at a commit quorum resolves. The flag is the lens's, and the config's `relatedCode` is the switch that turns the reading on for the whole review ([The config](./20-configuration.md#a-config-file)), off when unset. With the switch off, a review sends, records and prints what it did before, whatever its lenses set, and no warning is earned for a flag while it is off. What is read, at which commit and under which bounds: [Related code](./88-related-code.md).
 
-Four built-in lenses set it, the ones whose question rests on code the diff does not show:
+Six built-in lenses set it, the ones whose question rests on code the diff does not show:
 
 | Lens | Why it asks |
 | --- | --- |
@@ -95,8 +103,10 @@ Four built-in lenses set it, the ones whose question rests on code the diff does
 | `security`'s `defenses` | Whether an existing check already neutralizes the finding is a question about code elsewhere |
 | `code-review`'s `real` | Whether the quoted code misbehaves depends on what the names it uses are defined to do and who calls it |
 | `performance`'s `hot` | Whether the code runs often, or on input that can grow, depends on who calls it |
+| `access-control`'s `unguarded` | The check is often in a middleware, a policy or the code that calls this one |
+| `access-control`'s `exposed` | Whether a caller without the right reaches the code depends on the route or the caller around it |
 
-Every other lens judges from the finding and the diff, and its request is the one it always was: `impact` of `security`; `introduced` and `consequential` of `code-review`; `asked`, `absent` and `introduced` of `best-practices`; `visible` and `unmitigated` of `performance`. `absent` and `unmitigated` speak of "the other blocks" in their questions too, and stay unflagged until a suite has measured the four that ask.
+Every other lens judges from the finding and the diff, and its request is the one it always was: `impact` of `security`; `introduced` and `consequential` of `code-review`; `asked`, `absent` and `introduced` of `best-practices`; `visible` and `unmitigated` of `performance`; `restricted` of `access-control`. `absent` and `unmitigated` speak of "the other blocks" in their questions too, and stay unflagged until a suite has measured the lenses that ask.
 
 A config sets it on a lens as it sets `testCoverage`:
 

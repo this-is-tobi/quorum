@@ -161,7 +161,7 @@ profiles:
     - file: ./guidelines/skip.md
 ```
 
-`true` is the default. The `code-review`, `best-practices` and `performance` profiles each carry one ([The built-in profiles](./40-profiles.md#the-built-in-profiles)); the security profile carries none, so the field changes nothing for it.
+`true` is the default. The `code-review`, `best-practices`, `performance` and `access-control` profiles each carry one ([The built-in profiles](./40-profiles.md#the-built-in-profiles)); the security profile carries none, so the field changes nothing for it.
 
 ## Review rules
 

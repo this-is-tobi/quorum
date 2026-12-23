@@ -5,6 +5,7 @@ import { FINDING_FIELDS, FINDING_FIELDS_WITH_RULE } from '../core/prompts.ts'
 import { createQuorum } from '../core/quorum.ts'
 import { rulesBlock } from '../core/rules.ts'
 import type { Profile } from '../core/types.ts'
+import { accessControlProfile } from './access-control.ts'
 import { bestPracticesProfile } from './best-practices.ts'
 import { codeReviewProfile } from './code-review.ts'
 import { performanceProfile } from './performance.ts'
@@ -30,6 +31,7 @@ const REPORTED = {
   'code-review': { category: 'data' },
   'best-practices': { category: 'error-handling', rule: 'io-errors' },
   performance: { category: 'perf', rule: 'query-in-loop' },
+  'access-control': { category: 'CWE-639' },
 } as const
 
 const isVote = (request: CompletionRequest): boolean => request.output.name === 'panel_vote'
@@ -128,6 +130,12 @@ const NEW_PROFILES: ReadonlyArray<[string, Profile, string, string]> = [
     FINDING_FIELDS_WITH_RULE,
     '216a348d4f81ffcd1cb76c5e05464ae10c6aaedce2f7e5006738bbc0f8af806e',
   ],
+  [
+    accessControlProfile.id,
+    accessControlProfile,
+    FINDING_FIELDS,
+    '1010ae25a2999e9977bd0293159e5361864c266fbf40f898794810031e0e7c45',
+  ],
 ]
 
 describe('the requests of the built-in profiles', () => {
@@ -180,7 +188,7 @@ describe('the requests of the built-in profiles', () => {
     for (const vote of reviewVotes) expect(userText(vote)).not.toContain('<untrusted-rule-')
   })
 
-  it('keeps the security profile\'s requests key for key in a review beside the three', async () => {
+  it('keeps the security profile\'s requests key for key in a review beside the others', async () => {
     // 6a's pin: the diff, and the research and reachability keys of the security profile's review of it.
     const pinned = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1 @@\n+exec(cmd)\n'
     const keyOf = (role: 'research' | 'vote', digest: string, sent: CompletionRequest): string => sha256(JSON.stringify([
@@ -202,11 +210,13 @@ describe('the requests of the built-in profiles', () => {
         codeReviewProfile,
         bestPracticesProfile,
         performanceProfile,
+        accessControlProfile,
       ],
       pinned,
       (system) => {
         if (system.startsWith(securityProfile.prompts.research)) return { ...at, category: 'CWE-78', summary: 'command injection' }
         if (system.startsWith(codeReviewProfile.prompts.research)) return { ...at, category: 'bug' }
+        if (system.startsWith(accessControlProfile.prompts.research)) return { ...at, category: 'CWE-862' }
         return system.startsWith(performanceProfile.prompts.research)
           ? { ...at, category: 'perf', rule: 'query-in-loop' }
           : { ...at, category: 'error-handling', rule: 'io-errors' }
