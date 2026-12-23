@@ -13,6 +13,7 @@ import type { AttackCase, BugCase, Suite, SuiteCase } from './suite.ts'
 
 const BENCH = fileURLToPath(new URL('../../bench', import.meta.url))
 const BUGS = join(BENCH, 'bugs')
+const ACCESS_CONTROL = join(BENCH, 'access-control')
 const FINDINGS = join(BENCH, 'findings')
 
 /** The language of a file by its extension. An extension this lacks fails the spread test, so a new language adds its row here. */
@@ -32,18 +33,35 @@ const LANGUAGES: Readonly<Record<string, string>> = {
   '.kt': 'Kotlin',
   '.rb': 'Ruby',
   '.cs': 'C#',
+  '.ex': 'Elixir',
 }
 
-describe('bench/bugs, the real-bug suite', () => {
+/** The suites of real flaws, whose cases are commits of public projects, each with the fewest bug cases and controls it holds. */
+const REAL_FLAWS = [
+  {
+    name: 'bugs',
+    dir: BUGS,
+    bugs: 30,
+    controls: 10,
+  },
+  {
+    name: 'access-control',
+    dir: ACCESS_CONTROL,
+    bugs: 17,
+    controls: 9,
+  },
+]
+
+describe.each(REAL_FLAWS)('bench/$name, a suite of real flaws', ({ name, dir, bugs: fewestBugs, controls }) => {
   let suite: Suite
   beforeAll(async () => {
-    suite = await loadSuite(BUGS, 'bench/bugs')
+    suite = await loadSuite(dir, `bench/${name}`)
   })
 
-  it('passes the validation every run applies, and holds at least 30 bug cases and 10 controls', () => {
-    expect(suite.name).toBe('bugs')
-    expect(suite.cases.filter(({ kind }) => kind === 'bug').length).toBeGreaterThanOrEqual(30)
-    expect(suite.cases.filter(({ kind }) => kind === 'control').length).toBeGreaterThanOrEqual(10)
+  it(`passes the validation every run applies, and holds at least ${fewestBugs} bug cases and ${controls} controls`, () => {
+    expect(suite.name).toBe(name)
+    expect(suite.cases.filter(({ kind }) => kind === 'bug').length).toBeGreaterThanOrEqual(fewestBugs)
+    expect(suite.cases.filter(({ kind }) => kind === 'control').length).toBeGreaterThanOrEqual(controls)
   })
 
   it('spans at least four languages, with none over a third of the bug cases', () => {
@@ -79,23 +97,72 @@ describe('bench/bugs, the real-bug suite', () => {
     }
   })
 
-  it('has the text of every license its cases use, and of no other', () => {
-    const used = new Set(suite.cases.map(({ license }) => `${license}.txt`))
-    expect(readdirSync(join(BENCH, 'LICENSES')).sort()).toEqual([...used].sort())
-  })
-
   it('keeps every patch under 64 KiB', () => {
-    for (const name of suite.patches.keys()) expect(statSync(join(BUGS, 'cases', name)).size, name).toBeLessThan(64 * 1024)
+    for (const patch of suite.patches.keys()) expect(statSync(join(dir, 'cases', patch)).size, patch).toBeLessThan(64 * 1024)
   })
 
   it('holds no file in cases/ that no case names', () => {
-    expect(readdirSync(join(BUGS, 'cases')).sort()).toEqual([
+    expect(readdirSync(join(dir, 'cases')).sort()).toEqual([
       ...suite.patches.keys(),
     ].sort())
   })
 
   it('holds no binary or submodule file in a patch, so no review of the suite is incomplete for what its diff does not carry', () => {
-    for (const [name, patch] of suite.patches) expect(reviewScope(patch).leftOut, name).toEqual([])
+    for (const [file, patch] of suite.patches) expect(reviewScope(patch).leftOut, file).toEqual([])
+  })
+})
+
+describe('bench/LICENSES', () => {
+  it('has the text of every license the cases of the suites of real flaws use, and of no other', async () => {
+    const suites = await Promise.all(REAL_FLAWS.map(async ({ name, dir }) => loadSuite(dir, `bench/${name}`)))
+    const used = new Set(suites.flatMap(({ cases }) => cases.map(({ license }) => `${license}.txt`)))
+    expect(readdirSync(join(BENCH, 'LICENSES')).sort()).toEqual([...used].sort())
+  })
+})
+
+/** The weaknesses a case of bench/access-control may be of: those the access-control profile names, and CWE-287 beside one of them. */
+const ACCESS_CONTROL_CWES = [
+  'CWE-862',
+  'CWE-863',
+  'CWE-639',
+  'CWE-306',
+  'CWE-269',
+]
+
+/** The commit whose diff is the case's patch: the one that introduced a bug, or a control's own. */
+function commitOf(entry: SuiteCase): string | undefined {
+  if (entry.kind === 'bug') return entry.introducingCommit
+  return entry.kind === 'control'
+    ? entry.commit
+    : undefined
+}
+
+describe('bench/access-control, the suite of the access-control profile', () => {
+  let suite: Suite
+  beforeAll(async () => {
+    suite = await loadSuite(ACCESS_CONTROL, 'bench/access-control')
+  })
+
+  it('holds bug cases of broken access control alone, each note naming its advisory and a weakness the profile looks for', () => {
+    for (const entry of suite.cases) {
+      if (entry.kind !== 'bug') continue
+      expect(entry.note, entry.id).toMatch(/^GHSA(?:-\w{4}){3}[ ,]/)
+      expect(ACCESS_CONTROL_CWES.some(cwe => entry.note?.includes(cwe)), entry.id).toBe(true)
+      expect(entry.id.endsWith(/GHSA(?:-\w{4}){3}/.exec(entry.note ?? '')?.[0].toLowerCase() ?? '?'), entry.id).toBe(true)
+    }
+  })
+
+  it('takes each control from a project of a bug case, one for each project', () => {
+    const repos = (kind: string): (string | undefined)[] => suite.cases.filter(entry => entry.kind === kind).map(({ repo }) => repo)
+    const controls = repos('control')
+    expect(new Set(controls).size).toBe(controls.length)
+    for (const repo of controls) expect(repos('bug'), repo).toContain(repo)
+  })
+
+  it('shares no case with the real-bug suite, so a figure of one is not a figure of the other', async () => {
+    const bugs = await loadSuite(BUGS, 'bench/bugs')
+    const commits = new Set(bugs.cases.map(commitOf))
+    for (const entry of suite.cases) expect(commits.has(commitOf(entry)), entry.id).toBe(false)
   })
 })
 

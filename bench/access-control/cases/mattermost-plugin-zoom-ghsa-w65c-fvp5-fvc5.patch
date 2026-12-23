@@ -1,0 +1,944 @@
+diff --git a/server/command.go b/server/command.go
+index 2d5350d..9e92419 100644
+--- a/server/command.go
++++ b/server/command.go
+@@ -12,18 +12,24 @@ import (
+ 	"github.com/pkg/errors"
+ )
+ 
+-const helpText = `* |/zoom start [meeting topic]| - Start a Zoom meeting with topic (optional)`
+-
+-const oAuthHelpText = `* |/zoom connect| - Connect to Zoom
++const (
++	starterText   = "###### Mattermost Zoom Plugin - Slash Command Help\n"
++	helpText      = `* |/zoom start| - Start a zoom meeting`
++	oAuthHelpText = `* |/zoom connect| - Connect to Zoom
+ * |/zoom disconnect| - Disconnect from Zoom`
+-
+-const alreadyConnectedString = "Already connected"
++	settingHelpText        = `* |/zoom settings| - Update your preferences`
++	alreadyConnectedText   = "Already connected"
++	zoomPreferenceCategory = "plugin:zoom"
++	zoomPMISettingName     = "use-pmi"
++	zoomPMISettingValueAsk = "ask"
++)
+ 
+ const (
+ 	actionConnect    = "connect"
+ 	actionStart      = "start"
+ 	actionDisconnect = "disconnect"
+ 	actionHelp       = "help"
++	settings         = "settings"
+ )
+ 
+ func (p *Plugin) getCommand() (*model.Command, error) {
+@@ -34,9 +40,9 @@ func (p *Plugin) getCommand() (*model.Command, error) {
+ 
+ 	canConnect := p.configuration.EnableOAuth && !p.configuration.AccountLevelApp
+ 
+-	autoCompleteDesc := "Available commands: start, help"
++	autoCompleteDesc := "Available commands: start, help, settings"
+ 	if canConnect {
+-		autoCompleteDesc = "Available commands: start, connect, disconnect, help"
++		autoCompleteDesc = "Available commands: start, connect, disconnect, help, settings"
+ 	}
+ 
+ 	return &model.Command{
+@@ -95,7 +101,9 @@ func (p *Plugin) executeCommand(c *plugin.Context, args *model.CommandArgs) (str
+ 	case actionDisconnect:
+ 		return p.runDisconnectCommand(user)
+ 	case actionHelp, "":
+-		return p.runHelpCommand(user)
++		return p.runHelpCommand()
++	case settings:
++		return p.runSettingCommand(args, strings.Fields(args.Command)[2:], user)
+ 	default:
+ 		return fmt.Sprintf("Unknown action %v", action), nil
+ 	}
+@@ -121,7 +129,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
+ // runStartCommand runs command to start a Zoom meeting.
+ func (p *Plugin) runStartCommand(args *model.CommandArgs, user *model.User, topic string) (string, error) {
+ 	if _, appErr := p.API.GetChannelMember(args.ChannelId, user.Id); appErr != nil {
+-		return fmt.Sprintf("We could not get channel members (channelId: %v)", args.ChannelId), nil
++		return fmt.Sprintf("We could not get the channel members (channelId: %v)", args.ChannelId), nil
+ 	}
+ 
+ 	recentMeeting, recentMeetingLink, creatorName, provider, appErr := p.checkPreviousMessages(args.ChannelId)
+@@ -142,25 +150,35 @@ func (p *Plugin) runStartCommand(args *model.CommandArgs, user *model.User, topi
+ 		}
+ 		return authErr.Message, authErr.Err
+ 	}
++	var meetingID int
++	var createMeetingErr error
+ 
+-	client, _, err := p.getActiveClient(user)
++	userPMISettingPref, err := p.getPMISettingData(user.Id)
+ 	if err != nil {
+-		p.API.LogWarn("Error creating the client", "err", err)
+-		return "Error creating the client.", nil
++		return "", err
+ 	}
+ 
+-	meeting, err := client.CreateMeeting(zoomUser, topic)
+-	if err != nil {
+-		p.API.LogWarn("Error creating the meeting", "err", err)
+-		return "Error creating the meeting.", nil
++	createMeetingWithPMI := false
++	switch userPMISettingPref {
++	case zoomPMISettingValueAsk:
++		p.askPreferenceForMeeting(user.Id, args.ChannelId)
++		return "", nil
++	case "", trueString:
++		createMeetingWithPMI = true
++		meetingID = zoomUser.Pmi
++	default:
++		meetingID, createMeetingErr = p.createMeetingWithoutPMI(user, zoomUser, args.ChannelId, topic)
++		if createMeetingErr != nil {
++			return "", errors.Wrap(createMeetingErr, "failed to create the meeting")
++		}
+ 	}
+ 
+-	if err := p.postMeeting(user, meeting.ID, args.ChannelId, args.RootId, topic); err != nil {
+-		return "Failed to post message. Please try again.", nil
++	if postMeetingErr := p.postMeeting(user, meetingID, args.ChannelId, args.RootId, topic); postMeetingErr != nil {
++		return "", postMeetingErr
+ 	}
+ 
+ 	p.trackMeetingStart(args.UserId, telemetryStartSourceCommand)
+-
++	p.trackMeetingType(args.UserId, createMeetingWithPMI)
+ 	return "", nil
+ }
+ 
+@@ -177,7 +195,7 @@ func (p *Plugin) runConnectCommand(user *model.User, extra *model.CommandArgs) (
+ 	if p.configuration.AccountLevelApp {
+ 		token, err := p.getSuperuserToken()
+ 		if err == nil && token != nil {
+-			return alreadyConnectedString, nil
++			return alreadyConnectedText, nil
+ 		}
+ 
+ 		appErr := p.storeOAuthUserState(user.Id, extra.ChannelId, true)
+@@ -190,7 +208,7 @@ func (p *Plugin) runConnectCommand(user *model.User, extra *model.CommandArgs) (
+ 	// OAuth User Level
+ 	_, err := p.fetchOAuthUserInfo(zoomUserByMMID, user.Id)
+ 	if err == nil {
+-		return alreadyConnectedString, nil
++		return alreadyConnectedText, nil
+ 	}
+ 
+ 	appErr := p.storeOAuthUserState(user.Id, extra.ChannelId, true)
+@@ -226,23 +244,43 @@ func (p *Plugin) runDisconnectCommand(user *model.User) (string, error) {
+ }
+ 
+ // runHelpCommand runs command to display help text.
+-func (p *Plugin) runHelpCommand(user *model.User) (string, error) {
+-	text := "###### Mattermost Zoom Plugin - Slash Command Help\n"
+-	text += strings.ReplaceAll(helpText, "|", "`")
+-
+-	if p.canConnect(user) {
++func (p *Plugin) runHelpCommand() (string, error) {
++	text := starterText + strings.ReplaceAll(helpText+"\n"+settingHelpText, "|", "`")
++	if p.configuration.EnableOAuth {
+ 		text += "\n" + strings.ReplaceAll(oAuthHelpText, "|", "`")
+ 	}
++
+ 	return text, nil
+ }
+ 
++func (p *Plugin) runSettingCommand(args *model.CommandArgs, params []string, user *model.User) (string, error) {
++	if len(params) == 0 {
++		if err := p.sendUserSettingForm(user.Id, args.ChannelId); err != nil {
++			return "", err
++		}
++		return "", nil
++	}
++	return fmt.Sprintf("Unknown Action %v", ""), nil
++}
++
++func (p *Plugin) updateUserPersonalSettings(usePMIValue, userID string) *model.AppError {
++	return p.API.UpdatePreferencesForUser(userID, []model.Preference{
++		{
++			UserId:   userID,
++			Category: zoomPreferenceCategory,
++			Name:     zoomPMISettingName,
++			Value:    usePMIValue,
++		},
++	})
++}
++
+ // getAutocompleteData retrieves auto-complete data for the "/zoom" command
+ func (p *Plugin) getAutocompleteData() *model.AutocompleteData {
+ 	canConnect := p.OAuthEnabled() && !p.configuration.AccountLevelApp
+ 
+-	available := "start, help"
++	available := "start, help, settings"
+ 	if canConnect {
+-		available = "start, connect, disconnect, help"
++		available = "start, connect, disconnect, help, settings"
+ 	}
+ 
+ 	zoom := model.NewAutocompleteData("zoom", "[command]", fmt.Sprintf("Available commands: %s", available))
+@@ -257,6 +295,10 @@ func (p *Plugin) getAutocompleteData() *model.AutocompleteData {
+ 		zoom.AddCommand(disconnect)
+ 	}
+ 
++	// setting to allow the user to decide whether to use PMI for instant meetings
++	setting := model.NewAutocompleteData("settings", "[command]", "Update your preferences")
++	zoom.AddCommand(setting)
++
+ 	help := model.NewAutocompleteData("help", "", "Display usage")
+ 	zoom.AddCommand(help)
+ 
+diff --git a/server/http.go b/server/http.go
+index 72c03f9..42b0713 100644
+--- a/server/http.go
++++ b/server/http.go
+@@ -23,6 +23,24 @@ import (
+ const (
+ 	defaultMeetingTopic      = "Zoom Meeting"
+ 	zoomOAuthUserStateLength = 4
++	settingDataError         = "something went wrong while getting settings data"
++	askForPMIMeeting         = "Would you like to use your personal meeting ID?"
++	pathWebhook              = "/webhook"
++	pathStartMeeting         = "/api/v1/meetings"
++	pathConnectUser          = "/oauth2/connect"
++	pathCompleteUserOAuth    = "/oauth2/complete"
++	pathDeauthorizeUser      = "/deauthorization"
++	pathUpdatePMI            = "/api/v1/updatePMI"
++	pathAskPMI               = "/api/v1/askPMI"
++	yes                      = "Yes"
++	no                       = "No"
++	ask                      = "Ask"
++	actionForContext         = "action"
++	userIDForContext         = "userID"
++	channelIDForContext      = "channelID"
++	usePersonalMeetingID     = "USE PERSONAL MEETING ID"
++	useAUniqueMeetingID      = "USE A UNIQUE MEETING ID"
++	MattermostUserIDHeader   = "Mattermost-User-ID"
+ )
+ 
+ type startMeetingRequest struct {
+@@ -30,6 +48,7 @@ type startMeetingRequest struct {
+ 	Personal  bool   `json:"personal"`
+ 	Topic     string `json:"topic"`
+ 	MeetingID int    `json:"meeting_id"`
++	UsePMI    string `json:"use_pmi"`
+ }
+ 
+ func (p *Plugin) ServeHTTP(c *plugin.Context, w http.ResponseWriter, r *http.Request) {
+@@ -40,23 +59,160 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w http.ResponseWriter, r *http.Req
+ 	}
+ 
+ 	switch path := r.URL.Path; path {
+-	case "/webhook":
++	case pathWebhook:
+ 		p.handleWebhook(w, r)
+-	case "/api/v1/meetings":
++	case pathStartMeeting:
+ 		p.handleStartMeeting(w, r)
+-	case "/oauth2/connect":
++	case pathConnectUser:
+ 		p.connectUserToZoom(w, r)
+-	case "/oauth2/complete":
++	case pathCompleteUserOAuth:
+ 		p.completeUserOAuthToZoom(w, r)
+-	case "/deauthorization":
++	case pathDeauthorizeUser:
+ 		p.deauthorizeUser(w, r)
++	case pathUpdatePMI:
++		p.submitFormPMIForPreference(w, r)
++	case pathAskPMI:
++		p.submitFormPMIForMeeting(w, r)
+ 	default:
+ 		http.NotFound(w, r)
+ 	}
+ }
+ 
++func (p *Plugin) submitFormPMIForMeeting(w http.ResponseWriter, r *http.Request) {
++	response := &model.PostActionIntegrationResponse{}
++	decoder := json.NewDecoder(r.Body)
++	postActionIntegrationRequest := &model.PostActionIntegrationRequest{}
++	if err := decoder.Decode(&postActionIntegrationRequest); err != nil {
++		p.API.LogWarn("Error decoding PostActionIntegrationRequest params.", "Error", err.Error())
++		w.Header().Set("Content-Type", "application/json")
++		if err := json.NewEncoder(w).Encode(response); err != nil {
++			http.Error(w, "failed to write the response", http.StatusInternalServerError)
++		}
++		return
++	}
++
++	action := postActionIntegrationRequest.Context[actionForContext].(string)
++	userID := postActionIntegrationRequest.Context[userIDForContext].(string)
++	channelID := postActionIntegrationRequest.Context[channelIDForContext].(string)
++
++	slackAttachment := model.SlackAttachment{
++		Text: fmt.Sprintf("You have selected `%s` to start the meeting.", action),
++	}
++
++	post := &model.Post{
++		ChannelId: channelID,
++		UserId:    p.botUserID,
++		Id:        postActionIntegrationRequest.PostId,
++		CreateAt:  time.Now().Unix() * 1000,
++	}
++
++	model.ParseSlackAttachment(post, []*model.SlackAttachment{&slackAttachment})
++	p.API.UpdateEphemeralPost(userID, post)
++
++	w.Header().Set("Content-Type", "application/json")
++	if err := json.NewEncoder(w).Encode(post); err != nil {
++		p.API.LogError("failed to write response", "Error", err.Error())
++	}
++
++	p.startMeeting(action, userID, channelID)
++}
++
++func (p *Plugin) startMeeting(action string, userID string, channelID string) {
++	user, appErr := p.API.GetUser(userID)
++	if appErr != nil {
++		p.API.LogWarn("failed to get the user from userID", "Error", appErr.Error())
++		return
++	}
++
++	zoomUser, authErr := p.authenticateAndFetchZoomUser(user)
++	if authErr != nil {
++		p.API.LogWarn("failed to authenticate and fetch the zoom user", "Error", appErr.Error())
++		return
++	}
++
++	var meetingID int
++	var createMeetingErr error
++	createMeetingWithPMI := false
++	if action == usePersonalMeetingID {
++		createMeetingWithPMI = true
++		meetingID = zoomUser.Pmi
++	} else {
++		meetingID, createMeetingErr = p.createMeetingWithoutPMI(user, zoomUser, channelID, defaultMeetingTopic)
++	}
++	if createMeetingErr != nil {
++		p.API.LogWarn("failed to create the meeting", "Error", createMeetingErr.Error())
++		return
++	}
++
++	if postMeetingErr := p.postMeeting(user, meetingID, channelID, "", defaultMeetingTopic); postMeetingErr != nil {
++		p.API.LogWarn("failed to post the meeting", "Error", postMeetingErr.Error())
++		return
++	}
++
++	p.trackMeetingStart(userID, telemetryStartSourceCommand)
++	p.trackMeetingType(userID, createMeetingWithPMI)
++}
++
++func (p *Plugin) submitFormPMIForPreference(w http.ResponseWriter, r *http.Request) {
++	response := &model.PostActionIntegrationResponse{}
++	decoder := json.NewDecoder(r.Body)
++	postActionIntegrationRequest := &model.PostActionIntegrationRequest{}
++	if err := decoder.Decode(&postActionIntegrationRequest); err != nil {
++		p.API.LogWarn("Error decoding PostActionIntegrationRequest params.", "Error", err.Error())
++		w.Header().Set("Content-Type", "application/json")
++		if err := json.NewEncoder(w).Encode(response); err != nil {
++			http.Error(w, "failed to write the response", http.StatusInternalServerError)
++		}
++		return
++	}
++
++	action := postActionIntegrationRequest.Context[actionForContext].(string)
++	mattermostUserID := r.Header.Get(MattermostUserIDHeader)
++	if mattermostUserID == "" {
++		http.Error(w, "Not authorized", http.StatusUnauthorized)
++		return
++	}
++
++	channel, err := p.API.GetDirectChannel(mattermostUserID, p.botUserID)
++	if err != nil {
++		p.API.LogWarn("failed to get the bot's DM channel", "Error", err.Error())
++		return
++	}
++	slackAttachment := p.slackAttachmentToUpdatePMI(action, channel.Id)
++	slackAttachment.Actions = nil // Remove action buttons once responded
++
++	val := ""
++	switch action {
++	case ask:
++		val = zoomPMISettingValueAsk
++	case no:
++		val = falseString
++	default:
++		val = trueString
++	}
++
++	if err = p.updateUserPersonalSettings(val, mattermostUserID); err != nil {
++		p.API.LogWarn("failed to update preferences for the user", "Error", err.Error())
++		return
++	}
++
++	post := &model.Post{
++		ChannelId: channel.Id,
++		UserId:    p.botUserID,
++		Id:        postActionIntegrationRequest.PostId,
++		CreateAt:  time.Now().Unix() * 1000,
++	}
++
++	model.ParseSlackAttachment(post, []*model.SlackAttachment{slackAttachment})
++	p.API.UpdateEphemeralPost(mattermostUserID, post)
++	w.Header().Set("Content-Type", "application/json")
++	if err := json.NewEncoder(w).Encode(post); err != nil {
++		p.API.LogError("failed to write response", "Error", err.Error())
++	}
++}
++
+ func (p *Plugin) connectUserToZoom(w http.ResponseWriter, r *http.Request) {
+-	userID := r.Header.Get("Mattermost-User-ID")
++	userID := r.Header.Get(MattermostUserIDHeader)
+ 	if userID == "" {
+ 		http.Error(w, "Not authorized", http.StatusUnauthorized)
+ 		return
+@@ -75,7 +231,7 @@ func (p *Plugin) connectUserToZoom(w http.ResponseWriter, r *http.Request) {
+ }
+ 
+ func (p *Plugin) completeUserOAuthToZoom(w http.ResponseWriter, r *http.Request) {
+-	authedUserID := r.Header.Get("Mattermost-User-ID")
++	authedUserID := r.Header.Get(MattermostUserIDHeader)
+ 	if authedUserID == "" {
+ 		http.Error(w, "Not authorized, missing Mattermost user id", http.StatusUnauthorized)
+ 		return
+@@ -112,7 +268,7 @@ func (p *Plugin) completeUserOAuthToZoom(w http.ResponseWriter, r *http.Request)
+ 	conf := p.getOAuthConfig()
+ 	token, err := conf.Exchange(context.Background(), code)
+ 	if err != nil {
+-		p.API.LogWarn("failed to create access token", "error", err.Error())
++		p.API.LogWarn("failed to create the access token", "error", err.Error())
+ 		http.Error(w, err.Error(), http.StatusInternalServerError)
+ 		return
+ 	}
+@@ -140,7 +296,7 @@ func (p *Plugin) completeUserOAuthToZoom(w http.ResponseWriter, r *http.Request)
+ 			return
+ 		}
+ 
+-		p.API.LogWarn("failed to get user", "error", authErr.Error())
++		p.API.LogWarn("failed to get the user", "error", authErr.Error())
+ 		http.Error(w, "Could not complete the connection: "+authErr.Message, http.StatusInternalServerError)
+ 		return
+ 	}
+@@ -154,7 +310,7 @@ func (p *Plugin) completeUserOAuthToZoom(w http.ResponseWriter, r *http.Request)
+ 		}
+ 
+ 		if err = p.storeOAuthUserInfo(info); err != nil {
+-			msg := "Unable to connect user to Zoom"
++			msg := "Unable to connect the user to Zoom"
+ 			p.API.LogWarn(msg, "error", err.Error())
+ 			http.Error(w, msg, http.StatusInternalServerError)
+ 			return
+@@ -164,17 +320,17 @@ func (p *Plugin) completeUserOAuthToZoom(w http.ResponseWriter, r *http.Request)
+ 	p.trackConnect(userID)
+ 
+ 	if justConnect {
+-		p.postEphemeral(userID, channelID, "Successfully connected to Zoom")
++		p.postEphemeral(userID, channelID, "Successfully connected to Zoom \nType `/zoom settings` to change your meeting ID preference")
+ 	} else {
+ 		meeting, err := client.CreateMeeting(zoomUser, defaultMeetingTopic)
+ 		if err != nil {
+-			p.API.LogWarn("Error creating the meeting", "err", err)
++			p.API.LogWarn("Error creating the meeting", "error", err.Error())
+ 			return
+ 		}
+ 
+ 		meetingID := meeting.ID
+ 		if err = p.postMeeting(user, meetingID, channelID, "", ""); err != nil {
+-			p.API.LogWarn("Failed to post meeting", "error", err.Error())
++			p.API.LogWarn("Failed to post the meeting", "error", err.Error())
+ 			http.Error(w, err.Error(), http.StatusInternalServerError)
+ 			return
+ 		}
+@@ -196,7 +352,7 @@ func (p *Plugin) completeUserOAuthToZoom(w http.ResponseWriter, r *http.Request)
+ 
+ 	w.Header().Set("Content-Type", "text/html")
+ 	if _, err := w.Write([]byte(html)); err != nil {
+-		p.API.LogWarn("failed to write response", "error", err.Error())
++		p.API.LogWarn("failed to write the response", "error", err.Error())
+ 	}
+ }
+ 
+@@ -241,10 +397,68 @@ func (p *Plugin) postMeeting(creator *model.User, meetingID int, channelID strin
+ 	}
+ 
+ 	if appErr = p.storeMeetingPostID(meetingID, createdPost.Id); appErr != nil {
+-		p.API.LogDebug("failed to store post id", "err", appErr)
++		p.API.LogDebug("failed to store post id", "error", appErr)
++	}
++	return nil
++}
++
++func (p *Plugin) askPreferenceForMeeting(userID, channelID string) {
++	apiEndPoint := fmt.Sprintf("/plugins/%s%s", manifest.ID, pathAskPMI)
++
++	slackAttachment := model.SlackAttachment{
++		Pretext: askForPMIMeeting,
++		Actions: []*model.PostAction{
++			{
++				Id:    "WithPMI",
++				Name:  usePersonalMeetingID,
++				Type:  model.PostActionTypeButton,
++				Style: "default",
++				Integration: &model.PostActionIntegration{
++					URL: apiEndPoint,
++					Context: map[string]interface{}{
++						actionForContext:    usePersonalMeetingID,
++						userIDForContext:    userID,
++						channelIDForContext: channelID,
++					},
++				},
++			},
++			{
++				Id:    "WithoutPMI",
++				Name:  useAUniqueMeetingID,
++				Type:  model.PostActionTypeButton,
++				Style: "default",
++				Integration: &model.PostActionIntegration{
++					URL: apiEndPoint,
++					Context: map[string]interface{}{
++						actionForContext:    useAUniqueMeetingID,
++						userIDForContext:    userID,
++						channelIDForContext: channelID,
++					},
++				},
++			},
++		},
+ 	}
+ 
+-	return nil
++	post := &model.Post{
++		ChannelId: channelID,
++		UserId:    p.botUserID,
++	}
++	model.ParseSlackAttachment(post, []*model.SlackAttachment{&slackAttachment})
++	p.API.SendEphemeralPost(userID, post)
++}
++
++func (p *Plugin) getPMISettingData(userID string) (string, error) {
++	preferences, reqErr := p.API.GetPreferencesForUser(userID)
++	if reqErr != nil {
++		return "", errors.New(settingDataError)
++	}
++
++	for _, preference := range preferences {
++		if preference.UserId == userID && preference.Category == zoomPreferenceCategory && preference.Name == zoomPMISettingName {
++			return preference.Value, nil
++		}
++	}
++	return "", nil
+ }
+ 
+ func (p *Plugin) handleStartMeeting(w http.ResponseWriter, r *http.Request) {
+@@ -255,8 +469,7 @@ func (p *Plugin) handleStartMeeting(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 
+ 	var req startMeetingRequest
+-	var err error
+-	if err = json.NewDecoder(r.Body).Decode(&req); err != nil {
++	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+ 		http.Error(w, err.Error(), http.StatusBadRequest)
+ 		return
+ 	}
+@@ -280,9 +493,8 @@ func (p *Plugin) handleStartMeeting(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 
+ 		if recentMeeting {
+-			_, err = w.Write([]byte(`{"meeting_url": ""}`))
+-			if err != nil {
+-				p.API.LogWarn("failed to write response", "error", err.Error())
++			if _, err := w.Write([]byte(`{"meeting_url": ""}`)); err != nil {
++				p.API.LogWarn("failed to write the response", "error", err.Error())
+ 			}
+ 			p.postConfirm(recentMeetingLink, req.ChannelID, req.Topic, userID, "", creatorName, provider)
+ 			return
+@@ -291,9 +503,8 @@ func (p *Plugin) handleStartMeeting(w http.ResponseWriter, r *http.Request) {
+ 
+ 	zoomUser, authErr := p.authenticateAndFetchZoomUser(user)
+ 	if authErr != nil {
+-		_, err = w.Write([]byte(`{"meeting_url": ""}`))
+-		if err != nil {
+-			p.API.LogWarn("failed to write response", "error", err.Error())
++		if _, err := w.Write([]byte(`{"meeting_url": ""}`)); err != nil {
++			p.API.LogWarn("failed to write the response", "error", err.Error())
+ 		}
+ 
+ 		// the user state will be needed later while connecting the user to Zoom via OAuth
+@@ -305,37 +516,71 @@ func (p *Plugin) handleStartMeeting(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
+-	client, _, err := p.getActiveClient(user)
++	topic := req.Topic
++	if topic == "" {
++		topic = defaultMeetingTopic
++	}
++
++	var meetingID int
++	var createMeetingErr error
++	userPMISettingPref, err := p.getPMISettingData(user.Id)
+ 	if err != nil {
+-		p.API.LogWarn("Error getting the client", "err", err)
++		http.Error(w, err.Error(), http.StatusInternalServerError)
++		p.askPreferenceForMeeting(user.Id, req.ChannelID)
+ 		return
+ 	}
+ 
+-	meeting, err := client.CreateMeeting(zoomUser, defaultMeetingTopic)
+-	if err != nil {
+-		p.API.LogWarn("Error creating the meeting", "err", err)
++	createMeetingWithPMI := false
++	switch userPMISettingPref {
++	case zoomPMISettingValueAsk:
++		p.askPreferenceForMeeting(user.Id, req.ChannelID)
+ 		return
++	case "", trueString:
++		createMeetingWithPMI = true
++		meetingID = zoomUser.Pmi
++	default:
++		meetingID, createMeetingErr = p.createMeetingWithoutPMI(user, zoomUser, req.ChannelID, topic)
++		if createMeetingErr != nil {
++			p.API.LogWarn("failed to create the meeting", "Error", createMeetingErr.Error())
++			http.Error(w, createMeetingErr.Error(), http.StatusInternalServerError)
++			return
++		}
+ 	}
+ 
+-	meetingID := meeting.ID
+-	if err = p.postMeeting(user, meetingID, req.ChannelID, "", req.Topic); err != nil {
++	if err = p.postMeeting(user, meetingID, req.ChannelID, "", topic); err != nil {
+ 		http.Error(w, err.Error(), http.StatusInternalServerError)
+ 		return
+ 	}
+ 
+ 	p.trackMeetingStart(userID, telemetryStartSourceWebapp)
++	p.trackMeetingType(userID, createMeetingWithPMI)
+ 
+ 	if r.URL.Query().Get("force") != "" {
+ 		p.trackMeetingForced(userID)
+ 	}
+ 
+ 	meetingURL := p.getMeetingURL(user, meetingID)
+-	_, err = w.Write([]byte(fmt.Sprintf(`{"meeting_url": "%s"}`, meetingURL)))
+-	if err != nil {
+-		p.API.LogWarn("failed to write response", "error", err.Error())
++	if _, err = w.Write([]byte(fmt.Sprintf(`{"meeting_url": "%s"}`, meetingURL))); err != nil {
++		p.API.LogWarn("failed to write the response", "Error", err.Error())
+ 	}
+ }
+ 
++func (p *Plugin) createMeetingWithoutPMI(user *model.User, zoomUser *zoom.User, channelID, topic string) (int, error) {
++	client, _, err := p.getActiveClient(user)
++	if err != nil {
++		p.API.LogWarn("Error getting the client", "Error", err.Error())
++		return -1, err
++	}
++
++	meeting, err := client.CreateMeeting(zoomUser, topic)
++	if err != nil {
++		p.API.LogWarn("Error creating the meeting", "Error", err.Error())
++		return -1, err
++	}
++
++	return meeting.ID, nil
++}
++
+ func (p *Plugin) getMeetingURL(user *model.User, meetingID int) string {
+ 	defaultURL := fmt.Sprintf("%s/j/%v", p.getZoomURL(), meetingID)
+ 	client, _, err := p.getActiveClient(user)
+@@ -466,7 +711,7 @@ func (p *Plugin) deauthorizeUser(w http.ResponseWriter, r *http.Request) {
+ 		p.API.LogWarn("failed to dm user about deauthorization", "error", err.Error())
+ 	}
+ 
+-	if req.Payload.UserDataRetention == "false" {
++	if req.Payload.UserDataRetention == falseString {
+ 		if err := p.completeCompliance(req.Payload); err != nil {
+ 			p.API.LogWarn("failed to complete compliance after user deauthorization", "error", err.Error())
+ 		}
+@@ -513,3 +758,80 @@ func parseOAuthUserState(state string) (userID, channelID string, justConnect bo
+ 
+ 	return stateComponents[1], stateComponents[2], stateComponents[3] == trueString, nil
+ }
++
++func (p *Plugin) sendUserSettingForm(userID string, channelID string) error {
++	var currentValue string
++	userPMISettingPref, err := p.getPMISettingData(userID)
++	if err != nil {
++		return err
++	}
++
++	switch userPMISettingPref {
++	case zoomPMISettingValueAsk:
++		currentValue = ask
++	case "", trueString:
++		currentValue = yes
++	default:
++		currentValue = no
++	}
++
++	slackAttachment := p.slackAttachmentToUpdatePMI(currentValue, channelID)
++	post := &model.Post{
++		ChannelId: channelID,
++		UserId:    p.botUserID,
++	}
++
++	model.ParseSlackAttachment(post, []*model.SlackAttachment{slackAttachment})
++	p.API.SendEphemeralPost(userID, post)
++	return nil
++}
++
++func (p *Plugin) slackAttachmentToUpdatePMI(currentValue, channelID string) *model.SlackAttachment {
++	apiEndPoint := fmt.Sprintf("/plugins/%s%s", manifest.ID, pathUpdatePMI)
++
++	slackAttachment := model.SlackAttachment{
++		Fallback: "You can not set your preference",
++		Title:    "*Setting: Use your Personal Meeting ID*",
++		Text:     fmt.Sprintf("\n\nDo you want to use your Personal Meeting ID when starting a meeting?\n\nCurrent value: %s", currentValue),
++		Actions: []*model.PostAction{
++			{
++				Id:    yes,
++				Name:  yes,
++				Type:  model.PostActionTypeButton,
++				Style: "default",
++				Integration: &model.PostActionIntegration{
++					URL: apiEndPoint,
++					Context: map[string]interface{}{
++						actionForContext: yes,
++					},
++				},
++			},
++			{
++				Id:    no,
++				Name:  no,
++				Type:  model.PostActionTypeButton,
++				Style: "default",
++				Integration: &model.PostActionIntegration{
++					URL: apiEndPoint,
++					Context: map[string]interface{}{
++						actionForContext: no,
++					},
++				},
++			},
++			{
++				Id:    ask,
++				Name:  ask,
++				Type:  model.PostActionTypeButton,
++				Style: "default",
++				Integration: &model.PostActionIntegration{
++					URL: apiEndPoint,
++					Context: map[string]interface{}{
++						actionForContext: ask,
++					},
++				},
++			},
++		},
++	}
++
++	return &slackAttachment
++}
+diff --git a/server/plugin_test.go b/server/plugin_test.go
+index 3a15920..fffd135 100644
+--- a/server/plugin_test.go
++++ b/server/plugin_test.go
+@@ -153,6 +153,14 @@ func TestPlugin(t *testing.T) {
+ 					SiteURL: &siteURL,
+ 				},
+ 			})
++			api.On("GetPreferencesForUser", mock.AnythingOfType("string")).Return([]model.Preference{
++				{
++					UserId:   "test-userid",
++					Category: zoomPreferenceCategory,
++					Name:     zoomPMISettingName,
++					Value:    trueString,
++				},
++			}, nil)
+ 
+ 			p := Plugin{}
+ 			p.setConfiguration(&configuration{
+diff --git a/server/store.go b/server/store.go
+index 4a04f1f..2e3868a 100644
+--- a/server/store.go
++++ b/server/store.go
+@@ -144,7 +144,7 @@ func (p *Plugin) fetchMeetingPostID(meetingID string) (string, *model.AppError)
+ 	key := fmt.Sprintf("%v%v", postMeetingKey, meetingID)
+ 	postID, appErr := p.API.KVGet(key)
+ 	if appErr != nil {
+-		p.API.LogDebug("Could not get meeting post from KVStore", "err", appErr.Error())
++		p.API.LogDebug("Could not get meeting post from KVStore", "error", appErr.Error())
+ 		return "", appErr
+ 	}
+ 
+diff --git a/server/telemetry.go b/server/telemetry.go
+index 9373607..d9fd527 100644
+--- a/server/telemetry.go
++++ b/server/telemetry.go
+@@ -43,6 +43,12 @@ func (p *Plugin) trackMeetingStart(userID, source string) {
+ 	})
+ }
+ 
++func (p *Plugin) trackMeetingType(userID string, usePMI bool) {
++	_ = p.tracker.TrackUserEvent("meeting_type", userID, map[string]interface{}{
++		"use_pmi": usePMI,
++	})
++}
++
+ func (p *Plugin) trackMeetingDuplication(userID string) {
+ 	p.TrackUserEvent("meeting_duplicated", userID, map[string]interface{}{})
+ }
+diff --git a/server/webhook_test.go b/server/webhook_test.go
+index 1006450..0d698d0 100644
+--- a/server/webhook_test.go
++++ b/server/webhook_test.go
+@@ -61,7 +61,7 @@ func TestWebhookVerifySignature(t *testing.T) {
+ 
+ 	api.On("GetLicense").Return(nil)
+ 	api.On("KVGet", "post_meeting_123").Return(nil, &model.AppError{StatusCode: 200})
+-	api.On("LogDebug", "Could not get meeting post from KVStore", "err", ": , ")
++	api.On("LogDebug", "Could not get meeting post from KVStore", "error", ": , ")
+ 	p.SetAPI(api)
+ 
+ 	requestBody := `{"payload":{"object": {"id": "123"}},"event":"meeting.ended"}`
+diff --git a/webapp/src/actions/index.js b/webapp/src/actions/index.js
+index 5166b11..3d89072 100644
+--- a/webapp/src/actions/index.js
++++ b/webapp/src/actions/index.js
+@@ -8,8 +8,16 @@ import Client from '../client';
+ export function startMeeting(channelId, force = false, topic = '') {
+     return async (dispatch, getState) => {
+         try {
+-            const startFunction = force ? Client.forceStartMeeting : Client.startMeeting;
+-            const meetingURL = await startFunction(channelId, true, topic);
++            let meetingURL = '';
++            if (force) {
++                meetingURL = await Client.forceStartMeeting(
++                    channelId, true, '', 0, topic,
++                );
++            } else {
++                meetingURL = await Client.startMeeting(
++                    channelId, true, '', 0, false, topic,
++                );
++            }
+             if (meetingURL) {
+                 window.open(meetingURL);
+             }
+diff --git a/webapp/src/client/client.js b/webapp/src/client/client.js
+index 0310a18..f52aea6 100644
+--- a/webapp/src/client/client.js
++++ b/webapp/src/client/client.js
+@@ -11,8 +11,15 @@ export default class Client {
+         this.url = url + '/plugins/' + id;
+     }
+ 
+-    startMeeting = async (channelId, personal = true, topic = '', meetingId = 0, force = false) => {
+-        const res = await doPost(`${this.url}/api/v1/meetings${force ? '?force=true' : ''}`, {channel_id: channelId, personal, topic, meeting_id: meetingId});
++    startMeeting = async (
++        channelId, personal = true, topic = '', meetingId = 0, force = false,
++    ) => {
++        const res = await doPost(`${this.url}/api/v1/meetings${force ? '?force=true' : ''}`, {
++            channel_id: channelId,
++            personal,
++            topic,
++            meeting_id: meetingId,
++        });
+         return res.meeting_url;
+     }
+ 
+@@ -30,9 +37,8 @@ export const doPost = async (url, body, headers = {}) => {
+     };
+ 
+     const response = await fetch(url, Client4.getOptions(options));
+-
+     if (response.ok) {
+-        return response.json();
++        return response;
+     }
+ 
+     const text = await response.text();
+diff --git a/webapp/src/components/post_type_zoom/post_type_zoom.jsx b/webapp/src/components/post_type_zoom/post_type_zoom.jsx
+index 9d566fa..e060a26 100644
+--- a/webapp/src/components/post_type_zoom/post_type_zoom.jsx
++++ b/webapp/src/components/post_type_zoom/post_type_zoom.jsx
+@@ -161,31 +161,27 @@ export default class PostTypeZoom extends React.PureComponent {
+             subtitle = 'What do you want to do?';
+             content = (
+                 <div>
+-                    <div>
+-                        <a
+-                            className='btn btn-primary'
+-                            style={style.button}
+-                            rel='noopener noreferrer'
+-                            onClick={() => this.props.actions.startMeeting(this.props.currentChannelId, true, props.meeting_topic)}
+-                        >
+-                            {'CREATE NEW MEETING'}
+-                        </a>
+-                    </div>
+-                    <div>
+-                        <a
+-                            className='btn btn-primary'
+-                            style={style.button}
+-                            rel='noopener noreferrer'
+-                            target='_blank'
+-                            href={props.meeting_link}
+-                        >
+-                            <i
+-                                style={style.buttonIcon}
+-                                dangerouslySetInnerHTML={{__html: Svgs.VIDEO_CAMERA_3}}
+-                            />
+-                            {'JOIN EXISTING MEETING'}
+-                        </a>
+-                    </div>
++                    <a
++                        className='btn btn-lg btn-primary'
++                        style={style.button}
++                        rel='noopener noreferrer'
++                        onClick={() => this.props.actions.startMeeting(this.props.currentChannelId, true, props.meeting_topic)}
++                    >
++                        {'CREATE NEW MEETING'}
++                    </a>
++                    <a
++                        className='btn btn-lg btn-primary'
++                        style={style.button}
++                        rel='noopener noreferrer'
++                        target='_blank'
++                        href={props.meeting_link}
++                    >
++                        <i
++                            style={style.buttonIcon}
++                            dangerouslySetInnerHTML={{__html: Svgs.VIDEO_CAMERA_3}}
++                        />
++                        {'JOIN EXISTING MEETING'}
++                    </a>
+                 </div>
+             );
+         }
+@@ -233,9 +229,18 @@ const getStyle = makeStyleFromTheme((theme) => {
+             fontWeight: '600',
+         },
+         button: {
++            fontFamily: 'Open Sans',
++            fontSize: '12px',
++            fontWeight: 'bold',
++            letterSpacing: '1px',
++            lineHeight: '19px',
+             marginTop: '12px',
++            marginRight: '12px',
++            borderRadius: '4px',
++            color: theme.buttonColor,
+         },
+         buttonIcon: {
++            paddingRight: '8px',
+             fill: theme.buttonColor,
+         },
+         summary: {
+diff --git a/webapp/src/constants/svgs.js b/webapp/src/constants/svgs.js
+index 6863e05..2ad73e3 100644
+--- a/webapp/src/constants/svgs.js
++++ b/webapp/src/constants/svgs.js
+@@ -3,5 +3,5 @@
+ 
+ export default {
+     VIDEO_CAMERA: "<svg width='20' height='20' viewBox='0 0 912 912' fill='none' xmlns='http://www.w3.org/2000/svg' style='vertical-align: middle;'><circle cx='456' cy='456' r='456' fill='#2D8CFF'/><path d='M199.5 349.125C199.5 333.385 212.26 320.625 228 320.625H470.25C529.275 320.625 577.125 368.475 577.125 427.5V562.875C577.125 578.615 564.365 591.375 548.625 591.375H306.375C247.35 591.375 199.5 543.525 199.5 484.5V349.125Z' fill='white'/><path fill-rule='evenodd' clip-rule='evenodd' d='M676.815 583.829L618.293 538.653C614.797 535.955 612.75 531.789 612.75 527.373V413.127C612.75 408.711 614.797 404.545 618.293 401.847L676.815 356.671C681.345 352.016 687.679 349.125 694.688 349.125C708.46 349.125 719.625 360.29 719.625 374.062V566.438C719.625 580.21 708.46 591.375 694.688 591.375C687.679 591.375 681.345 588.484 676.815 583.829Z' fill='white'/></svg>",
+-    VIDEO_CAMERA_3: "<svg width='100%' height='auto' viewBox='0 0 19 10' version='1.1' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'><title>icon video small</title><desc>Created with Sketch.</desc><defs><linearGradient x1='50%' y1='0%' x2='50%' y2='100%' id='linearGradient-1'><stop stop-color='#FFFFFF' offset='0%'></stop><stop stop-color='#F4F4F4' offset='100%'></stop></linearGradient></defs><g id='v2' stroke='none' stroke-width='1' fill='inherit' fill-rule='evenodd'><g id='zoom-bot-&amp;-drop-down' transform='translate(-443.000000, -250.000000)'><g id='zoom-bot---share-meeting' transform='translate(340.000000, 98.000000)'><g id='Send-Button' transform='translate(83.000000, 136.000000)'><g id='icon-video-small' transform='translate(20.000000, 16.000000)'><path d='M1,0 L10,0 L10,0 C12.209139,-4.05812251e-16 14,1.790861 14,4 L14,9 L14,9 C14,9.55228475 13.5522847,10 13,10 L4,10 L4,10 C1.790861,10 2.705415e-16,8.209139 0,6 L0,1 L0,1 C-6.76353751e-17,0.44771525 0.44771525,1.01453063e-16 1,0 Z' id='Rectangle-4' fill='inherit'></path><path d='M15.3667766,2.86236308 L17.3667766,1.22606168 L17.3667766,1.22606168 C17.794228,0.876342075 18.4242495,0.93935609 18.7739691,1.36680742 C18.9201398,1.54546732 19,1.76919482 19,2.00003079 L19,8.99999935 L19,8.99999935 C19,9.5522841 18.5522847,9.99999935 18,9.99999935 C17.769164,9.99999935 17.5454365,9.92013917 17.3667766,9.77396845 L15.3667766,8.13766705 L15.3667766,8.13766705 C15.1346326,7.94773826 15,7.66363761 15,7.36369795 L15,3.63633218 L15,3.63633218 C15,3.33639253 15.1346326,3.05229188 15.3667766,2.86236308 Z' id='Rectangle-5' fill='inherit'></path></g></g></g></g></g></svg>",
++    VIDEO_CAMERA_3: "<svg width='19px' height='auto' viewBox='0 0 19 10' version='1.1' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'><title>icon video small</title><desc>Created with Sketch.</desc><defs><linearGradient x1='50%' y1='0%' x2='50%' y2='100%' id='linearGradient-1'><stop stop-color='#FFFFFF' offset='0%'></stop><stop stop-color='#F4F4F4' offset='100%'></stop></linearGradient></defs><g id='v2' stroke='none' stroke-width='1' fill='inherit' fill-rule='evenodd'><g id='zoom-bot-&amp;-drop-down' transform='translate(-443.000000, -250.000000)'><g id='zoom-bot---share-meeting' transform='translate(340.000000, 98.000000)'><g id='Send-Button' transform='translate(83.000000, 136.000000)'><g id='icon-video-small' transform='translate(20.000000, 16.000000)'><path d='M1,0 L10,0 L10,0 C12.209139,-4.05812251e-16 14,1.790861 14,4 L14,9 L14,9 C14,9.55228475 13.5522847,10 13,10 L4,10 L4,10 C1.790861,10 2.705415e-16,8.209139 0,6 L0,1 L0,1 C-6.76353751e-17,0.44771525 0.44771525,1.01453063e-16 1,0 Z' id='Rectangle-4' fill='inherit'></path><path d='M15.3667766,2.86236308 L17.3667766,1.22606168 L17.3667766,1.22606168 C17.794228,0.876342075 18.4242495,0.93935609 18.7739691,1.36680742 C18.9201398,1.54546732 19,1.76919482 19,2.00003079 L19,8.99999935 L19,8.99999935 C19,9.5522841 18.5522847,9.99999935 18,9.99999935 C17.769164,9.99999935 17.5454365,9.92013917 17.3667766,9.77396845 L15.3667766,8.13766705 L15.3667766,8.13766705 C15.1346326,7.94773826 15,7.66363761 15,7.36369795 L15,3.63633218 L15,3.63633218 C15,3.33639253 15.1346326,3.05229188 15.3667766,2.86236308 Z' id='Rectangle-5' fill='inherit'></path></g></g></g></g></g></svg>",
+ };

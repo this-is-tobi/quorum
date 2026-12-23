@@ -1,0 +1,391 @@
+diff --git a/README.md b/README.md
+index c781876..3de74f9 100644
+--- a/README.md
++++ b/README.md
+@@ -277,6 +277,9 @@ The plugin provides the following built-in tools for interacting with Jenkins:
+ - `updateBuild`: Update build display name and/or description.
+ - `getBuildLog`: Retrieve log lines with pagination for a specific build or the last build.
+ - `searchBuildLog`: Search for log lines matching a pattern (string or regex) in build logs.
++- `rebuildBuild`: Re-run a build with the same parameters. For Pipeline jobs with Replay support, uses the original script; for other parameterized jobs, schedules a new build with the same parameters. Optional `buildNumber`; defaults to the last build. Returns the queue item for the new build.
++- `getReplayScripts`: Return the main script and loaded scripts of a replayable Pipeline build. Use this to inspect or modify script before calling `replayBuild`. Fails for non-Pipeline jobs. Optional `buildNumber`; defaults to the last build.
++- `replayBuild`: Run a Pipeline build again with a modified script. Provide `mainScript` (required) and optionally `loadedScripts`. Optional `buildNumber`; defaults to the last build. Fails if the build is not replayable or replay is not allowed (e.g. permissions or sandbox).
+ - `getTestResults`: Retrieve test results of a specific build or the last build.
+ - `getWarnings`: Retrieve warnings of a specific build or the last build.
+ 
+diff --git a/pom.xml b/pom.xml
+index 473c787..4480b23 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -177,6 +177,11 @@
+       <version>1403.vd9d1413fd205</version>
+       <optional>true</optional>
+     </dependency>
++    <dependency>
++      <groupId>org.jenkins-ci.plugins.workflow</groupId>
++      <artifactId>workflow-cps</artifactId>
++      <optional>true</optional>
++    </dependency>
+     <dependency>
+       <groupId>org.projectlombok</groupId>
+       <artifactId>lombok</artifactId>
+@@ -230,11 +235,6 @@
+       <artifactId>workflow-basic-steps</artifactId>
+       <scope>test</scope>
+     </dependency>
+-    <dependency>
+-      <groupId>org.jenkins-ci.plugins.workflow</groupId>
+-      <artifactId>workflow-cps</artifactId>
+-      <scope>test</scope>
+-    </dependency>
+     <dependency>
+       <groupId>org.jenkins-ci.plugins.workflow</groupId>
+       <artifactId>workflow-durable-task-step</artifactId>
+diff --git a/src/main/java/io/jenkins/plugins/mcp/server/extensions/DefaultMcpServer.java b/src/main/java/io/jenkins/plugins/mcp/server/extensions/DefaultMcpServer.java
+index 3803699..6ac9a86 100644
+--- a/src/main/java/io/jenkins/plugins/mcp/server/extensions/DefaultMcpServer.java
++++ b/src/main/java/io/jenkins/plugins/mcp/server/extensions/DefaultMcpServer.java
+@@ -41,6 +41,7 @@ import hudson.model.ItemGroup;
+ import hudson.model.Job;
+ import hudson.model.ParametersAction;
+ import hudson.model.ParametersDefinitionProperty;
++import hudson.model.Queue;
+ import hudson.model.Run;
+ import hudson.model.User;
+ import hudson.slaves.Cloud;
+@@ -64,6 +65,7 @@ import lombok.AllArgsConstructor;
+ import lombok.Data;
+ import lombok.SneakyThrows;
+ import lombok.extern.slf4j.Slf4j;
++import org.jenkinsci.plugins.workflow.cps.replay.ReplayAction;
+ import org.kohsuke.stapler.export.Exported;
+ 
+ @Extension
+@@ -233,6 +235,8 @@ public class DefaultMcpServer implements McpServerExtension {
+ 
+     public record WhoAmIResponse(String fullName) {}
+ 
++    public record GetReplayScriptsResult(String mainScript, Map<String, String> loadedScripts) {}
++
+     @Tool(
+             description =
+                     "Get information about the currently authenticated user, including their full name or 'anonymous' if not authenticated",
+@@ -307,4 +311,112 @@ public class DefaultMcpServer implements McpServerExtension {
+     public QueueItem getQueueItem(@ToolParam(description = "The queue item id") long id) {
+         return Jenkins.get().getQueue().getItem(id);
+     }
++
++    @Tool(
++            description =
++                    "Rebuild a Jenkins build: re-run with the same parameters (and for Pipeline jobs, the same script when possible). Returns the queue item for the new build.",
++            treePruneSupported = true)
++    public QueueItem rebuildBuild(
++            @ToolParam(description = "Full path of the Jenkins job (e.g., 'folder/job-name')") String jobFullName,
++            @Nullable
++                    @ToolParam(
++                            description = "Build number (optional, if not provided, rebuilds the last build)",
++                            required = false)
++                    Integer buildNumber) {
++        var optBuild = getBuildByNumberOrLast(jobFullName, buildNumber);
++        if (optBuild.isEmpty()) {
++            return null;
++        }
++        Run<?, ?> run = optBuild.get();
++        Job<?, ?> job = run.getParent();
++        job.checkPermission(Item.BUILD);
++
++        ReplayAction replayAction = run.getAction(ReplayAction.class);
++        if (replayAction != null && replayAction.isRebuildEnabled()) {
++            Queue.Item item =
++                    replayAction.run2(replayAction.getOriginalScript(), replayAction.getOriginalLoadedScripts());
++            return item != null ? (QueueItem) item : null;
++        }
++
++        List<Action> actions = new ArrayList<>();
++        var remoteAddr = JenkinsMcpContext.get().getHttpServletRequest().getRemoteAddr();
++        actions.add(new CauseAction(new MCPCause(remoteAddr), new Cause.UserIdCause()));
++        ParametersAction paramsAction = run.getAction(ParametersAction.class);
++        if (paramsAction != null) {
++            actions.add(paramsAction);
++        }
++        var jobParam = Jenkins.get().getItemByFullName(jobFullName, ParameterizedJobMixIn.ParameterizedJob.class);
++        if (jobParam == null) {
++            return null;
++        }
++        var scheduleResult = Jenkins.get().getQueue().schedule2(jobParam, 0, actions);
++        return scheduleResult.getItem();
++    }
++
++    @Tool(
++            description =
++                    "Get the pipeline script(s) of a build for replay. Returns the main script and loaded scripts. Only available for Pipeline (replayable) builds.",
++            structuredOutput = true,
++            annotations = @Tool.Annotations(destructiveHint = false))
++    public GetReplayScriptsResult getReplayScripts(
++            @ToolParam(description = "Full path of the Jenkins job (e.g., 'folder/job-name')") String jobFullName,
++            @Nullable
++                    @ToolParam(
++                            description = "Build number (optional, if not provided, uses the last build)",
++                            required = false)
++                    Integer buildNumber) {
++        var optBuild = getBuildByNumberOrLast(jobFullName, buildNumber);
++        if (optBuild.isEmpty()) {
++            throw new IllegalArgumentException("Build not found for job " + jobFullName);
++        }
++        Run<?, ?> run = optBuild.get();
++        ReplayAction replayAction = run.getAction(ReplayAction.class);
++        if (replayAction == null) {
++            throw new IllegalArgumentException(
++                    "Not a replayable Pipeline build. Replay is only available for Pipeline jobs (workflow-cps).");
++        }
++        String mainScript = replayAction.getOriginalScript();
++        Map<String, String> loadedScripts = replayAction.getOriginalLoadedScripts();
++        return new GetReplayScriptsResult(mainScript, loadedScripts != null ? loadedScripts : Map.of());
++    }
++
++    @Tool(
++            description =
++                    "Replay a Pipeline build with optionally modified script(s). Runs the job again with the given main script and optional loaded scripts. Only available for Pipeline jobs.",
++            treePruneSupported = true)
++    public QueueItem replayBuild(
++            @ToolParam(description = "Full path of the Jenkins job (e.g., 'folder/job-name')") String jobFullName,
++            @Nullable
++                    @ToolParam(
++                            description = "Build number (optional, if not provided, uses the last build)",
++                            required = false)
++                    Integer buildNumber,
++            @ToolParam(description = "Main pipeline script content") String mainScript,
++            @Nullable
++                    @ToolParam(
++                            description =
++                                    "Loaded scripts map (optional): script name to content. If not provided, original loaded scripts are used.",
++                            required = false)
++                    Map<String, String> loadedScripts) {
++        var optBuild = getBuildByNumberOrLast(jobFullName, buildNumber);
++        if (optBuild.isEmpty()) {
++            return null;
++        }
++        Run<?, ?> run = optBuild.get();
++        ReplayAction replayAction = run.getAction(ReplayAction.class);
++        if (replayAction == null) {
++            throw new IllegalArgumentException(
++                    "Not a replayable Pipeline build. Replay is only available for Pipeline jobs (workflow-cps).");
++        }
++        if (!replayAction.isEnabled() || !replayAction.isReplayableSandboxTest()) {
++            throw new IllegalStateException("Replay not allowed for this build (permission or script approval).");
++        }
++        Map<String, String> scriptsToUse =
++                loadedScripts != null ? loadedScripts : replayAction.getOriginalLoadedScripts();
++        if (scriptsToUse == null) {
++            scriptsToUse = Map.of();
++        }
++        Queue.Item item = replayAction.run2(mainScript, scriptsToUse);
++        return item != null ? (QueueItem) item : null;
++    }
+ }
+diff --git a/src/test/java/io/jenkins/plugins/mcp/server/EndPointTest.java b/src/test/java/io/jenkins/plugins/mcp/server/EndPointTest.java
+index 0b8021a..262e47a 100644
+--- a/src/test/java/io/jenkins/plugins/mcp/server/EndPointTest.java
++++ b/src/test/java/io/jenkins/plugins/mcp/server/EndPointTest.java
+@@ -53,6 +53,9 @@ public class EndPointTest {
+                             "whoAmI",
+                             "getBuildLog",
+                             "searchBuildLog",
++                            "rebuildBuild",
++                            "getReplayScripts",
++                            "replayBuild",
+                             "triggerBuild",
+                             "updateBuild",
+                             "getJobs",
+diff --git a/src/test/java/io/jenkins/plugins/mcp/server/extensions/ReplayRebuildTest.java b/src/test/java/io/jenkins/plugins/mcp/server/extensions/ReplayRebuildTest.java
+new file mode 100644
+index 0000000..ac78d47
+--- /dev/null
++++ b/src/test/java/io/jenkins/plugins/mcp/server/extensions/ReplayRebuildTest.java
+@@ -0,0 +1,187 @@
++/*
++ *
++ * The MIT License
++ *
++ * Copyright (c) 2025, Gong Yi.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++ * THE SOFTWARE.
++ *
++ */
++
++package io.jenkins.plugins.mcp.server.extensions;
++
++import static java.util.concurrent.TimeUnit.SECONDS;
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.awaitility.Awaitility.await;
++
++import com.jayway.jsonpath.Configuration;
++import com.jayway.jsonpath.JsonPath;
++import hudson.model.FreeStyleProject;
++import hudson.model.ParametersAction;
++import hudson.model.ParametersDefinitionProperty;
++import hudson.model.Result;
++import hudson.model.StringParameterDefinition;
++import hudson.model.StringParameterValue;
++import hudson.tasks.Shell;
++import io.jenkins.plugins.mcp.server.junit.McpClientTest;
++import io.modelcontextprotocol.spec.McpSchema;
++import java.util.Map;
++import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
++import org.jenkinsci.plugins.workflow.job.WorkflowJob;
++import org.jvnet.hudson.test.JenkinsRule;
++import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
++
++/**
++ * Tests for rebuildBuild, getReplayScripts, and replayBuild MCP tools.
++ */
++@WithJenkins
++class ReplayRebuildTest {
++
++    @McpClientTest
++    void testRebuildBuild_pipelineJob(
++            JenkinsRule jenkins, io.jenkins.plugins.mcp.server.junit.JenkinsMcpClientBuilder jenkinsMcpClientBuilder)
++            throws Exception {
++        WorkflowJob project = jenkins.createProject(WorkflowJob.class, "rebuild-pipeline");
++        project.setDefinition(new CpsFlowDefinition("echo 'original run'", true));
++        var firstBuild = project.scheduleBuild2(0).get();
++        assertThat(firstBuild.getResult()).isEqualTo(Result.SUCCESS);
++
++        int nextNumber = project.getNextBuildNumber();
++        try (var client = jenkinsMcpClientBuilder.jenkins(jenkins).build()) {
++            var request = new McpSchema.CallToolRequest(
++                    "rebuildBuild",
++                    Map.of("jobFullName", project.getFullName(), "buildNumber", firstBuild.getNumber()));
++            var response = client.callTool(request);
++            assertThat(response.isError()).isFalse();
++            assertThat(response.content()).hasSize(1);
++            assertThat(response.content().get(0).type()).isEqualTo("text");
++        }
++
++        await().atMost(30, SECONDS)
++                .untilAsserted(() -> assertThat(project.getLastBuild()).isNotNull());
++        await().atMost(30, SECONDS)
++                .untilAsserted(
++                        () -> assertThat(project.getLastBuild().getResult()).isEqualTo(Result.SUCCESS));
++        assertThat(project.getLastBuild().getNumber()).isEqualTo(nextNumber);
++        assertThat(project.getLastBuild().getLog()).contains("original run");
++    }
++
++    @McpClientTest
++    void testRebuildBuild_parameterizedJob(
++            JenkinsRule jenkins, io.jenkins.plugins.mcp.server.junit.JenkinsMcpClientBuilder jenkinsMcpClientBuilder)
++            throws Exception {
++        WorkflowJob project = jenkins.createProject(WorkflowJob.class, "rebuild-param");
++        project.addProperty(
++                new ParametersDefinitionProperty(new StringParameterDefinition("GREETING", "default", "Greeting")));
++        project.setDefinition(new CpsFlowDefinition("echo \"${params.GREETING}\"", true));
++
++        var firstBuild = project.scheduleBuild2(
++                        0, new ParametersAction(new StringParameterValue("GREETING", "first-run")))
++                .get();
++        assertThat(firstBuild.getResult()).isEqualTo(Result.SUCCESS);
++        assertThat(firstBuild.getLog()).contains("first-run");
++
++        int nextNumber = project.getNextBuildNumber();
++        try (var client = jenkinsMcpClientBuilder.jenkins(jenkins).build()) {
++            var request = new McpSchema.CallToolRequest(
++                    "rebuildBuild",
++                    Map.of("jobFullName", project.getFullName(), "buildNumber", firstBuild.getNumber()));
++            var response = client.callTool(request);
++            assertThat(response.isError()).isFalse();
++        }
++
++        await().atMost(30, SECONDS)
++                .untilAsserted(() -> assertThat(project.getLastBuild()).isNotNull());
++        await().atMost(30, SECONDS)
++                .untilAsserted(
++                        () -> assertThat(project.getLastBuild().getResult()).isEqualTo(Result.SUCCESS));
++        assertThat(project.getLastBuild().getNumber()).isEqualTo(nextNumber);
++        assertThat(project.getLastBuild().getLog()).contains("first-run");
++    }
++
++    @McpClientTest
++    void testGetReplayScripts_pipelineBuild(
++            JenkinsRule jenkins, io.jenkins.plugins.mcp.server.junit.JenkinsMcpClientBuilder jenkinsMcpClientBuilder)
++            throws Exception {
++        String script = "echo 'hello replay'";
++        WorkflowJob project = jenkins.createProject(WorkflowJob.class, "replay-scripts");
++        project.setDefinition(new CpsFlowDefinition(script, true));
++        project.scheduleBuild2(0).get();
++
++        try (var client = jenkinsMcpClientBuilder.jenkins(jenkins).build()) {
++            var request =
++                    new McpSchema.CallToolRequest("getReplayScripts", Map.of("jobFullName", project.getFullName()));
++            var response = client.callTool(request);
++            assertThat(response.isError()).isFalse();
++            assertThat(response.content()).hasSize(1);
++            assertThat(response.content().get(0).type()).isEqualTo("text");
++            var textContent = (McpSchema.TextContent) response.content().get(0);
++            var result = JsonPath.using(Configuration.defaultConfiguration())
++                    .parse(textContent.text())
++                    .read("$.result", Map.class);
++            assertThat(result).containsKey("mainScript");
++            assertThat((String) result.get("mainScript")).contains("echo 'hello replay'");
++            assertThat(result).containsKey("loadedScripts");
++        }
++    }
++
++    @McpClientTest
++    void testGetReplayScripts_nonPipelineBuild(
++            JenkinsRule jenkins, io.jenkins.plugins.mcp.server.junit.JenkinsMcpClientBuilder jenkinsMcpClientBuilder)
++            throws Exception {
++        FreeStyleProject project = jenkins.createFreeStyleProject("replay-freestyle");
++        project.getBuildersList().add(new Shell("echo ok"));
++        project.scheduleBuild2(0).get();
++
++        try (var client = jenkinsMcpClientBuilder.jenkins(jenkins).build()) {
++            var request =
++                    new McpSchema.CallToolRequest("getReplayScripts", Map.of("jobFullName", project.getFullName()));
++            var response = client.callTool(request);
++            assertThat(response.isError()).isTrue();
++            assertThat(response.content()).hasSize(1);
++            var textContent = (McpSchema.TextContent) response.content().get(0);
++            assertThat(textContent.text()).contains("Not a replayable Pipeline build");
++        }
++    }
++
++    @McpClientTest
++    void testReplayBuild_modifiedScript(
++            JenkinsRule jenkins, io.jenkins.plugins.mcp.server.junit.JenkinsMcpClientBuilder jenkinsMcpClientBuilder)
++            throws Exception {
++        WorkflowJob project = jenkins.createProject(WorkflowJob.class, "replay-modified");
++        project.setDefinition(new CpsFlowDefinition("echo 'original'", true));
++        project.scheduleBuild2(0).get();
++
++        String modifiedScript = "echo 'replayed-with-change'";
++        try (var client = jenkinsMcpClientBuilder.jenkins(jenkins).build()) {
++            var request = new McpSchema.CallToolRequest(
++                    "replayBuild", Map.of("jobFullName", project.getFullName(), "mainScript", modifiedScript));
++            var response = client.callTool(request);
++            assertThat(response.isError()).isFalse();
++            assertThat(response.content()).hasSize(1);
++        }
++
++        await().atMost(30, SECONDS)
++                .untilAsserted(() -> assertThat(project.getLastBuild()).isNotNull());
++        await().atMost(30, SECONDS)
++                .untilAsserted(
++                        () -> assertThat(project.getLastBuild().getResult()).isEqualTo(Result.SUCCESS));
++        assertThat(project.getLastBuild().getLog()).contains("replayed-with-change");
++    }
++}
