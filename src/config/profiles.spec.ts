@@ -584,7 +584,7 @@ describe('resolveProfiles', () => {
       { path: 'QUORUM_PROFILES', message: 'unknown profile "tema" (did you mean "team"?)' },
     ])
     expect(resolve({ team: TEAM }, ['style']).issues).toEqual([
-      { path: 'QUORUM_PROFILES', message: 'unknown profile "style": the profiles are team, security, code-review, best-practices, performance, access-control and ci-workflows' },
+      { path: 'QUORUM_PROFILES', message: 'unknown profile "style": the profiles are team, security, code-review, best-practices, performance, access-control, ci-workflows and llm-apps' },
     ])
   })
 
@@ -636,7 +636,7 @@ describe('resolveProfiles', () => {
       roles,
       providers,
     }).issues).toEqual([
-      { path: '--profile', message: 'unknown profile "style": the profiles are security, code-review, best-practices, performance, access-control and ci-workflows' },
+      { path: '--profile', message: 'unknown profile "style": the profiles are security, code-review, best-practices, performance, access-control, ci-workflows and llm-apps' },
     ])
   })
 

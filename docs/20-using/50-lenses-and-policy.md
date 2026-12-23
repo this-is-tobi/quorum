@@ -60,6 +60,14 @@ The other built-in profiles ([The built-in profiles](./40-profiles.md#the-built-
 | `gains` | Does it give that person something they lack: a secret, a write token, a release, a deployment, or a self-hosted runner to run their code on? Keep=false when the workflow runs only on `pull_request` and on hosted runners, since a fork's run then has a read-only token and no secret, and when all they change is the result of their own run. |
 | `unguarded` | Is it open as the file stands? Keep=false when something in the blocks you receive already stops it: the text reaches the shell through a quoted environment variable, the checkout takes the base branch, the job waits for a maintainer to approve that exact commit, or a condition limits it to trusted people. |
 
+`llm-apps`:
+
+| Lens | Question |
+| --- | --- |
+| `steered` | Does this hang on a model: on a text it writes, such as a reply or the arguments of a tool call, those an MCP client sends included, or on one it reads, such as a page, a document, a message, what a tool or an MCP server sends back, or a secret put in its context? Keep=false when no model has a part in it, or when the only text that steers it is the operator's or the developer's own. |
+| `gains` | Does it let that text do what the person who runs the model did not ask for: run code, read or write outside the place a tool is given, reach an internal address, act with no approval, pass for the operator's instructions, or carry data out? Keep=false when all that can change is the wording of an answer, and when a tool does only what it is offered for. |
+| `unguarded` | Is it open as the code stands? Keep=false when something in the blocks you receive already stops it: arguments passed as a list with no shell and none read as an option, a bound query, a path resolved and checked against its root, an address checked after it is resolved, an isolated sandbox, or a person who approves that exact act. |
+
 Every lens's vote receives the one rule its finding cites, in the `rule` block ([The citation](./60-prompts.md#the-citation)), and the `asked` lens judges by it. `absent` speaks of a test-coverage block, which a lens that sets `testCoverage` is sent in a review that reads a coverage report ([Test coverage in a lens](#test-coverage-in-a-lens)). The built-in `best-practices` profile reads test coverage and its `absent` lens alone is sent the cited file's line, in a review given an lcov report with `--lcov` ([Test coverage](./87-test-coverage.md)); in any other review, its voters judge from the diff and the other blocks they do receive, as they always did. The clause about the block is in the lens's text whatever the review reads, so the text, and with it every vote's digest, is the same with a coverage report and without, and a bench of `best-practices` before and after compares.
 
 ### Test coverage in a lens
@@ -103,7 +111,7 @@ Only the lenses that ask are sent it, and not every voter of the profile. A text
 
 A lens sets `relatedCode: true` to be given related code: the excerpts of the repository's code outside the diff that its finding's cited row names, which rules of code pick and no model chooses, read at a commit quorum resolves. The flag is the lens's, and the config's `relatedCode` is the switch that turns the reading on for the whole review ([The config](./20-configuration.md#a-config-file)), off when unset. With the switch off, a review sends, records and prints what it did before, whatever its lenses set, and no warning is earned for a flag while it is off. What is read, at which commit and under which bounds: [Related code](./88-related-code.md).
 
-Six built-in lenses set it, the ones whose question rests on code the diff does not show:
+Eight built-in lenses set it, the ones whose question rests on code the diff does not show:
 
 | Lens | Why it asks |
 | --- | --- |
@@ -113,8 +121,10 @@ Six built-in lenses set it, the ones whose question rests on code the diff does 
 | `performance`'s `hot` | Whether the code runs often, or on input that can grow, depends on who calls it |
 | `access-control`'s `unguarded` | The check is often in a middleware, a policy or the code that calls this one |
 | `access-control`'s `exposed` | Whether a caller without the right reaches the code depends on the route or the caller around it |
+| `llm-apps`'s `steered` | Whether a model fills a value depends on what registers the tool or calls the function around it |
+| `llm-apps`'s `unguarded` | The check of a path, an address or an approval is often a helper in another file |
 
-Every other lens judges from the finding and the diff, and its request is the one it always was: `impact` of `security`; `introduced` and `consequential` of `code-review`; `asked`, `absent` and `introduced` of `best-practices`; `visible` and `unmitigated` of `performance`; `restricted` of `access-control`; the three of `ci-workflows`, whose files are in no language related code reads. `absent` and `unmitigated` speak of "the other blocks" in their questions too, and stay unflagged until a suite has measured the lenses that ask.
+Every other lens judges from the finding and the diff, and its request is the one it always was: `impact` of `security`; `introduced` and `consequential` of `code-review`; `asked`, `absent` and `introduced` of `best-practices`; `visible` and `unmitigated` of `performance`; `restricted` of `access-control`; `gains` of `llm-apps`; the three of `ci-workflows`, whose files are in no language related code reads. `absent` and `unmitigated` speak of "the other blocks" in their questions too, and stay unflagged until a suite has measured the lenses that ask.
 
 A config sets it on a lens as it sets `testCoverage`:
 

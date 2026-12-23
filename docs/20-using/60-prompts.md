@@ -109,7 +109,7 @@ Judge only from the blocks you receive. Default keep=false unless genuinely conv
 
 ### The built-in profiles' templates
 
-The `code-review`, `best-practices`, `performance`, `access-control` and `ci-workflows` profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) vote with the template above, as it is: one shared text, so the built-in profiles' votes are worded alike and differ by their lens's question alone. Each has a research template of its own, used as written. Each says what to look for, what a finding's quote holds and what its category means, and names no field of a finding: the findings line and the fields paragraph that follow it are quorum's, and a profile that lists rules gets the one with six fields.
+The `code-review`, `best-practices`, `performance`, `access-control`, `ci-workflows` and `llm-apps` profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) vote with the template above, as it is: one shared text, so the built-in profiles' votes are worded alike and differ by their lens's question alone. Each has a research template of its own, used as written. Each says what to look for, what a finding's quote holds and what its category means, and names no field of a finding: the findings line and the fields paragraph that follow it are quorum's, and a profile that lists rules gets the one with six fields.
 
 `code-review`:
 
@@ -156,7 +156,20 @@ Review this diff of CI workflow files for one thing: what an outsider, someone w
 An action's own input counts as theirs when a workflow would naturally pass it such text. A finding's quote is the line that lets them in: the expression, the checkout, the download or the check, or, when another line of the change is what opens it, such as a new trigger, that line. Its category is its CWE id: CWE-94 for text run as a script, CWE-829 for their code run with those rights, CWE-200 for a secret they can read, CWE-345 for an artifact or a cache trusted without a check, or CWE-863 for a check they can pass.
 ```
 
-A research request of one of these is its template, then the do-not-report paragraph with the profile's list, then the findings line, which asks for at most 20 findings, then the fields: `code-review`, `access-control` and `ci-workflows` list no rule and get the five fields, `best-practices` and `performance` get the six. The list reaches the finder alone, and a vote carries no text of the profile but its lens's question and the rule its finding cites.
+`llm-apps`:
+
+```text
+Review this diff for one thing: what a language model can be made to do through this code. Whoever wrote a text the model reads, a web page, a document, a message, an issue, a file or its name, or a tool's result, can steer what it writes. So treat as an outsider's input the model's reply, the arguments of every tool it calls, those a client sends an MCP server included, and what a tool or an MCP server sends back, a tool's own description and schema with it. Look for:
+- that input reaching code that runs or resolves it: an `eval`, a shell, a program's options, a SQL query, a template, a file path, a URL the code fetches or HTML a browser shows
+- a guard on it that can be passed: a list of refused words or commands, a prefix or a pattern matched loosely, a read-only or safe label on a command, a query or a tool that can still write, a sandbox with a way out
+- an act that writes, deletes, sends, spends or runs something with no approval where its neighbours ask for one, or with an approval that the model, a tool or a file it reads can grant
+- a text from someone else put where the model takes instructions: the system prompt, a message of a higher role, or the markup of a prompt, unescaped
+- a secret, the environment of the process or another user's data put where a model reads it, or where its reply or a tool can carry it out
+
+A finding's quote is the line that lets it through: the call, the guard, the act or the line that builds the prompt. Its category is its CWE id: CWE-94 for code, CWE-78 for a shell command, CWE-88 for a program's options, CWE-89 for SQL, CWE-22 for a path, CWE-918 for a URL, CWE-79 for HTML, CWE-184 for a guard that can be passed, CWE-862 for an act with no approval, CWE-1427 for a text put where instructions go, or CWE-200 for a secret or data given away.
+```
+
+A research request of one of these is its template, then the do-not-report paragraph with the profile's list, then the findings line, which asks for at most 20 findings, then the fields: `code-review`, `access-control`, `ci-workflows` and `llm-apps` list no rule and get the five fields, `best-practices` and `performance` get the six. The list reaches the finder alone, and a vote carries no text of the profile but its lens's question and the rule its finding cites.
 
 ## Documents
 

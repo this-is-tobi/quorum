@@ -713,7 +713,7 @@ function resolveEntry(id: string, entry: ProfileEntry, { roles, providers, known
  * set only when `true` as well: as the entry writes it for the lenses it writes, else the base's lens's, whatever the profile reads.
  * A resolved profile's `base` is the built-in profile it starts from (its `extends`, else its own id when built in, none for a profile of its own).
  * `inputs.builtIn` is the map of the profiles a config can run or extend, the registry's `BUILT_IN` by default
- * (`security`, `code-review`, `best-practices`, `performance`, `access-control` and `ci-workflows`). `research` is bound to
+ * (`security`, `code-review`, `best-practices`, `performance`, `access-control`, `ci-workflows` and `llm-apps`). `research` is bound to
  * `roles.research`, and each lens to its own provider, else the profile's voter, else `roles.voter`; every provider a profile names
  * must be in `providers`. A selection that runs nothing is an issue, and a profile with an issue does not run.
  */
