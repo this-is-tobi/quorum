@@ -247,12 +247,12 @@ jobs:
       result-id: ${{ steps.result.outputs.artifact-id }}
     steps:
     - name: Check out the base, with the history the range needs
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.event.pull_request.base.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-node@v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
     - name: Install quorum
@@ -269,7 +269,7 @@ jobs:
     - name: Keep the public view for the post job
       id: result
       if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: quorum-result
         path: ${{ runner.temp }}/quorum-result.json
@@ -290,12 +290,12 @@ jobs:
     steps:
     - name: Download the result the review job saved, by its artifact id
       if: ${{ needs.review.outputs.result-id != '' }}
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         artifact-ids: ${{ needs.review.outputs.result-id }}
         path: ${{ runner.temp }}
         digest-mismatch: error
-    - uses: actions/setup-node@v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
     - name: Install quorum
@@ -314,7 +314,7 @@ jobs:
         if [ -f "$RUNNER_TEMP/quorum.sarif" ]; then echo "sarif=true" >> "$GITHUB_OUTPUT"; fi
         exit "$status"
     - if: ${{ !cancelled() && steps.post.outputs.sarif == 'true' }}
-      uses: github/codeql-action/upload-sarif@v4
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ runner.temp }}/quorum.sarif
         category: quorum
@@ -350,7 +350,7 @@ Set `QUORUM_VERSION` to the release you run, 0.21.0 or later, the first with `qu
 
 - **A fork's pull request runs neither job.** The review job's `if` compares the pull request's head repository with this one and skips a fork's, and the post job's `needs` skips with it. `quorum post` refuses a fork's pull request too, for a workflow that lost the `if`. A fork's run gets no secret, and `pull_request_target`, which would give it one, runs the base's workflow beside the fork's code, so the workflow never uses it. A maintainer reviews a fork's pull request from a clone of their own: [A pull request from a fork](./15-sources.md#a-pull-request-from-a-fork).
 - **Every value reaches a script through `env:`.** No `run:` holds a `${{ }}` expression: the commit ids, the key, the token, the artifact id and the variables are set in `env:` and read as `$BASE`, `$HEAD` and `$RESULT_ID`, so none of them is parsed as shell code.
-- **Pin each action to a commit,** as this repository's workflows do, with the tag in a comment: `uses: actions/checkout@<commit> # v7.0.1`. The tags above keep the example short, and a tag can be moved.
+- **Each action is pinned to a commit,** as this repository's workflows pin theirs, with its release in a comment. A tag can be moved to other code, which would then run beside the model key in the review job, or with a token that writes in the post job. These pins grow old: let Renovate or Dependabot move them in your repository.
 - **The comments on the pull request.** `quorum post` posts the summary comment, updated in place, and a review of line comments: [quorum post](./10-cli.md#quorum-post).
 
 ### Results to quorum-platform
@@ -368,7 +368,7 @@ jobs:
     steps:
     - name: Download the result the review job saved, by its artifact id
       if: ${{ needs.review.outputs.result-id != '' }}
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         artifact-ids: ${{ needs.review.outputs.result-id }}
         path: ${{ runner.temp }}
@@ -376,7 +376,7 @@ jobs:
     - run: quorum-runner submit --url https://platform.example.com --project example-project "$RUNNER_TEMP/quorum-result.json"
 ```
 
-The project's settings page on the platform draws this job with its own address and slug, and with the download step pinned to a commit, as [What the workflow settles](#what-the-workflow-settles) says to pin each action: a tag that moved would run someone else's code in a job that can mint a token the platform accepts.
+The project's settings page on the platform draws this job with its own address and slug. The download step is pinned to a commit, as [What the workflow settles](#what-the-workflow-settles) says of each action: a tag that moved would run someone else's code in a job that can mint a token the platform accepts.
 
 - **It holds `id-token: write`, nothing else.** `id-token: write` lets the job ask GitHub for the token that the platform trades for a submit token, which is good for one project for 10 minutes and uploads a result to it. It needs no `actions: read`: the download takes an artifact of this same run by its id, which the runner's own token for the run reaches. The job has no checkout, no model key and no write token: no code of the pull request is in it, on a runner that keeps nothing from one job to the next (the `runs-on` bullet below says more), and nothing in it can write to the repository.
 - **It is a job of its own.** The review job holds the model key and reads the pull request's code, and the job that can mint a token for the platform holds neither.
@@ -402,7 +402,7 @@ The rule on quorum-platform that resolves a finding does so only after complete 
 +    if: (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000') || github.event.pull_request.head.repo.full_name == github.repository
      ...
      - name: Check out the base, with the history the range needs
-       uses: actions/checkout@v7
+       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
        with:
 -        ref: ${{ github.event.pull_request.base.sha }}
 +        ref: ${{ github.event.pull_request.base.sha || github.event.before }}

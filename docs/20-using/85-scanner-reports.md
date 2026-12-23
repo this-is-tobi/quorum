@@ -230,7 +230,7 @@ jobs:
       contents: read
     steps:
     - name: Check out the pull request's head, with the history that holds the base
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.event.pull_request.head.sha }}
         fetch-depth: 0
@@ -280,7 +280,7 @@ jobs:
       run: |
         mkdir -p "$RUNNER_TEMP/scan"
         trivy fs --format sarif --output "$RUNNER_TEMP/scan/trivy.sarif" .
-    - uses: actions/setup-node@v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
     - name: Install the project's dependencies
@@ -296,7 +296,7 @@ jobs:
         fi
     - name: Keep the reports for the review job
       if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: quorum-scan
         path: ${{ runner.temp }}/scan
@@ -312,19 +312,19 @@ jobs:
       result-id: ${{ steps.result.outputs.artifact-id }}
     steps:
     - name: Check out the base, with the history the range needs
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.event.pull_request.base.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-node@v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
     - name: Install quorum
       run: npm install -g "@tobi-or-not/quorum@$QUORUM_VERSION"
     - name: Download the reports the scan job wrote
       continue-on-error: true
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: quorum-scan
         path: ${{ runner.temp }}/scan
@@ -345,7 +345,7 @@ jobs:
     - name: Keep the public view for the post job
       id: result
       if: ${{ !cancelled() }}
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: quorum-result
         path: ${{ runner.temp }}/quorum-result.json
@@ -366,12 +366,12 @@ jobs:
     steps:
     - name: Download the result the review job saved, by its artifact id
       if: ${{ needs.review.outputs.result-id != '' }}
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         artifact-ids: ${{ needs.review.outputs.result-id }}
         path: ${{ runner.temp }}
         digest-mismatch: error
-    - uses: actions/setup-node@v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
     - name: Install quorum
@@ -390,7 +390,7 @@ jobs:
         if [ -f "$RUNNER_TEMP/quorum.sarif" ]; then echo "sarif=true" >> "$GITHUB_OUTPUT"; fi
         exit "$status"
     - if: ${{ !cancelled() && steps.post.outputs.sarif == 'true' }}
-      uses: github/codeql-action/upload-sarif@v4
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ runner.temp }}/quorum.sarif
         category: quorum
@@ -404,7 +404,7 @@ Set `QUORUM_VERSION` to the release you run, 0.21.0 or later: it must be one tha
 
 - **It runs the pull request's code and holds nothing.** The tests, the install scripts and the files Trivy reads are the pull request's, so the job holds `contents: read`, no secret and no token left in the checkout (`persist-credentials: false`), and nothing it writes is trusted: a report is what the change made the job write, which is why the review job reads it as data.
 - **It has a deadline.** `timeout-minutes` ends a job whose pull request's code never returns, which would otherwise hold a runner for the workflow's default of six hours.
-- **Its one third-party action is named by a commit.** The installer of Trivy is `aquasecurity/setup-trivy@<commit> # v0.3.1`, with the tag in a comment, since a tag can be moved and the job runs the pull request's code beside it. The other actions keep their tags to keep the example short: pin them as [the reference workflow](./80-reports.md#what-the-workflow-settles) says.
+- **Its actions are pinned to a commit,** the installer of Trivy among them, `aquasecurity/setup-trivy@<commit> # v0.3.1`, the one that is a third party's: a tag can be moved, as [the reference workflow](./80-reports.md#what-the-workflow-settles) says.
 - **It checks out the head commit, not the merge commit.** Without `ref`, a `pull_request` run checks out `refs/pull/<number>/merge`, a tree that is neither the base nor the head, so a report would give lines the review does not read. The review's range ends at the head, and a report that states another commit is refused: [The commit](#the-commit). `fetch-depth: 0` brings the base commit into the checkout for the next step.
 - **It restores the scanners' settings from the base, and deletes those the base lacks, before it scans.** A pull request can edit the file that tells a scanner what to skip, or add one the base never had, and the scan would read it. The list is the one the `scanner-config-edited` flag reads, each of [the scanners' files](#what-each-flag-looks-for) as a pathspec (a name with no `/` in any directory, CodeQL's from the top): a file the change adds is deleted, and one it edits, deletes or changes the kind of is checked out again from the base. The names pass through `-z`, so no name is split or read as an option, and the step runs before any scanner and any test.
 - **The scan directory, `$RUNNER_TEMP/scan`, holds what the review reads and nothing else,** and lies outside the checkout: Trivy writes its SARIF there, before the install, so it scans the project's files and not its `node_modules`, with paths relative to the checkout, and a step after the tests copies the tracefile into it. **Run every scanner before the install and the tests**, as Trivy runs here: the restore step runs once, so an install script or a test can write an ignore file (a `.semgrepignore`, say) after it, and a scanner that ran later would read it. The tests write to a directory of their own, `$RUNNER_TEMP/coverage`, since Vitest empties its reports directory before it runs, which would delete the Trivy report, and its `lcovonly` reporter writes the tracefile with no HTML report beside it. A runner of another kind goes the same way: it writes wherever it likes, and the copy step takes its `lcov.info` into the scan directory, its source path (`$RUNNER_TEMP/coverage/lcov.info` above) following the runner's output directory. Both jobs check the repository out to the runner's default directory, so the paths place against the review's top level and the review needs no `--scan-root`: [The paths](#the-paths). A runner or a scanner that scans in a container names its own root: `--scan-root /src`.

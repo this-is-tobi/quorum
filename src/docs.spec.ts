@@ -214,6 +214,20 @@ describe('the documentation', () => {
     }
   })
 
+  it('pins each action of a workflow to copy to a commit, since a tag can be moved to other code', () => {
+    const files = [
+      join('docs', '20-using', '80-reports.md'),
+      join('docs', '20-using', '85-scanner-reports.md'),
+    ]
+    const uses = files.flatMap(file => [
+      ...text(file).matchAll(/^[ +-]*uses: (.+)$/gm),
+    ].map(match => match[1]))
+    expect(uses.length).toBeGreaterThan(0)
+    expect(uses.filter(action => !/^[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/.test(action))).toEqual([])
+    // one release of an action, whichever page or job names it
+    expect(new Set(uses).size).toBe(new Set(uses.map(action => action.split('@')[0])).size)
+  })
+
   it('posts no result when the review wrote none, and uploads no SARIF', () => {
     const { post } = workflowOf(join('docs', '20-using', '80-reports.md'), 'A GitHub workflow').jobs
     const hasResult = '$' + '{{ needs.review.outputs.result-id != \'\' }}'
