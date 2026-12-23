@@ -294,6 +294,50 @@ describe('resolveProfiles', () => {
     expect(Object.hasOwn(unset.profile, 'changedLinesOnly')).toBe(false)
   })
 
+  it('takes a profile\'s paths from its entry, else from the built-in profile it starts from, and holds no key for a profile with neither', () => {
+    const builtIn = new Map([
+      ['security', securityProfile],
+      [
+        'workflows',
+        {
+          ...securityProfile,
+          id: 'workflows',
+          paths: ['.github/workflows/*'],
+        },
+      ],
+    ])
+    const pathsOf = (profiles: NonNullable<ConfigInput['profiles']>): Array<readonly string[] | undefined> => {
+      const { profiles: resolved, issues } = resolveProfiles({ profiles, roles, providers, builtIn })
+      expect(issues).toEqual([])
+      return resolved.map(({ profile }) => profile.paths)
+    }
+    expect(pathsOf({
+      workflows: {},
+      team: {
+        ...TEAM,
+        paths: ['src/**'],
+      },
+    })).toEqual([
+      ['.github/workflows/*'],
+      ['src/**'],
+    ])
+    // An entry's paths replace the ones it starts from, so one can widen them to every file.
+    expect(pathsOf({
+      workflows: {
+        paths: ['**'],
+      },
+    })).toEqual([
+      ['**'],
+    ])
+    const [bare] = resolve({ team: TEAM }).profiles
+    expect(Object.hasOwn(bare.profile, 'paths')).toBe(false)
+    expect(resolve({
+      team: { ...TEAM, paths: [] },
+    }).issues).toEqual([
+      { path: 'profiles.team.paths', message: 'must hold 1 to 20 patterns' },
+    ])
+  })
+
   it('records the built-in profile each profile starts from, and none for a profile of its own', () => {
     const [security] = resolve(undefined).profiles
     expect(security.base).toBe('security')
@@ -1575,7 +1619,7 @@ describe('resolveProfiles with rules', () => {
         { text: '- {id: a, text: x, paths: ["!a"]}\n', format: 'yaml' },
       ],
       'profiles.naming.rules.0',
-      '0.paths.0 holds !, which negates nothing here: list only the paths to leave out',
+      '0.paths.0 holds !, which negates nothing here: list only the paths to match',
     ],
     [
       'an inline rule whose text is blank once cleaned',

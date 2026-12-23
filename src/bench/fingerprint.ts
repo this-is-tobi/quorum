@@ -8,8 +8,8 @@
  * config names (each its cleaned text and the hash of the text as read, and no key when it has none, so a
  * profile with no document keeps the form it had), its review rules (each its id, text and paths, a rules
  * file's with the hash of its text as read) and `requireRule` when it is set, so a profile with no rule keeps
- * the form it had, its `maxFindings` and `changedLinesOnly` when it holds them (a built-in profile's own included), so a
- * profile that sets neither keeps the form it had and a `code-review` that asks for another `maxFindings` is another
+ * the form it had, its `paths`, `maxFindings` and `changedLinesOnly` when it holds them (a built-in profile's own included), so a
+ * profile that sets none keeps the form it had and a `code-review` that asks for another `maxFindings` is another
  * configuration, and its research provider and each lens's provider written
  * out in place of their names; every field of a provider defined as data but its key, the values of
  * `headers`, `query` and `extraBody` and the whole base URL included, `timeoutMs` and `retries` among them;
@@ -117,11 +117,11 @@ function profileForm(profile: Profile): Omit<Profile, 'testCoverage'> {
 
 /**
  * A profile as a panel suite's form holds it: what reaches a vote. Less what only the finder reads, its research prompt, its
- * `doNotReport` text and its `do-not-report` documents (no `documents` key when none is left) and its `maxFindings`, and less the
+ * `doNotReport` text and its `do-not-report` documents (no `documents` key when none is left), its `paths` and its `maxFindings`, and less the
  * `testCoverage` of the profile and of each lens, as `profileForm` leaves it. Every other field is held as the profile resolves.
  */
 function panelProfileForm(profile: Profile): object {
-  const { testCoverage: _read, doNotReport: _unread, maxFindings: _asked, prompts, documents, ...rest } = profile
+  const { testCoverage: _read, doNotReport: _unread, paths: _finders, maxFindings: _asked, prompts, documents, ...rest } = profile
   const kept = documents?.filter(({ kind }) => kind !== 'do-not-report') ?? []
   return {
     ...rest,

@@ -526,7 +526,7 @@ describe('text', () => {
       '  1 of 3 files reviewed, 1 in part, 1 not',
       '  research: 1 part(s), 3 finding(s) listed, 3 to the panel',
       'team (fail-on none): 0 kept, 0 unreviewed, 0 discarded, 2 outside the diff',
-      '  2 of 3 files reviewed, 1 excluded',
+      '  2 of 3 files reviewed, 1 outside its paths',
       '  research: 1 part(s), 3 finding(s) listed, 3 to the panel',
     ])
   })

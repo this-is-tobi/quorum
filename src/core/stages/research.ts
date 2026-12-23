@@ -176,8 +176,8 @@ function lineCount(text: string): number {
 /**
  * Plan a profile's research of the filtered `diff`, whose sections are `sections`, before any stage runs.
  * The research is one request holding the whole diff, which is what 0.5.0 sent, when:
- * 0. the profile asks its research nothing (`asksNothing`: it requires a rule and sends none): no request is made, so nothing is
- *    packed and no hunk is set aside;
+ * 0. the profile asks its research nothing (`asksNothing`: it requires a rule and sends none), or there is no section to read (its
+ *    `paths` match no file of the change): no request is made, so nothing is packed and no hunk is set aside;
  * 1. the research provider states no room: no request is built to ask, so no nonce is drawn;
  * 2. the room of the one-request research with an empty diff is no safe integer or is negative: its guard
  *    then refuses the request as it always did;
@@ -207,7 +207,7 @@ function lineCount(text: string): number {
  */
 export function planResearch(run: ProfileRun, diff: string, sections: readonly DiffSection[], settings: { readonly partTokens: number, readonly maxFindings: number, readonly replyTokens?: number, readonly coverage?: CoverageStates }): ResearchPlan {
   const plain: ResearchPlan = { sections }
-  if (asksNothing(run)) return plain
+  if (asksNothing(run) || sections.length === 0) return plain
   const { instructions } = run.research
   const { partTokens } = settings
   const ask: Ask = { findings: settings.maxFindings, replyTokens: settings.replyTokens }
@@ -557,7 +557,8 @@ export function checkReplies(replies: ReadonlyArray<Reply>, sections: ReadonlyMa
  * and each gap by an `incomplete` event.
  *
  * A profile that asks its research nothing (`asksNothing`: it requires a rule and sends none) makes no call, and its one part is
- * `reviewed`: every finding would be dropped for want of a rule to cite.
+ * `reviewed`: every finding would be dropped for want of a rule to cite. A profile whose `paths` match no file of the change has no
+ * section to read: it makes no call either, and no part of it is read.
  *
  * A change in one request (no packing, or a packing of one part, whatever its text) goes through one call, or none for
  * a part of white space alone, which is `reviewed` all the same. A research request its provider refused as too large (a `too-large` `ProviderError`) was not
@@ -605,6 +606,7 @@ export function checkReplies(replies: ReadonlyArray<Reply>, sections: ReadonlyMa
  * @throws whatever the parser throws for a reply that is no `OutputError`: a bug, not a reply
  */
 export async function research(ctx: RunContext, run: ProfileRun, plan: ResearchPlan, diff: string, sections: ReadonlyMap<string, string>): Promise<ResearchOutcome> {
+  if (plan.sections.length === 0) return nothingRead([])
   if (asksNothing(run)) return nothingRead(['reviewed'])
   const { packing } = plan
   if (packing === undefined) return researchInOne(ctx, run, plan, diff, sections)

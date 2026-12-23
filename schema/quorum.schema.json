@@ -574,6 +574,14 @@
             "description": "true makes every finding cite a rule the review sent, and drops one that cites none or whose citation fails its check; false, the default, keeps a finding whose citation fails and drops the citation",
             "type": "boolean"
           },
+          "paths": {
+            "description": "The files this profile's research reads, by path pattern as exclude takes them, 1 to 20 of them, over the ones of the built-in profile it starts from; every file when neither names any. The panel still judges a scanner's issues on any file",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "A path pattern: * and ? within a name, ** for whole directories, no / to match a file name in any directory, a leading / for the root"
+            }
+          },
           "maxFindings": {
             "description": "The findings each research request of this profile asks for, over the top-level maxFindings; the panel's cap is findingsCap",
             "type": "integer",

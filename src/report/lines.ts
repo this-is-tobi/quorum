@@ -968,25 +968,32 @@ export function roleLine(meta: QuorumMeta | PublicMeta): string | undefined {
     : `by role: ${parts.join('; ')}`
 }
 
-/** What a file's coverage entry counts as: its status, or `not-researched` for a file no research read, as a judge's result lists it. */
-type CoverageState = CoverageStatus | 'not-researched'
+/** What a file's coverage entry counts as: its status, `not-researched` for a file no research read, as a judge's result lists it, or `outside` for one the profile's paths leave out. */
+type CoverageState = CoverageStatus | 'not-researched' | 'outside'
 
-/** The state a file's coverage entry counts as: its status, but for a file no research read, which a judge's result lists `unreviewed` with the reason `not-researched`, counted apart from the files a review left unread. */
-function coverageState(entry: CoverageEntry): CoverageState {
-  return entry.status === 'unreviewed' && entry.reason === 'not-researched'
-    ? 'not-researched'
+/** The state a file's coverage entry counts as: its status, but for a file no research read, which a judge's result lists `unreviewed` with the reason `not-researched`, counted apart from the files a review left unread, and an `excluded` one that is not among the files `exclude` left out. */
+function coverageState(entry: CoverageEntry, excluded: ReadonlySet<string>): CoverageState {
+  if (entry.status === 'unreviewed' && entry.reason === 'not-researched') return 'not-researched'
+  return entry.status === 'excluded' && !excluded.has(entry.file)
+    ? 'outside'
     : entry.status
 }
 
-/** How many of the files a profile's coverage lists are reviewed, in part, not, not researched (a judge's result), or excluded, as `2 of 3 files reviewed, 1 not`, or `the diff holds no file`. */
-export function coverageWords(coverage: readonly CoverageEntry[]): string {
+/**
+ * How many of the files a profile's coverage lists are reviewed, in part, not, not researched (a judge's result), excluded, or outside
+ * the profile's paths, as `2 of 3 files reviewed, 1 not`, or `the diff holds no file`. The coverage calls a file of either of the last two
+ * `excluded`: `leftOut`, the review's own list, holds the ones `exclude` left out, and the others are the ones the profile's `paths` did.
+ */
+export function coverageWords(coverage: readonly CoverageEntry[], leftOut: readonly LeftOutFile[]): string {
   if (coverage.length === 0) return 'the diff holds no file'
-  const count = (state: CoverageState): number => coverage.filter(entry => coverageState(entry) === state).length
+  const excluded = new Set(leftOut.filter(({ reason }) => reason === 'excluded').map(({ file }) => file))
+  const count = (state: CoverageState): number => coverage.filter(entry => coverageState(entry, excluded) === state).length
   const others = ([
     ['partial', 'in part'],
     ['unreviewed', 'not'],
     ['not-researched', 'not researched'],
     ['excluded', 'excluded'],
+    ['outside', 'outside its paths'],
   ] as const)
     .filter(([state]) => count(state) > 0)
     .map(([state, word]) => `${count(state)} ${word}`)

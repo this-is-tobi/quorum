@@ -44,9 +44,9 @@ export function patternProblem(pattern: string): string | undefined {
   if (pattern === '') return 'must not be empty'
   if (pattern.length > MAX_PATTERN_LENGTH) return `must be at most ${MAX_PATTERN_LENGTH} characters long`
   if (pattern.includes('\\')) return 'holds \\, which escapes nothing here: write / between directories, and every other character as it is'
-  if (pattern.includes('!')) return 'holds !, which negates nothing here: list only the paths to leave out'
+  if (pattern.includes('!')) return 'holds !, which negates nothing here: list only the paths to match'
   if (pattern.includes('{')) return 'holds {, which lists no alternatives here: write one pattern for each'
-  if (pattern.endsWith('/')) return 'ends with /, so it matches no file: end it with /** to leave out what the directory holds'
+  if (pattern.endsWith('/')) return 'ends with /, so it matches no file: end it with /** to match what the directory holds'
   const segments = anchoredSegments(pattern)
   if (segments.some(segment => segment !== WHOLE_DIRECTORIES && segment.includes(WHOLE_DIRECTORIES))) {
     return 'holds ** inside a name: ** stands for whole directories, as in **/*.min.js, and * for any characters of a name'

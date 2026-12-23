@@ -1812,7 +1812,7 @@ describe('the files a named config excludes', () => {
     })
     expect(await runCli(io)).toBe(EXIT.usage)
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(stderr()).toBe(`Error: ${join(dir, 'slash.yaml')}: exclude.0: ends with /, so it matches no file: end it with /** to leave out what the directory holds\n`)
+    expect(stderr()).toBe(`Error: ${join(dir, 'slash.yaml')}: exclude.0: ends with /, so it matches no file: end it with /** to match what the directory holds\n`)
   })
 })
 

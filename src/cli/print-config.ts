@@ -91,7 +91,7 @@ function rulesView({ profile, repository }: ResolvedProfile): unknown[] | undefi
     : listed
 }
 
-/** A profile that runs: the level its kept findings fail the review at (`none` for an advisory profile), its providers, the votes its policy needs, each prompt as its hash, each document as its hash or, for a `{ repository }` entry, its path, and its rules by their ids, with `builtInRules: false` and `requireRule: true` when it sets them, then the `maxFindings` it holds, `changedLinesOnly: true` when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage, the lenses that are sent it, `relatedCode: { lenses: [<ids>] }` while related code is on (`related`), the lenses that ask for it, and `unmeasured: true` when the built-in profile it starts from is one no labelled set measures. */
+/** A profile that runs: the level its kept findings fail the review at (`none` for an advisory profile), its providers, the votes its policy needs, each prompt as its hash, each document as its hash or, for a `{ repository }` entry, its path, and its rules by their ids, with `builtInRules: false` and `requireRule: true` when it sets them, then the `paths` and the `maxFindings` it holds, `changedLinesOnly: true` when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage, the lenses that are sent it, `relatedCode: { lenses: [<ids>] }` while related code is on (`related`), the lenses that ask for it, and `unmeasured: true` when the built-in profile it starts from is one no labelled set measures. */
 function profileView(resolved: ResolvedProfile, related: boolean): Record<string, unknown> {
   const { profile, research, voters } = resolved
   return {
@@ -110,6 +110,7 @@ function profileView(resolved: ResolvedProfile, related: boolean): Record<string
     requireRule: profile.requireRule === true
       ? true
       : undefined,
+    paths: profile.paths,
     maxFindings: profile.maxFindings,
     changedLinesOnly: profile.changedLinesOnly === true
       ? true
@@ -191,7 +192,7 @@ function budgetWarnings(config: ResolvedConfig, budgets: Readonly<Record<string,
  * SHA-256, as does each of a profile's guidelines and do-not-report documents (the hash of its text as read, and a built-in
  * profile's own text as `{ builtIn: <hash> }`), never a text; a `{ repository }` entry prints as its path, with `optional: true` when it is.
  * A profile's rules print as their ids, a rules file as the hash of its text and the ids it holds, never a rule's text, then
- * `builtInRules: false` and `requireRule: true` when the profile sets them, then its `maxFindings` when it holds one, `changedLinesOnly: true`
+ * `builtInRules: false` and `requireRule: true` when the profile sets them, then its `paths` and its `maxFindings` when it holds them, `changedLinesOnly: true`
  * when it holds it, `testCoverage: { lenses: [<ids>] }` when it reads test coverage (the lenses a review's coverage reports are sent to the
  * votes of), `relatedCode: { lenses: [<ids>] }` while related code is on (the lenses whose votes are given it, `[]` for a profile with none) and `unmeasured: true` when it is, or extends, a built-in profile no labelled set measures. A provider's `timeoutMs`, `stallTimeoutMs` and `retries` print when it sets them, a provider object's when it states
  * them. A `claude-code` provider prints its protocol, command, model, context size, key (redacted), auth mode and args, and no origin:

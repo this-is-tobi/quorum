@@ -52,6 +52,11 @@ function progressLine(event: QuorumEvent, prefixed: boolean, view: ReportView): 
     ? `${profilePrefix(profile)}${line}`
     : line
   switch (event.type) {
+    // The banner named the finder before the change was read: a profile whose paths or rules leave it nothing to ask, or whose every hunk is too large, says so here.
+    case 'stage:start':
+      return event.stage === 'research' && event.parts === 0
+        ? of(event.profile, 'no research call to make for this change')
+        : undefined
     case 'stage:end':
       return event.stage === 'dedup'
         ? of(event.profile, `${event.count} candidate(s) after dedup`)

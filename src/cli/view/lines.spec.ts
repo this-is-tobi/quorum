@@ -945,6 +945,17 @@ describe('renderEvent', () => {
     for (const event of same) expect(renderEvent(event, true, 'public')).toBe(renderEvent(event, true, 'full'))
   })
 
+  it('says when a profile has no research call to make, under every view', () => {
+    const event: QuorumEvent = {
+      type: 'stage:start',
+      profile: 'ci',
+      stage: 'research',
+      parts: 0,
+    }
+    expect(renderEvent(event)).toBe('no research call to make for this change')
+    expect(renderEvent(event, true, 'public')).toBe('[ci] no research call to make for this change')
+  })
+
   it('prints nothing for the other events', () => {
     expect(renderEvent({
       type: 'stage:end',
@@ -954,6 +965,12 @@ describe('renderEvent', () => {
       count: 2,
     })).toBeUndefined()
     expect(renderEvent({ type: 'stage:start', profile: 'security', stage: 'panel' })).toBeUndefined()
+    expect(renderEvent({
+      type: 'stage:start',
+      profile: 'security',
+      stage: 'research',
+      parts: 1,
+    })).toBeUndefined()
     expect(renderEvent({
       type: 'vote',
       profile: 'security',

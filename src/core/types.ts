@@ -363,6 +363,14 @@ export interface Profile {
    */
   readonly requireRule?: boolean
   /**
+   * The files the profile's finder reads, as 1 to 20 patterns of `exclude`'s syntax: its research requests hold the files whose path one of
+   * them matches, and the parts of the diff quorum cannot place, a header it cannot read or a hunk no header names, since leaving
+   * those out would hide code. Every other file is `excluded` in the profile's coverage and no gap of it, and a change with no such file
+   * makes no research call. The panel is not bound by it: it judges the scanner's issues and the given findings the operator named the
+   * profile for, on any file. Unset, the finder reads every file.
+   */
+  readonly paths?: readonly string[]
+  /**
    * The findings each research request of this profile asks for at most, the most serious first: a positive integer, over the
    * quorum's `maxFindings` for this profile alone. It is the profile's ask, never the panel's cap, which stays the review's
    * `findingsCap`, one for every profile. It sizes the profile's reply budgets and rooms and the saturation of its replies as the
@@ -794,7 +802,8 @@ export type CoverageReason = 'binary' | 'submodule' | 'secret' | 'deleted-secret
  * How much of a file a profile's research reviewed: `reviewed` when every part that holds it was
  * read and no finding a reply listed on it, among the findings each reply was asked for after its last one read, was left
  * unread by the finding cap, `partial` when some was not, `unreviewed` when none was, and `excluded`
- * when an `exclude` pattern keeps it out of every request.
+ * when an `exclude` pattern keeps it out of every request, or when the profile's own `paths` (`Profile.paths`)
+ * leave it out of its finder's: `meta.leftOut` lists the first and never the second.
  */
 export type CoverageStatus = 'reviewed' | 'partial' | 'unreviewed' | 'excluded'
 

@@ -130,7 +130,7 @@ describe('fingerprint', () => {
     }), of(PROVIDER))).toBe(false)
   })
 
-  it('tells code-review from security, and a code-review that sets maxFindings or changedLinesOnly from the built-in one', () => {
+  it('tells code-review from security, and a code-review that sets paths, maxFindings or changedLinesOnly from the built-in one', () => {
     const configured = (profiles: Record<string, unknown>): ResolvedConfig => resolvedConfig({
       providers: { p: PROVIDER },
       profiles,
@@ -150,6 +150,13 @@ describe('fingerprint', () => {
     expect(canonicalSettings(review)).toContain('"maxFindings":20')
     expect(canonicalSettings(review)).toContain('"changedLinesOnly":true')
     expect(canonicalSettings(of(PROVIDER))).not.toContain('"changedLinesOnly"')
+    // The files a profile's finder reads change what it sends, and the form holds them only when the profile does.
+    expect(same(configured({
+      'code-review': {
+        paths: ['src/**'],
+      },
+    }), review)).toBe(false)
+    expect(canonicalSettings(review)).not.toContain('"paths"')
     // The base a profile starts from is no part of the form: a profile that extends one is the one it resolves to.
     expect(canonicalSettings(of(PROVIDER))).not.toContain('"base"')
     // A configuration of security alone and one of a profile of its own keep the fingerprints they had.
@@ -796,6 +803,16 @@ describe('a panel suite\'s fingerprint', () => {
         {
           profiles: {
             'code-review': { maxFindings: 30 },
+          },
+        },
+      ],
+      [
+        'the profile\'s paths',
+        {
+          profiles: {
+            'code-review': {
+              paths: ['src/**'],
+            },
           },
         },
       ],

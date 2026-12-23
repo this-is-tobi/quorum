@@ -5,10 +5,9 @@ import type { BudgetSettings, ProfileBudgets } from './budgets.ts'
 import { systemClock } from './clock.ts'
 import type { Clock } from './clock.ts'
 import { createClocks } from './clocks.ts'
-import { leftOutGaps, reviewScope } from './coverage.ts'
-import type { ReviewScope } from './coverage.ts'
+import { finderRead, leftOutGaps, reviewScope } from './coverage.ts'
+import type { FinderRead, ReviewScope, StageRead } from './coverage.ts'
 import { diffSections, sectionFor, splitDiff } from './diff.ts'
-import type { DiffSection } from './diff.ts'
 import { createHealth } from './down.ts'
 import { candidateFindings, DEFAULT_MAX_SCANNER_ISSUES, reportGaps, reviewedCommit, scannerReportIssues, scanReports } from './candidates.ts'
 import type { ProfileScan, ScanResult } from './candidates.ts'
@@ -541,8 +540,8 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * kept. A candidate joins its profile's findings after the finder's, before dedup, and is judged by the same lenses, each vote asked of the
  * lens's own provider, with the scanner's claim and the text of its rule as fenced data that no one else reads: the finder and the votes
  * on any other finding get none of a report's text. A scanner never decides a verdict, and a report only adds candidates: a candidate
- * on the file, line and category of a finder's finding is left out for it. `requireRule` and `changedLinesOnly` bind the finder alone,
- * so a profile whose research asks nothing still judges its candidates. `meta.context.reports` records each report (its outcomes, never
+ * on the file, line and category of a finder's finding is left out for it. `requireRule`, `paths` and `changedLinesOnly` bind the finder
+ * alone, so a profile whose research asks nothing still judges its candidates. `meta.context.reports` records each report (its outcomes, never
  * its path or text), and a report that was not read, was read in part or whose issues were capped is a gap of the profile it feeds
  * (`report-unreadable`, `report-partial`, `issues-capped`) that no flag lifts. `meta.profiles.<id>.research.panel` counts the finder's
  * findings alone.
@@ -570,6 +569,11 @@ function estimate(compiled: Compiled, input: EstimateInput, limits: EstimateLimi
  * requires a rule and sends none asks its research nothing: it makes no call, reads every part `reviewed` and says `parts: 0`.
  * `meta.profiles.<id>.rules` records how many rules the profile lists and how many the review sent, and the `context` event holds the
  * same for each profile that lists one.
+ *
+ * A profile with `Profile.paths` has its finder read the files they match, and the parts of the diff quorum cannot place (`finderRead`): its
+ * research is planned and sent on them alone, with the rules that apply to one of them, a finding it reports on another file is dropped as
+ * outside the diff, and every other file is `excluded` in its coverage and no gap of it. With no such file its research makes no call and
+ * says `parts: 0`. `meta.leftOut` is the review's, and lists no file for a profile's paths. Its panel judges its scanner candidates on any file.
  *
  * A profile with `Profile.changedLinesOnly` keeps a finding only near a changed line (`checkNearChange`): once the anchor has placed it, and
  * before its rule citation is checked, a finding whose evidence rows, the cited row and two on each side, hold no row the change adds or
@@ -707,16 +711,10 @@ function givenFor(compiled: Compiled, runs: readonly ProfileRun[], input: Pick<R
   return checkGiven(findings, runs.map(run => withSent(run, filtered)), sections ?? new Map(), cap)
 }
 
-/** What every stage of a review reads of its diff. */
-interface DiffRead {
+/** What a review reads of its diff: what its stages read, whose `sections` are the ones the flags read when nothing was left out, and those. */
+interface DiffRead extends StageRead {
   /** The sections of the whole diff, which the advisory flags read: none when it is blank. */
   readonly whole: Map<string, string> | undefined
-  /** The diff less the files `exclude` leaves out and the files held back as secrets, and the files left out. */
-  readonly scope: ReviewScope
-  /** What the stages read: none when the filtered diff is blank, else the sections the flags read when nothing was left out. */
-  readonly sections: ReadonlyMap<string, string> | undefined
-  /** The same sections as the research packs them. */
-  readonly filtered: readonly DiffSection[]
 }
 
 /** The diff of `input` as a review reads it: its sections, the scope `exclude` and the held files leave of it, and what the stages read, which a judgment checks its findings against as the review's stages read it. */
@@ -794,7 +792,8 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, loading: (rea
   const startedAt = new Date().toISOString()
   const started = performance.now()
   const { sink } = compiled
-  const { whole, scope, sections, filtered } = readDiff(compiled, input)
+  const read = readDiff(compiled, input)
+  const { whole, scope, sections, filtered } = read
   const source = sourceOf(input.source)
   // A copy of the record `reviewIssues` checked: the caller's later changes reach neither the result nor the events.
   const settings = input.settings === undefined
@@ -839,12 +838,16 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, loading: (rea
   const { diff } = input
   // The servers' windows: the first await of the review, after every read of the caller's input, so the review runs on the copies it took. A review with nothing left to read runs no stage and sends no call, so it reads no server.
   const loaded = await loading(sections !== undefined)
-  // Each profile that lists rules sends those whose paths match a file of the filtered diff, once for the whole review.
-  const runs = loaded.runs.map(run => withSent(run, filtered))
+  // What each profile's finder reads: the files its `paths` match, or every file. A judgment asks no finder, so its profiles read the whole diff.
+  const owns = loaded.runs.map(run => finderRead(read, judging === undefined
+    ? run.inPaths
+    : undefined))
+  // Each profile that lists rules sends those whose paths match a file its finder reads, once for the whole review.
+  const runs = loaded.runs.map((run, index) => withSent(run, owns[index].filtered))
   // How each profile's research goes: none when no stage runs, and none for a judgment, which runs no research.
   const plans = sections === undefined || judging !== undefined
     ? []
-    : runs.map(run => planResearch(run, scope.diff, filtered, {
+    : runs.map((run, index) => planResearch(run, owns[index].scope.diff, owns[index].filtered, {
         partTokens: compiled.partTokens,
         maxFindings: run.maxFindings,
         replyTokens: loaded.budgets[run.id].research.replyTokens,
@@ -853,15 +856,17 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, loading: (rea
           : { coverage: states },
       }))
   // A judgment records neither the files left out nor the hunks too large for research as gaps: its coverage says no research read them.
+  // A file outside a profile's paths is no gap of it, whatever the review could not read of it.
   const gaps = new Map(runs.map((run, index) => {
+    const own = owns[index]
     const tooLarge = judging === undefined
-      ? tooLargeGap(run.id, filtered, plans[index]?.packing, scope.leftOut)
+      ? tooLargeGap(run.id, own.filtered, plans[index]?.packing, own.scope.leftOut)
       : undefined
     return [
       run.id,
       [
         ...judging === undefined
-          ? leftOutGaps(run.id, leftOut)
+          ? leftOutGaps(run.id, leftOut.filter(({ file }) => own.reads(file)))
           : [],
         ...tooLarge === undefined
           ? []
@@ -1015,7 +1020,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, loading: (rea
   interrupt.stop.addEventListener('abort', onInterrupt, { once: true })
   // An interrupt that came before the stages ran stops nothing in flight, and is said all the same.
   if (interrupt.stop.aborted) onInterrupt()
-  const outcomes = await reviewAll(ctx, runs, plans, scope.diff, sections, scanned, states, judging).catch((error: unknown) => {
+  const outcomes = await reviewAll(ctx, runs, plans, read, owns, scanned, states, judging).catch((error: unknown) => {
     // A failure that is no gap (a sink's error, a bug) aborts the review here. The first reason stays the reason.
     const reason: unknown = signal.aborted ? signal.reason : error
     internal.abort(reason)
@@ -1047,7 +1052,7 @@ async function reviewUntil(compiled: Compiled, reviewed: Reviewed, loading: (rea
     profiles: Object.fromEntries(runs.map((run, index) => [
       run.id,
       profileMeta(run, tally.invalidFindings.get(run.id) ?? 0, tally.invalidRules.get(run.id) ?? 0, tally.awayFromChange.get(run.id) ?? 0, outcomes[index]?.research ?? NO_RESEARCH, tally.stages.get(run.id) ?? {}, judging === undefined
-        ? withCapped(coverageOf(scope, filtered, outcomes[index]?.packing ?? plans[index]?.packing, outcomes[index]?.parts ?? []), outcomes[index]?.unread ?? [])
+        ? withCapped(coverageOf(owns[index].scope, owns[index].filtered, outcomes[index]?.packing ?? plans[index]?.packing, outcomes[index]?.parts ?? []), outcomes[index]?.unread ?? [])
         : judgedCoverage(scope, filtered), outcomes[index]?.recovery, states !== undefined),
     ])),
     ...(tally.usage === undefined
@@ -1163,26 +1168,28 @@ interface ProfileOutcome extends PanelOutcome {
 }
 
 /**
- * Run every profile through its stages at once on the diff's sections, each on its own plan; a blank diff, which has none, runs no stage. A
- * judgment (`judging`) runs each profile through the dedup and the panel stages alone, on the findings it was given.
+ * Run every profile through its stages at once on the diff's sections, each on its own plan and its finder on what it reads of them (`owns`); a
+ * blank diff, which has none, runs no stage. A judgment (`judging`) runs each profile through the dedup and the panel stages alone, on the
+ * findings it was given.
  */
-async function reviewAll(ctx: RunContext, runs: readonly ProfileRun[], plans: readonly ResearchPlan[], diff: string, sections: ReadonlyMap<string, string> | undefined, scan: ScanResult, states: CoverageStates | undefined, judging: Judging | undefined): Promise<ProfileOutcome[]> {
+async function reviewAll(ctx: RunContext, runs: readonly ProfileRun[], plans: readonly ResearchPlan[], { scope: { diff }, sections }: StageRead, owns: readonly FinderRead[], scan: ScanResult, states: CoverageStates | undefined, judging: Judging | undefined): Promise<ProfileOutcome[]> {
   if (sections === undefined) return []
   return Promise.all(runs.map((run, index) => judging === undefined
-    ? reviewProfile(ctx, run, plans[index], diff, sections, scan.profiles.get(run.id), states)
+    ? reviewProfile(ctx, run, plans[index], owns[index], diff, sections, scan.profiles.get(run.id), states)
     : judgeProfile(ctx, run, judging.findings.get(run.id) ?? [], diff, sections, states)))
 }
 
 /**
  * One profile's review: its panel's outcome, with the research gaps before the panel's own, and last the
- * gap of each limit that stopped its work, reported by an `incomplete` event once the panel's stage has ended.
+ * gap of each limit that stopped its work, reported by an `incomplete` event once the panel's stage has ended. Its finder reads `own`, and its
+ * panel the whole `diff` and its `sections`, since a scanner's candidate may stand on a file outside the profile's paths.
  */
-async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPlan, diff: string, sections: ReadonlyMap<string, string>, scan: ProfileScan | undefined, coverage: CoverageStates | undefined): Promise<ProfileOutcome> {
-  // A profile that asks its research nothing has no part to read: its research makes no call.
-  const parts = asksNothing(run)
+async function reviewProfile(ctx: RunContext, run: ProfileRun, plan: ResearchPlan, own: FinderRead, diff: string, sections: ReadonlyMap<string, string>, scan: ProfileScan | undefined, coverage: CoverageStates | undefined): Promise<ProfileOutcome> {
+  // A profile that asks its research nothing, or whose paths match no file, has no part to read: its research makes no call.
+  const parts = asksNothing(run) || own.filtered.length === 0
     ? 0
     : plan.packing?.parts.length ?? 1
-  const researched = await stage(ctx, run.id, 'research', () => research(ctx, run, plan, diff, sections), outcome => outcome.findings.length, { parts })
+  const researched = await stage(ctx, run.id, 'research', () => research(ctx, run, plan, own.scope.diff, own.sections), outcome => outcome.findings.length, { parts })
   // The finder's findings come first, then the scanner's candidates, which the same panel judges: whatever research read, the candidates stay.
   const named = candidatesAfter(run.id, researched, scan)
   const { asked, judged, limits } = await judgeFindings(ctx, run, [
@@ -1545,6 +1552,11 @@ function compile(profile: Profile, ports: ProfilePorts, maxFindings: number): Pr
     failOn,
     gating: failOn !== 'none',
     requireRule: profile.requireRule === true,
+    ...profile.paths === undefined
+      ? {}
+      : {
+          inPaths: excludeMatcher(profile.paths),
+        },
     maxFindings: profile.maxFindings ?? maxFindings,
     ownMaxFindings: profile.maxFindings !== undefined,
     changedLinesOnly: profile.changedLinesOnly === true,

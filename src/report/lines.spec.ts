@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { gapReason } from '../core/result-schema.ts'
 import { inertLine } from '../core/sanitize.ts'
-import type { ContextDocument, ContextReport, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RelatedCode, RelatedCodeMeta, RelatedDropped, RelatedExcerpt, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
+import type { ContextDocument, ContextReport, CoverageEntry, FoundBy, LensVote, LineTestCoverage, ProfileMeta, ProviderCalls, PublicMeta, QuorumMeta, RelatedCode, RelatedCodeMeta, RelatedDropped, RelatedExcerpt, RoleCalls, Verdict, VoteFailure } from '../core/types.ts'
 import { cast, contextDocument, contextReport, coverageProfile, coverageRecord, RANGE, relatedResult, reportMeta, reportResult, SQL, UPLOAD } from '../testing/report.ts'
 import { contextSummary, coverageWords, dismissedScanner, documentLine, documentLineParts, GAP_WORDS, judgedWords, modelLines, pathText, profileMetaOf, relatedBasisWords, relatedLeftOutWords, relatedReasonWords, relatedTotalsWords, relatedWords, reportLineParts, reportWords, roleLine, roleTokens, ruleCountWords, ruleWords, scannerWords, testCoverageWords, tokenWords, voteFailureWords, votesWords } from './lines.ts'
 import { publicView } from './view.ts'
@@ -646,12 +646,28 @@ describe('coverageWords', () => {
     expect(coverageWords([
       { file: 'a.png', status: 'unreviewed', reason: 'binary' },
       { file: 'b.js', status: 'unreviewed', reason: 'not-researched' },
-    ])).toBe('0 of 2 files reviewed, 1 not, 1 not researched')
+    ], [])).toBe('0 of 2 files reviewed, 1 not, 1 not researched')
     expect(coverageWords([
       { file: 'a.js', status: 'unreviewed', reason: 'not-researched' },
       { file: 'b.js', status: 'unreviewed', reason: 'not-researched' },
       { file: 'c.js', status: 'excluded' },
+    ], [
+      { file: 'c.js', reason: 'excluded' },
     ])).toBe('0 of 3 files reviewed, 2 not researched, 1 excluded')
+  })
+
+  it('counts the files a profile\'s paths leave out apart from the ones the review excluded', () => {
+    const coverage: CoverageEntry[] = [
+      { file: '.github/workflows/ci.yml', status: 'reviewed' },
+      { file: 'src/a.js', status: 'excluded' },
+      { file: 'img.png', status: 'excluded' },
+      { file: 'package-lock.json', status: 'excluded' },
+    ]
+    expect(coverageWords(coverage, [
+      { file: 'img.png', reason: 'binary' },
+      { file: 'package-lock.json', reason: 'excluded' },
+    ])).toBe('1 of 4 files reviewed, 1 excluded, 2 outside its paths')
+    expect(coverageWords(coverage.slice(1, 2), [])).toBe('0 of 1 file reviewed, 1 outside its paths')
   })
 
   it('words a review\'s coverage as it always did', () => {
@@ -666,8 +682,10 @@ describe('coverageWords', () => {
       },
       { file: 'c.png', status: 'unreviewed', reason: 'binary' },
       { file: 'd.js', status: 'excluded' },
+    ], [
+      { file: 'd.js', reason: 'excluded' },
     ])).toBe('1 of 4 files reviewed, 1 in part, 1 not, 1 excluded')
-    expect(coverageWords([])).toBe('the diff holds no file')
+    expect(coverageWords([], [])).toBe('the diff holds no file')
   })
 })
 

@@ -1,4 +1,4 @@
-import { diffSections, movedTo } from './diff.ts'
+import { diffSections, movedTo, parseHunks, splitDiff } from './diff.ts'
 import type { DiffSection } from './diff.ts'
 import { isWholeDeletion, secretRuleOf } from './secrets.ts'
 import type { IncompleteEntry, LeftOutFile, LeftOutReason, SecretRule } from './types.ts'
@@ -34,6 +34,24 @@ export interface ReviewScope {
   readonly leftOut: LeftOutFile[]
   /** Every file of the given diff, excluded and held ones too, in the diff's order, once each: '' for the text no header names, none for a blank preamble. */
   readonly files: string[]
+}
+
+/** What every stage of a review reads of its diff. */
+export interface StageRead {
+  /** The diff less the files `exclude` leaves out and the files held back as secrets, and the files left out. */
+  readonly scope: ReviewScope
+  /** The sections of the scope's diff by file: none when it is blank. */
+  readonly sections: ReadonlyMap<string, string> | undefined
+  /** The same sections as the research packs them. */
+  readonly filtered: readonly DiffSection[]
+}
+
+/** What one profile's finder reads of it: all of it, or the share its `paths` name. */
+export interface FinderRead extends StageRead {
+  /** The sections the finder reads by file: none when its paths match no file. */
+  readonly sections: ReadonlyMap<string, string>
+  /** Whether the finder reads `file`, a file of the diff or one its source left out: always for the empty name, which quorum cannot place. */
+  readonly reads: (file: string) => boolean
 }
 
 /** What one section shows of content the diff does not carry. */
@@ -221,6 +239,69 @@ export function reviewScope(diff: string, excluded: (path: string) => boolean = 
       : kept.join('\n'),
     leftOut,
     files: [...files],
+  }
+}
+
+/**
+ * What the finder of a profile reads of what the stages read. A profile with no `paths` (`inPaths` unset) reads all of it, the same
+ * objects. Any other reads the files whose path `inPaths` takes, and what quorum cannot place, since leaving that out would hide code:
+ * - a section whose header names no path quorum reads;
+ * - every section of a file one of whose sections names, on a `rename to` or `copy to` line, another path than its header, as `exclude`
+ *   keeps that section (`reviewScope`);
+ * - the whole diff, when a hunk stands before the first header or no header names a file: its files cannot be told apart.
+ *
+ * The text before the first header, with no hunk in it, goes with the files the finder reads, and is left out when there are none.
+ *
+ * The scope it returns is the profile's: its `files` are the review's, its `diff` holds the sections the finder reads, and its `leftOut` lists each
+ * file the finder does not read as `excluded`, whatever the review's list says of it, so a binary file outside the paths is no gap of
+ * the profile. The entries of the empty name stay, since a submodule with no name may be one of its files.
+ */
+export function finderRead({ scope, sections, filtered }: StageRead, inPaths?: (path: string) => boolean): FinderRead {
+  if (inPaths === undefined || filtered.some(({ path, text }) => path === '' && parseHunks(text).length > 0)) {
+    return {
+      scope,
+      sections: sections ?? new Map(),
+      filtered,
+      reads: () => true,
+    }
+  }
+  const moved = new Set(filtered.filter(({ path, text }) => movedTo(text).some(to => to !== path)).map(({ path }) => path))
+  const reads = (file: string): boolean => file === '' || moved.has(file) || inPaths(file)
+  const placed = filtered.some(({ path }) => path !== '' && reads(path ?? ''))
+  const kept = placed
+    ? filtered.filter(({ path }) => reads(path ?? ''))
+    : []
+  const all = kept.length === filtered.length
+  const diff = all
+    ? scope.diff
+    : kept.map(({ text }) => text).join('\n')
+  const read = scope.leftOut.filter(({ file }) => reads(file))
+  const outside = scope.files.filter(file => !reads(file))
+  // The preamble of a diff that holds no file the finder reads is left out with the files it came before.
+  const unplaced = !placed && scope.files.includes('') && !read.some(({ file }) => file === '')
+    ? ['']
+    : []
+  return {
+    scope: {
+      diff,
+      leftOut: [
+        ...read,
+        ...[
+          ...outside,
+          ...unplaced,
+        ].map(file => ({ file, reason: 'excluded' as const })),
+      ],
+      files: scope.files,
+    },
+    sections: all
+      ? sections ?? new Map()
+      : placed
+        ? splitDiff(diff)
+        : new Map(),
+    filtered: all
+      ? filtered
+      : kept,
+    reads,
   }
 }
 
