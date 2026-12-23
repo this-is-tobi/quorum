@@ -109,7 +109,7 @@ Judge only from the blocks you receive. Default keep=false unless genuinely conv
 
 ### The built-in profiles' templates
 
-The `code-review`, `best-practices` and `performance` profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) vote with the template above, as it is: one shared text, so the four profiles' votes are worded alike and differ by their lens's question alone. Each has a research template of its own, used as written. Each says what to look for, what a finding's quote holds and what its category means, and names no field of a finding: the findings line and the fields paragraph that follow it are quorum's, and a profile that lists rules gets the one with six fields.
+The `code-review`, `best-practices`, `performance` and `access-control` profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) vote with the template above, as it is: one shared text, so the built-in profiles' votes are worded alike and differ by their lens's question alone. Each has a research template of its own, used as written. Each says what to look for, what a finding's quote holds and what its category means, and names no field of a finding: the findings line and the fields paragraph that follow it are quorum's, and a profile that lists rules gets the one with six fields.
 
 `code-review`:
 
@@ -129,7 +129,21 @@ Review this diff against the review rules this request carries, and report only 
 Review this diff for the cost patterns that the review rules this request carries describe, and for no other. Report one only when the changed lines show both of its halves: the repetition or the blocking context (a loop, a request handler, an async function or a structure that grows) and the costly operation inside it. A finding's quote holds both halves, and its category is `perf`.
 ```
 
-A research request of one of the three is its template, then the do-not-report paragraph with the profile's list, then the findings line, which asks for at most 20 findings, then the fields: `code-review` lists no rule and gets the five fields, the other two get the six. The list reaches the finder alone, and a vote carries no text of the profile but its lens's question and the rule its finding cites.
+`access-control`:
+
+```text
+Review this diff for broken access control and nothing else: code the change adds or alters that lets a caller read or do what they should not be allowed to. Look for:
+- a route, a handler, a job or an exported action that never checks who the caller is, or what they may do
+- an object read, changed or deleted by an id the caller supplies, with no check that it is theirs
+- a query or a write that is not limited to the caller's own tenant, organization or workspace
+- a role, an owner or a permission taken from the request itself
+- a check that tests the wrong thing, runs after the act or lets a case through
+- a check the change removes or weakens
+
+Compare each entry point the diff adds with the checks its neighbours make. A finding's quote is the code that acts without the check, or the check that is wrong, and its category is its CWE id: CWE-862 for a missing check, CWE-863 for a wrong one, CWE-639 for an object reached by an id the caller controls, CWE-306 for a critical function that asks for no login, or CWE-269 for a privilege the caller can give themselves.
+```
+
+A research request of one of these is its template, then the do-not-report paragraph with the profile's list, then the findings line, which asks for at most 20 findings, then the fields: `code-review` and `access-control` list no rule and get the five fields, `best-practices` and `performance` get the six. The list reaches the finder alone, and a vote carries no text of the profile but its lens's question and the rule its finding cites.
 
 ## Documents
 

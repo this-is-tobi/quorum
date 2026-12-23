@@ -334,7 +334,8 @@
               "security",
               "code-review",
               "best-practices",
-              "performance"
+              "performance",
+              "access-control"
             ]
           },
           "failOn": {

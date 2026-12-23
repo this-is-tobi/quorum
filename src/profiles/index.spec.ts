@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { profileIssues, profileWarnings } from '../core/profile.ts'
 import type { Profile } from '../core/types.ts'
 import { flagged } from '../testing/related.ts'
+import { accessControlProfile } from './access-control.ts'
 import { bestPracticesProfile } from './best-practices.ts'
 import { codeReviewProfile } from './code-review.ts'
 import { BUILT_IN, BUILT_IN_IDS, BUILT_IN_PROFILES, UNMEASURED } from './index.ts'
@@ -10,14 +11,20 @@ import { securityProfile } from './security.ts'
 import { REFUTATION_VOTE } from './vote.ts'
 
 describe('the built-in profiles', () => {
-  it('lists security, code-review, best-practices and performance by their own ids, security alone measured', () => {
+  it('lists security, code-review, best-practices, performance and access-control by their own ids, security alone measured', () => {
     expect(BUILT_IN_IDS).toEqual([
       'security',
       'code-review',
       'best-practices',
       'performance',
+      'access-control',
     ])
-    expect(UNMEASURED).toEqual(new Set(['code-review', 'best-practices', 'performance']))
+    expect(UNMEASURED).toEqual(new Set([
+      'code-review',
+      'best-practices',
+      'performance',
+      'access-control',
+    ]))
     expect(BUILT_IN.get('code-review')).toBe(codeReviewProfile)
     expect([
       ...BUILT_IN.keys(),
@@ -27,6 +34,7 @@ describe('the built-in profiles', () => {
       [codeReviewProfile, false],
       [bestPracticesProfile, false],
       [performanceProfile, false],
+      [accessControlProfile, false],
     ])
     expect(Object.isFrozen(BUILT_IN_PROFILES)).toBe(true)
     expect(BUILT_IN_PROFILES.every(entry => Object.isFrozen(entry))).toBe(true)
@@ -53,13 +61,18 @@ describe('the built-in profiles', () => {
       ...BUILT_IN.values(),
     ].filter(profile => profile.testCoverage === true).map(profile => profile.id)).toEqual(['best-practices'])
     expect(bestPracticesProfile.lenses.filter(lens => lens.testCoverage === true).map(lens => lens.id)).toEqual(['absent'])
-    for (const profile of [securityProfile, codeReviewProfile, performanceProfile]) {
+    for (const profile of [
+      securityProfile,
+      codeReviewProfile,
+      performanceProfile,
+      accessControlProfile,
+    ]) {
       expect(Object.hasOwn(profile, 'testCoverage')).toBe(false)
       expect(profile.lenses.some(lens => Object.hasOwn(lens, 'testCoverage'))).toBe(false)
     }
   })
 
-  it('flags the four built-in lenses and no other', () => {
+  it('flags the six built-in lenses and no other', () => {
     expect([
       ...BUILT_IN.values(),
     ].flatMap(profile => profile.lenses.filter(lens => lens.relatedCode === true).map(lens => `${profile.id}/${lens.id}`))).toEqual([
@@ -67,6 +80,8 @@ describe('the built-in profiles', () => {
       'security/defenses',
       'code-review/real',
       'performance/hot',
+      'access-control/unguarded',
+      'access-control/exposed',
     ])
     // A lens that does not ask holds no key, so a profile that spreads one and a record that lists its fields read what they did.
     for (const profile of BUILT_IN.values()) {
@@ -94,6 +109,11 @@ describe('the built-in profiles', () => {
       flagged(performanceProfile, 'hot'),
     ],
     [
+      'access-control',
+      accessControlProfile,
+      flagged(accessControlProfile, 'unguarded', 'exposed'),
+    ],
+    [
       'best-practices',
       bestPracticesProfile,
       flagged(bestPracticesProfile),
@@ -102,10 +122,10 @@ describe('the built-in profiles', () => {
     expect(shipped).toStrictEqual(copy)
   })
 
-  it('shares one vote template across the four profiles', () => {
+  it('shares one vote template across every profile', () => {
     expect([
       ...BUILT_IN.values(),
-    ].map(profile => profile.prompts.vote)).toEqual(Array.from({ length: 4 }).fill(REFUTATION_VOTE))
+    ].map(profile => profile.prompts.vote)).toEqual(BUILT_IN_IDS.map(() => REFUTATION_VOTE))
     expect(REFUTATION_VOTE).toBe(securityProfile.prompts.vote)
   })
 })
