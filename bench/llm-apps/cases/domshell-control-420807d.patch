@@ -1,0 +1,172 @@
+diff --git a/README.md b/README.md
+index 6be91ce..6b100c7 100644
+--- a/README.md
++++ b/README.md
+@@ -600,7 +600,7 @@ Options:
+ | `text [name] [-n N] [--links]` | Bulk extract all text from a section (`--links` inlines URLs as `[text](url)`) |
+ | `read [name] [opts]` | Structured subtree extraction (`--meta`, `--text`, `-d N` depth) — tree + content in one call |
+ | `grep [opts] <pattern>` | Search by name/role/value (`-r` recursive, `--content` match visible text, `-n N` limit) |
+-| `find [opts] <pattern>` | Deep recursive search (`--type ROLE`, `--meta`, `--text`, `--content`, `-n N`) |
++| `find [opts] <pattern>` | Deep recursive search (`--type ROLE` with fuzzy aliases: input, dropdown, nav, toggle, modal, image, etc.; `--meta`, `--text`, `--content`, `-n N`) |
+ | `extract_links [name]` | Extract all links as `[text](url)` format (`-n N` limit) |
+ | `extract_table <name>` | Extract table as markdown or CSV (`--format csv`, `-n N` row limit) |
+ | `click <name>` | Click an element (falls back to coordinate-based click) |
+@@ -966,7 +966,7 @@ dom@shell:$ disconnect
+ | `domshell_cat` | `cat <name>` | Read |
+ | `domshell_text` | `text [name] [-n N] [--links]` (bulk text; `links=true` inlines URLs) | Read |
+ | `domshell_read` | `read [name] [--meta] [--text] [-d N]` (structured subtree) | Read |
+-| `domshell_find` | `find [pattern] [--type ROLE] [--meta] [--text] [-n N]` | Read |
++| `domshell_find` | `find [pattern] [--type ROLE/alias] [--meta] [--text] [-n N]` (type accepts fuzzy aliases: input, dropdown, nav, etc.) | Read |
+ | `domshell_grep` | `grep [-r] [-n N] [--content] <pattern>` (section discovery) | Read |
+ | `domshell_tree` | `tree [depth]` | Read |
+ | `domshell_extract_links` | `extract_links [name] [-n N]` (all links as `[text](url)`) | Read |
+@@ -1018,6 +1018,8 @@ dom@shell:$ disconnect
+ - [x] **Path resolution** — all commands accept relative paths (e.g. `text main/article/paragraph`, `click form/submit_btn`) — eliminates unnecessary `cd` round-trips
+ - [x] **Sibling navigation** — `--after`/`--before` flags on `ls` to slice children relative to a landmark element (e.g. `ls --after heading --type link --meta`)
+ - [x] **`--links` flag on `text`** — include hyperlink URLs inline as markdown `[text](url)` in text output; extracts both content and link destinations in a single call (e.g. `text --links main/paragraph`)
++- [x] **Fuzzy type aliases for `find`** — `find --type` accepts natural-language aliases (input, dropdown, nav, toggle, modal, image, btn, sidebar, etc.) that expand to matching AX roles — eliminates wasted tool calls from guessing exact role names
++- [ ] **Visible text inheritance** — pre-compute visible text from descendant nodes and cache on VFS nodes for fast content-based search without per-node CDP calls
+ - [ ] **`bookmark` / `alias`** — save named paths for quick navigation (e.g. `bookmark inbox ~/tabs/gmail/main/inbox_list`)
+ - [ ] **Multi-tab operations** — run a command across multiple tabs (e.g. `each tab text main` to extract text from every open tab)
+ - [ ] **Structured output mode** — `--json` flag on commands for machine-parseable output (e.g. `ls --json`, `cat --json`)
+diff --git a/integrations/nexa/agent.py b/integrations/nexa/agent.py
+index 860aabc..55fbdd3 100644
+--- a/integrations/nexa/agent.py
++++ b/integrations/nexa/agent.py
+@@ -83,6 +83,7 @@ EXAMPLE CALLS:
+ {"name": "domshell_execute", "arguments": {"command": "find --type heading"}}
+ 
+ COMMANDS: tabs, open <url>, navigate <url>, cd <path>, ls, find [pattern], \
++find --type TYPE (accepts aliases: input, dropdown, nav, toggle, modal, image, btn, etc.), \
+ grep <pattern>, text [name], text --links [name], cat <name>, extract_links, \
+ extract_table <name>, click <name>, focus <name>, type <text>, submit <input> <value>
+ 
+@@ -101,7 +102,7 @@ TYPICAL WORKFLOW:
+ 1. Enter a tab: use domshell_open (new tab) or domshell_here (focused tab)
+ 2. Understand structure: domshell_tree (overview), domshell_ls (children)
+ 3. Extract content: domshell_text (bulk text — much faster than multiple cat calls)
+-4. Find specific elements: domshell_find with pattern or --type (link, button, heading)
++4. Find specific elements: domshell_find with pattern or --type (exact roles OR aliases: input, dropdown, nav, toggle, modal, image, btn, anchor, sidebar, header, footer, searchbar)
+ 5. Inspect details: domshell_cat shows full metadata — AX role, DOM tag, href, src, id, class, outerHTML
+ 6. Interact: domshell_click, domshell_focus + domshell_type, or domshell_submit (atomic form fill)
+ 
+diff --git a/mcp-server/index.ts b/mcp-server/index.ts
+index 5167dd3..472f790 100644
+--- a/mcp-server/index.ts
++++ b/mcp-server/index.ts
+@@ -423,10 +423,10 @@ function createMcpServer(): McpServer {
+ 
+   server.tool(
+     "domshell_find",
+-    "Deep recursive search from the CURRENT DIRECTORY downward. Scope matters: cd into a section first, then find, to get only that section's elements (fewer, more relevant results). Returns full paths to matching elements.\n\nKey flags:\n  --type ROLE   Filter by AX role (link, button, heading, textbox, table, list, etc.)\n  --meta        Include DOM properties (href, src, id) inline — essential for extracting URLs\n  --text        Show visible text preview per result\n\nCommon patterns:\n  find --type link --meta              All links with URLs under current directory\n  find --type heading                  All section headings (to locate 'See Also', 'References', etc.)\n  find --type table                    Find tables for data extraction\n  find 'paragraph'                     Find paragraph elements by name pattern\n\nEfficiency tip: cd into the container you care about FIRST, then find within it. This avoids sidebar/nav/footer noise in results. Use 'text element_name' on find results to read their content without cd'ing.\n\nWhen --text is used with a search pattern, elements are also matched against their visible text content (not just name/role). Example: find --type link --text 'login' --meta finds links whose displayed text contains 'login' and shows their hrefs — even when the text is in nested spans.\n\nPipe support: find output can be piped into grep for filtering: find --type link --meta | grep 'github'. Think like bash: find is your 'find + grep' combined.",
++    "Deep recursive search from the CURRENT DIRECTORY downward. Scope matters: cd into a section first, then find, to get only that section's elements (fewer, more relevant results). Returns full paths to matching elements.\n\nKey flags:\n  --type ROLE   Filter by AX role. Accepts exact roles (link, button, heading, textbox, table, list)\n                AND natural aliases: input→textbox/searchbox/combobox, dropdown→combobox/listbox,\n                nav→navigation, sidebar→complementary, toggle→switch/checkbox, modal→dialog,\n                image→img, searchbar→searchbox/search, btn→button, anchor→link, header→banner,\n                footer→contentinfo, field→textbox/searchbox/combobox, select→combobox/listbox\n  --meta        Include DOM properties (href, src, id) inline — essential for extracting URLs\n  --text        Show visible text preview per result\n\nCommon patterns:\n  find --type link --meta              All links with URLs under current directory\n  find --type heading                  All section headings (to locate 'See Also', 'References', etc.)\n  find --type input                    All text inputs (matches textbox, searchbox, combobox, spinbutton)\n  find --type table                    Find tables for data extraction\n  find 'paragraph'                     Find paragraph elements by name pattern\n\nEfficiency tip: cd into the container you care about FIRST, then find within it. This avoids sidebar/nav/footer noise in results. Use 'text element_name' on find results to read their content without cd'ing.\n\nWhen --text is used with a search pattern, elements are also matched against their visible text content (not just name/role). Example: find --type link --text 'login' --meta finds links whose displayed text contains 'login' and shows their hrefs — even when the text is in nested spans.\n\nPipe support: find output can be piped into grep for filtering: find --type link --meta | grep 'github'. Think like bash: find is your 'find + grep' combined.",
+     {
+       pattern: z.string().optional().describe("Search pattern (matches name, role, value)"),
+-      type: z.string().optional().describe("Filter by AX role (e.g. 'button', 'link', 'textbox', 'combobox')"),
++      type: z.string().optional().describe("Filter by AX role or natural alias (e.g. 'button', 'link', 'input', 'dropdown', 'nav', 'modal', 'toggle', 'image')"),
+       limit: z.number().optional().describe("Maximum number of results"),
+       meta: z.boolean().optional().describe("Include DOM properties (href, src, id, tag) per result"),
+       text: z.boolean().optional().describe("Show visible text preview per result (uses innerText, respects CSS visibility)"),
+diff --git a/src/background/index.ts b/src/background/index.ts
+index 19dfb19..cd00043 100644
+--- a/src/background/index.ts
++++ b/src/background/index.ts
+@@ -8,7 +8,7 @@ import {
+   resolveByPath,
+ } from "./vfs_mapper.ts";
+ import type { AXNode, ShellState, VFSNode } from "../shared/types.ts";
+-import { INTERACTIVE_ROLES } from "../shared/types.ts";
++import { INTERACTIVE_ROLES, ROLE_ALIASES } from "../shared/types.ts";
+ 
+ // ---- State ----
+ 
+@@ -2269,7 +2269,8 @@ async function handleFind(args: string[]): Promise<string> {
+ 
+   const currentId = getCurrentNodeId();
+   const results: Array<{ path: string; node: VFSNode }> = [];
+-  await findRecursive(currentId, "", pattern, typeFilter, results, new Set(), limit, contentMatch);
++  const expandedTypes = typeFilter ? expandTypeFilter(typeFilter) : undefined;
++  await findRecursive(currentId, "", pattern, expandedTypes, results, new Set(), limit, contentMatch);
+ 
+   if (results.length === 0) {
+     const desc = typeFilter ? `type '${typeFilter}'` : `'${pattern}'`;
+@@ -2306,11 +2307,21 @@ async function handleFind(args: string[]): Promise<string> {
+   return lines.join("\r\n");
+ }
+ 
++function expandTypeFilter(typeFilter: string): Set<string> {
++  const roles = new Set<string>();
++  roles.add(typeFilter);
++  const aliases = ROLE_ALIASES[typeFilter];
++  if (aliases) {
++    for (const a of aliases) roles.add(a);
++  }
++  return roles;
++}
++
+ async function findRecursive(
+   parentId: string,
+   pathPrefix: string,
+   pattern: string,
+-  typeFilter: string | undefined,
++  expandedTypes: Set<string> | undefined,
+   results: Array<{ path: string; node: VFSNode }>,
+   visited: Set<string>,
+   limit: number,
+@@ -2326,7 +2337,7 @@ async function findRecursive(
+     if (limit > 0 && results.length >= limit) return;
+ 
+     // Check type filter first (cheap) before expensive content match
+-    const matchesType = !typeFilter || child.role.toLowerCase() === typeFilter;
++    const matchesType = !expandedTypes || expandedTypes.has(child.role.toLowerCase());
+ 
+     let matchesPattern = !pattern ||
+       child.name.toLowerCase().includes(pattern) ||
+@@ -2350,7 +2361,7 @@ async function findRecursive(
+         child.axNodeId,
+         pathPrefix + child.name + "/",
+         pattern,
+-        typeFilter,
++        expandedTypes,
+         results,
+         visited,
+         limit,
+diff --git a/src/shared/types.ts b/src/shared/types.ts
+index 396a851..4f738ed 100644
+--- a/src/shared/types.ts
++++ b/src/shared/types.ts
+@@ -147,3 +147,34 @@ export const INTERACTIVE_ROLES = new Set([
+   "spinbutton",
+   "searchbox",
+ ]);
++
++// Natural-language aliases for AX roles — used by find --type to accept
++// common terms that models guess instead of exact role names
++export const ROLE_ALIASES: Record<string, string[]> = {
++  // Input elements
++  "input":     ["textbox", "searchbox", "combobox", "spinbutton"],
++  "field":     ["textbox", "searchbox", "combobox", "spinbutton"],
++  "textarea":  ["textbox"],
++  "dropdown":  ["combobox", "listbox"],
++  "select":    ["combobox", "listbox"],
++  "password":  ["textbox"],
++
++  // Interactive
++  "toggle":    ["switch", "checkbox"],
++  "check":     ["checkbox", "switch"],
++  "btn":       ["button"],
++  "anchor":    ["link"],
++  "href":      ["link"],
++
++  // Containers / landmarks
++  "nav":       ["navigation"],
++  "sidebar":   ["complementary"],
++  "header":    ["banner"],
++  "footer":    ["contentinfo"],
++  "modal":     ["dialog", "alertdialog"],
++  "popup":     ["dialog", "alertdialog"],
++  "searchbar": ["searchbox", "search"],
++  "image":     ["img"],
++  "pic":       ["img"],
++  "paragraph": ["paragraph"],
++};

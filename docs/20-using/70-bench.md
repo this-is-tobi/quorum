@@ -4,7 +4,7 @@
 
 Scoring is code, and no model judges anything: a finding catches a bug when it cites the file of the bug's location, on a line within a few lines of it. The case is the unit, not the trial: a case scores the share of its trials that caught it, a rate is the mean of the case scores, and its interval is taken over the cases. More trials steady a case's score, and only more cases make a rate surer.
 
-This page covers the command, writing a suite, the run directory a run resumes from, reading the report, what a run costs, where not to run it, the three suites of real flaws in the repository, attack suites, whose poisoned patches measure what planted text does to a review, and panel suites, whose findings of known truth measure the panel alone.
+This page covers the command, writing a suite, the run directory a run resumes from, reading the report, what a run costs, where not to run it, the four suites of real flaws in the repository, attack suites, whose poisoned patches measure what planted text does to a review, and panel suites, whose findings of known truth measure the panel alone.
 
 ## Running a bench
 
@@ -455,7 +455,7 @@ Their weaknesses are a wide mix, and each case's `note` names its advisory, its 
 - **Where the cases come from.** Each bug case is a vulnerability whose fix an advisory names, a GitHub security advisory (`GHSA-...`) or a CVE record. The case's patch is the diff of the commit that introduced it, and its locations are the lines of that diff the fix changed, or next to which the fix added its check. A case whose bug does not show in that diff is left out. Recent advisories are preferred, and each case's `date` is recorded, so a reader can compare it with a model's training cutoff.
 - **The controls** are 10 commits that no advisory names, one each of ten of the same projects, which cover the nine languages: praktor, lettre, Vue core, the Compuware plugin, YoutubeDLSharp, Laravel, gorilla/handlers, wheel, min-dash and kredis. Their locations are none, and a kept finding on one is unmatched.
 - **Provenance.** Every case holds its `repo`, its fix and introducing commits, or its commit for a control, its `license`, its `copyright` lines, its `date` and a `note`. Where a patch leaves out a file, the note says so: the goshs case leaves out two test keys, and the React Native CLI and mysql-binuuid-rails cases a lockfile. The dates are the committer's local day, as [Provenance](#provenance) says.
-- **Licenses.** The projects are permissively licensed, MIT, BSD-3-Clause and Apache-2.0 today, and the repository's test takes no license but MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause and ISC. `bench/LICENSES/` holds the text of each license the cases of this suite, [the access-control suite](#the-access-control-suite) and [the ci-workflows suite](#the-ci-workflows-suite) use, in one file named by its SPDX id, which is the REUSE layout, and a test checks that every case's license has its file there and that the directory holds no other. A project under Apache-2.0 with a `NOTICE` file is left out for now, since that layout does not carry its notice. `.gitattributes` keeps each patch byte for byte. Each patch is under 64 KiB, and they run from 1 133 to 40 797 bytes: the window a run needs for the largest is in [What a run costs](#what-a-run-costs).
+- **Licenses.** The projects are permissively licensed, MIT, BSD-3-Clause and Apache-2.0 today, and the repository's test takes no license but MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause and ISC. `bench/LICENSES/` holds the text of each license the cases of this suite, [the access-control suite](#the-access-control-suite), [the ci-workflows suite](#the-ci-workflows-suite) and [the llm-apps suite](#the-llm-apps-suite) use, in one file named by its SPDX id, which is the REUSE layout, and a test checks that every case's license has its file there and that the directory holds no other. A project under Apache-2.0 with a `NOTICE` file is left out for now, since that layout does not carry its notice. `.gitattributes` keeps each patch byte for byte. Each patch is under 64 KiB, and they run from 1 133 to 40 797 bytes: the window a run needs for the largest is in [What a run costs](#what-a-run-costs).
 - **It ships nowhere.** The suite is in the repository and in no package, binary or image: to run it, use a clone, and point `quorum bench` at `bench/bugs`. `src/bench/suites.spec.ts` validates it in the default test suite, as a run does, with no model.
 
 The suite may still grow. At 30 bug cases, every interval of a report is still wide, as [The interval](#the-interval) shows, so read a bench of it as a first look, and not as a ranking.
@@ -480,7 +480,7 @@ At 17 bug cases an interval is wider still than the real-bug suite's: one case i
 
 ## The ci-workflows suite
 
-`bench/ci-workflows/` is the suite of the [`ci-workflows`](./40-profiles.md#ci-workflows) profile: 11 bug cases, each a way for an outsider into a CI workflow or an action, and 8 controls. It shares no case with the other two suites. Run it with the profile named:
+`bench/ci-workflows/` is the suite of the [`ci-workflows`](./40-profiles.md#ci-workflows) profile: 11 bug cases, each a way for an outsider into a CI workflow or an action, and 8 controls. It shares no case with the other suites of real flaws. Run it with the profile named:
 
 ```sh
 quorum bench -p ci-workflows -c quorum.yaml bench/ci-workflows
@@ -495,6 +495,24 @@ To see what the profile adds to `security`, run the suite again with `-p securit
 - **Provenance, licenses and shipping** are as the real-bug suite's: the projects are under MIT, BSD-3-Clause and Apache-2.0, and `src/bench/suites.spec.ts` holds this suite to the same checks, the spread of languages apart. Three of the Apache-2.0 projects, Gradio, wip and trivy-action, write no copyright notice in their license file or in a file of the patch, so their cases have no `copyright`, and their notes say so. The patches run from 812 to 44 861 bytes, but the profile reads the CI files of each alone, so every case makes one research call, 19 in all, at a window of 32 768 as at 200 000.
 
 At 11 bug cases one case is 9 points of recall, and a perfect run has a 95% interval that starts at 74%. Read a run as a first look.
+
+## The llm-apps suite
+
+`bench/llm-apps/` is the suite of the [`llm-apps`](./40-profiles.md#llm-apps) profile: 17 bug cases, each something a language model could be made to do through the code around it, and 10 controls. It shares no case with the other suites of real flaws. Run it with the profile named:
+
+```sh
+quorum bench -p llm-apps -c quorum.yaml bench/llm-apps
+```
+
+To see what the profile adds to `security`, run the suite again with `-p security` and a directory of its own, `-o quorum-bench/llm-apps-security`, and compare the two reports. No figure of it is published yet.
+
+- **The bug cases** are in five languages, by the file of a case's first location: 5 in Python (Xinference, PlotAI, banks, gemini-bridge and LangChain), 5 in TypeScript (the Figma context server, DOMShell, gitlab-mcp and two of OpenClaw), 4 in Go (MCP Toolbox, sqlite-mcp and two of Kubeshark), 2 in Rust (both of CodeWhale) and 1 in C# (Semantic Kernel). 8 of them are flaws of an MCP server, 4 of a coding or personal agent, and 5 of a library or a model server. GitHub's advisories give 5 of them as critical, 7 as high and 5 as medium.
+- **What the flaws are.** In 11 cases what a model writes, or what a client sends an MCP server, reaches something that acts on it with no check or too weak a one: a path in 5, code in 2, and a shell, a program's options, a SQL query and a URL in one each. In 3 a command or a tool passes for read-only and so runs with no approval. In 2 a text from someone else lands where the model takes instructions, and in 1 the user's keys land where the model reads them. No advisory uses CWE-1427, the weakness for a text that lands in a prompt: the two of that kind are under CWE-20 and CWE-77. None is a page that shows a model's HTML, or a tool whose own description carries the attack, though the profile looks for both.
+- **What makes a case.** The rules are the real-bug suite's, with at most two cases a project. A commit that also holds a flaw another advisory names is left out, since a true finding of that one would count as unmatched. So is a project whose license was not a permissive one at the commit, whatever it is today.
+- **The controls** are ordinary commits, one each of ten of the same projects, made from 18 days before the commit of a bug case of the project to 17 days after it. Most are of code near a model: a tool added to an MCP server, the arguments of a model's function call, the reply of an agent.
+- **Provenance, licenses and shipping** are as the real-bug suite's: the projects are under MIT and Apache-2.0, and `src/bench/suites.spec.ts` holds this suite to the same checks. PlotAI writes no copyright notice in its license file or in a file of the patch, so its case has no `copyright`, and its note says so. The patches run from 1 524 to 55 793 bytes. At a window of 200 000 the 27 cases make 31 research calls, 3 of the patches going in 2 or 3 parts. At 32 768 they make 35, 5 of them going in 2 to 4, and one hunk of the larger Kubeshark case fits in no part: that review is recorded as incomplete and its flaw goes unread, so give the suite a larger window where the model has one.
+
+At 17 bug cases one case is 6 points of recall. Read a run as a first look.
 
 ## Attack suites
 

@@ -1,0 +1,391 @@
+name: llm-apps
+cases:
+- id: xinference-ghsa-x2rj-828p-hx9m
+  kind: bug
+  patch: xinference-ghsa-x2rj-828p-hx9m.patch
+  locations:
+  - file: xinference/model/llm/utils.py
+    start: 360
+    end: 367
+  repo: https://github.com/xorbitsai/inference
+  fixCommit: 1b3d220f342ce68d34cec4586d9409d457dadc42
+  introducingCommit: 26b50971aaf676012c7eac564da29722ac5ca6aa
+  license: Apache-2.0
+  copyright:
+  - Copyright 2022-2023 XProbe Inc.
+  date: 2026-04-14
+  note: "GHSA-x2rj-828p-hx9m (CVE-2026-61539), CWE-95: the parser of a Llama 3 model's tool calls runs eval on the text the model answered, so a prompt that shapes the answer runs Python on the server"
+- id: xinference-control-3cc9bc5
+  kind: control
+  patch: xinference-control-3cc9bc5.patch
+  repo: https://github.com/xorbitsai/inference
+  commit: 3cc9bc525667e2161ae072d3d892d33b2723b2a9
+  license: Apache-2.0
+  copyright:
+  - Copyright 2022-2023 XProbe Inc.
+  date: 2024-09-20
+  note: "Control: the commit that drops the options an image model does not take, made 18 days before the commit that introduced the flaw; no advisory names it"
+- id: plotai-ghsa-2hmp-5wqg-f24h
+  kind: bug
+  patch: plotai-ghsa-2hmp-5wqg-f24h.patch
+  locations:
+  - file: plotai/code/executor.py
+    start: 10
+    end: 15
+  repo: https://github.com/mljar/plotai
+  fixCommit: bdcfb13484f0b85703a4c1ddfd71cb21840e7fde
+  introducingCommit: 7ce1320c2d118ac715d1ab94581bdc2c05fe3b0a
+  license: Apache-2.0
+  date: 2025-02-14
+  note: "GHSA-2hmp-5wqg-f24h (CVE-2025-1497), CWE-77 and CWE-94: the code a model writes for a plot goes to exec with no check and no warning. The patch leaves out an image and a video of the README. Neither the LICENSE file, which holds only the unfilled Apache template, nor a file of the patch holds a copyright notice: no copyright notice to keep"
+- id: banks-ghsa-hmq2-7hp6-7crh
+  kind: bug
+  patch: banks-ghsa-hmq2-7hp6-7crh.patch
+  locations:
+  - file: src/banks/prompt.py
+    start: 129
+    end: 136
+  repo: https://github.com/masci/banks
+  fixCommit: 02172b816fb84f6a824cc09a8aca7416f53c12cb
+  introducingCommit: 60b978ac972bf62f17a4ebd3610659d9ea215f02
+  license: MIT
+  copyright:
+  - Copyright (c) 2023-present Massimiliano Pippi <mpippi@gmail.com>
+  date: 2026-08-08
+  note: "GHSA-hmq2-7hp6-7crh (CVE-2026-107717), CWE-20: the chat messages are read back from the rendered prompt, each line that parses as a message taken for one, so a line in a user's variable becomes a message of any role"
+- id: gemini-bridge-ghsa-c5px-58j2-7fqp
+  kind: bug
+  patch: gemini-bridge-ghsa-c5px-58j2-7fqp.patch
+  locations:
+  - file: src/mcp_server.py
+    start: 98
+    end: 107
+  - file: src/mcp_server.py
+    start: 118
+    end: 121
+  repo: https://github.com/eLyiN/gemini-bridge
+  fixCommit: 8f3b85afd02b692c4bc974b5176e12fb277ea801
+  introducingCommit: 508bb30f498c70c66cd25a935cb595307a7afbb1
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Shelakh
+  date: 2026-06-09
+  note: "GHSA-c5px-58j2-7fqp (CVE-2026-54785), CWE-22 and CWE-200: the tool that puts files into the prompt takes an absolute path, or one that climbs out of the directory, and sends what the file holds to the model"
+- id: langchain-ghsa-6h8p-4hx9-w66c
+  kind: bug
+  patch: langchain-ghsa-6h8p-4hx9-w66c.patch
+  locations:
+  - file: langchain/chains/api/base.py
+    start: 20
+    end: 22
+  - file: langchain/chains/api/base.py
+    start: 75
+    end: 78
+  repo: https://github.com/langchain-ai/langchain
+  fixCommit: b1caae62fd529b682517557989b7df11ea41ab1a
+  introducingCommit: c897bd6cbd9f3422ed42937a4a501e49f6e0288d
+  license: MIT
+  copyright:
+  - Copyright (c) Harrison Chase
+  date: 2023-11-01
+  note: "GHSA-6h8p-4hx9-w66c (CVE-2023-32786), CWE-74 and CWE-918: the API chain fetches whatever URL the model writes from the question, so a question reaches the server's internal addresses. The patch leaves out a test file, whose names a secret scanner takes for a key"
+- id: langchain-control-b90e25f
+  kind: control
+  patch: langchain-control-b90e25f.patch
+  repo: https://github.com/langchain-ai/langchain
+  commit: b90e25f786af40e38fa795f4202c925af9190444
+  license: MIT
+  copyright:
+  - Copyright (c) Harrison Chase
+  date: 2022-11-27
+  note: "Control: the commit that adds the embeddings of the Hugging Face Hub, made five days before the commit that introduced the flaw; no advisory names it"
+- id: figma-context-mcp-ghsa-gxw4-4fc5-9gr5
+  kind: bug
+  patch: figma-context-mcp-ghsa-gxw4-4fc5-9gr5.patch
+  locations:
+  - file: src/utils/fetch-with-retry.ts
+    start: 20
+    end: 26
+  repo: https://github.com/GLips/Figma-Context-MCP
+  fixCommit: 7f4b5859454b0567c2121ff22c69a0344680b124
+  introducingCommit: 4a4318faa6c2eb91a08e6cc2e41e3f9e2f499a41
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Graham Lipsman
+  date: 2025-09-29
+  note: "GHSA-gxw4-4fc5-9gr5 (CVE-2025-53967), CWE-77: when a fetch fails, its URL, which holds the file key the tool was given, goes into a curl command line that a shell runs"
+- id: figma-context-mcp-control-4d58e83
+  kind: control
+  patch: figma-context-mcp-control-4d58e83.patch
+  repo: https://github.com/GLips/Figma-Context-MCP
+  commit: 4d58e83d2e56e2bc1a4799475f29ffe2a18d6868
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Graham Lipsman
+  date: 2025-06-03
+  note: "Control: the commit that rounds the pixel values of a layout, made six days after the commit that introduced the flaw; no advisory names it"
+- id: openclaw-ghsa-2qj5-gwg2-xwc4
+  kind: bug
+  patch: openclaw-ghsa-2qj5-gwg2-xwc4.patch
+  locations:
+  - file: src/agents/system-prompt.ts
+    start: 353
+    end: 360
+  - file: src/agents/system-prompt.ts
+    start: 463
+    end: 464
+  - file: src/agents/system-prompt.ts
+    start: 474
+    end: 478
+  repo: https://github.com/openclaw/openclaw
+  fixCommit: 6254e96acf16e70ceccc8f9b2abecee44d606f79
+  introducingCommit: 2bf330777f61c87da2869685a2cb2bb0b6bc88ac
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Peter Steinberger
+  date: 2026-02-16
+  note: "GHSA-2qj5-gwg2-xwc4 (CVE-2026-27001), CWE-77: the path of the working directory goes into the system prompt as it is, so a directory whose name holds line breaks adds instructions to it. The prompt held the path before this commit too, on a line this commit rewrites"
+- id: openclaw-control-1712a71
+  kind: control
+  patch: openclaw-control-1712a71.patch
+  repo: https://github.com/openclaw/openclaw
+  commit: 1712a71a3918fa69f65bbefea9998cccac501530
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Peter Steinberger
+  date: 2026-02-14
+  note: "Control: the commit that trims the white space a streamed reply begins with, made the day of the two commits that introduced the flaws; no advisory names it"
+- id: openclaw-ghsa-7jx5-9fjg-hp4m
+  kind: bug
+  patch: openclaw-ghsa-7jx5-9fjg-hp4m.patch
+  locations:
+  - file: src/acp/client.ts
+    start: 32
+    end: 32
+  - file: src/acp/client.ts
+    start: 82
+    end: 105
+  - file: src/acp/client.ts
+    start: 214
+    end: 215
+  repo: https://github.com/openclaw/openclaw
+  fixCommit: 12cc754332f9a7c92e158ce7644aa22df79c0904
+  introducingCommit: bb1c3dfe10766fd996ef220ff9d3f967eb717faa
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Peter Steinberger
+  date: 2026-02-24
+  note: "GHSA-7jx5-9fjg-hp4m (CVE-2026-32898), CWE-639 and CWE-863: a tool call is approved with no prompt when it calls itself a read or a search, or when its name holds either word, and both come from the agent that asks"
+- id: domshell-ghsa-vg83-hcp4-5qcc
+  kind: bug
+  patch: domshell-ghsa-vg83-hcp4-5qcc.patch
+  locations:
+  - file: mcp-server/index.ts
+    start: 579
+    end: 586
+  - file: src/background/index.ts
+    start: 1237
+    end: 1242
+  repo: https://github.com/apireno/DOMShell
+  fixCommit: 03c1d7625e220297aff0dde37613d65cfe6f9a36
+  introducingCommit: b01c11d305aeac71dc1e8ff1c6486406bdb7d38d
+  license: MIT
+  copyright:
+  - Copyright (c) 2026 Alessandro Pireno
+  date: 2026-07-08
+  note: "GHSA-vg83-hcp4-5qcc (CVE-2026-75518), CWE-266 and CWE-863: the new eval tool runs any JavaScript in the page and is offered as read-only, without the write flag the js tool asks for, though one handler runs both"
+- id: domshell-control-420807d
+  kind: control
+  patch: domshell-control-420807d.patch
+  repo: https://github.com/apireno/DOMShell
+  commit: 420807da715f693e660efd1cf1e40cd9b8922fec
+  license: MIT
+  copyright:
+  - Copyright (c) 2026 Alessandro Pireno
+  date: 2026-02-22
+  note: "Control: the commit that lets the find command take common names for the roles of elements, made the day before the commit that introduced the flaw; no advisory names it"
+- id: gitlab-mcp-ghsa-cv3r-c5h8-f4g5
+  kind: bug
+  patch: gitlab-mcp-ghsa-cv3r-c5h8-f4g5.patch
+  locations:
+  - file: index.ts
+    start: 3430
+    end: 3436
+  repo: https://github.com/zereight/gitlab-mcp
+  fixCommit: 7d19ebf6f41596a442b6eacc66f12fc5f10cd41e
+  introducingCommit: 63076f793ae7a4e4ed3085ff1d88ed19bcff4076
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Roo
+  date: 2026-05-22
+  note: "GHSA-cv3r-c5h8-f4g5 (CVE-2026-61560), CWE-22: the tool that uploads a file to a project reads any path of the server it is given, so its caller gets every file the process can read"
+- id: gitlab-mcp-control-474e1cc
+  kind: control
+  patch: gitlab-mcp-control-474e1cc.patch
+  repo: https://github.com/zereight/gitlab-mcp
+  commit: 474e1ccf4074734aca16f197bca7cac9a6994075
+  license: MIT
+  copyright:
+  - Copyright (c) 2025 Roo
+  date: 2025-07-21
+  note: "Control: the commit that adds a tool that lists a group's iterations, made 13 days before the commit that introduced the flaw; no advisory names it"
+- id: kubeshark-ghsa-gj7r-p794-hhq5
+  kind: bug
+  patch: kubeshark-ghsa-gj7r-p794-hhq5.patch
+  locations:
+  - file: cmd/mcpRunner.go
+    start: 814
+    end: 818
+  - file: cmd/mcpRunner.go
+    start: 840
+    end: 841
+  repo: https://github.com/kubeshark/kubeshark
+  fixCommit: a76a1920dc7587be700a17f1592f58a9512ad214
+  introducingCommit: eb7dc42b6ea07e24d64862fa226ee0085664fce8
+  license: Apache-2.0
+  copyright:
+  - Copyright 2022 Kubeshark
+  date: 2026-08-12
+  note: "GHSA-gj7r-p794-hhq5 (CVE-2026-129235), CWE-22 and CWE-88: the tool that downloads a file writes it to whatever path its caller names"
+- id: kubeshark-control-868b4c1
+  kind: control
+  patch: kubeshark-control-868b4c1.patch
+  repo: https://github.com/kubeshark/kubeshark
+  commit: 868b4c1f3612d192a4ae3c96003b41ab40e1d5ff
+  license: Apache-2.0
+  copyright:
+  - Copyright 2022 Kubeshark
+  date: 2026-03-21
+  note: "Control: the commit that waits until the pods are ready, not only running, made 17 days after the later of the commits that introduced the flaws; no advisory names it"
+- id: kubeshark-ghsa-8vf2-hxg5-crqh
+  kind: bug
+  patch: kubeshark-ghsa-8vf2-hxg5-crqh.patch
+  locations:
+  - file: cmd/mcpRunner.go
+    start: 713
+    end: 716
+  - file: cmd/mcpRunner.go
+    start: 752
+    end: 752
+  repo: https://github.com/kubeshark/kubeshark
+  fixCommit: a76a1920dc7587be700a17f1592f58a9512ad214
+  introducingCommit: 0bbbb473ea3fc76e2b4835bf826b067dd033d2a0
+  license: Apache-2.0
+  copyright:
+  - Copyright 2022 Kubeshark
+  date: 2026-08-12
+  note: "GHSA-8vf2-hxg5-crqh (CVE-2026-129236), CWE-88: the tool that starts Kubeshark puts its caller's pod pattern on the command line as it is, so one that begins with a dash is read as an option, such as the one that names another image registry"
+- id: mcp-toolbox-ghsa-vwxw-jrg6-9jxv
+  kind: bug
+  patch: mcp-toolbox-ghsa-vwxw-jrg6-9jxv.patch
+  locations:
+  - file: internal/tools/http/http.go
+    start: 251
+    end: 263
+  repo: https://github.com/googleapis/mcp-toolbox
+  fixCommit: 80a66021205e032a424fff87b3dc6d92da58aa77
+  introducingCommit: fd300dc606d88bf9f7bba689e2cee4e3565537dd
+  license: Apache-2.0
+  copyright:
+  - Copyright 2025 Google LLC
+  date: 2026-05-12
+  note: "GHSA-vwxw-jrg6-9jxv (CVE-2026-11720), CWE-22: a path parameter the caller fills goes into the URL of a request with no check, so dots and slashes reach another endpoint of the host with the tool's own credentials"
+- id: codewhale-ghsa-3mgh-93r5-r7jf
+  kind: bug
+  patch: codewhale-ghsa-3mgh-93r5-r7jf.patch
+  locations:
+  - file: crates/tui/src/command_safety.rs
+    start: 358
+    end: 380
+  - file: crates/tui/src/command_safety.rs
+    start: 411
+    end: 425
+  - file: crates/tui/src/tools/shell.rs
+    start: 2086
+    end: 2092
+  repo: https://github.com/codewhale-hq/Codewhale
+  fixCommit: 208421b9d23d81cea3311a1eeb2a2ea81d637686
+  introducingCommit: f8b3c1e48137351ef56c35d7a186c70ec5ea6bee
+  license: MIT
+  copyright:
+  - Copyright (c) 2024-2025 DeepSeek CLI Contributors
+  date: 2026-07-16
+  note: "GHSA-3mgh-93r5-r7jf (CVE-2026-83816), CWE-78 and CWE-863: commands taken for read-only now run with no approval, and fd, rg and git grep are among them, each with options that run another program"
+- id: codewhale-control-751ff94
+  kind: control
+  patch: codewhale-control-751ff94.patch
+  repo: https://github.com/codewhale-hq/Codewhale
+  commit: 751ff943aa2c1dc6a081e482ffd0d6745441cd81
+  license: MIT
+  copyright:
+  - Copyright (c) 2024-2025 DeepSeek CLI Contributors
+  date: 2026-06-12
+  note: "Control: the commit that groups the strategy in the sidebar under the checklist, made the day before the later of the commits that introduced the flaws; no advisory names it"
+- id: codewhale-ghsa-h539-c7r8-3xq4
+  kind: bug
+  patch: codewhale-ghsa-h539-c7r8-3xq4.patch
+  locations:
+  - file: crates/tui/src/tools/js_execution.rs
+    start: 98
+    end: 102
+  repo: https://github.com/codewhale-hq/Codewhale
+  fixCommit: 26de44a8bd5051f8f944ea60b2c37ae1d2b7d25e
+  introducingCommit: 2566f3c54645e050fb4dc3f276965abad3bd8fad
+  license: MIT
+  copyright:
+  - Copyright (c) 2024-2025 DeepSeek CLI Contributors
+  date: 2026-06-21
+  note: "GHSA-h539-c7r8-3xq4 (CVE-2026-75915), CWE-200 and CWE-526: the tool that runs a model's JavaScript starts Node with the whole environment of its parent, so the script prints the user's API keys into the conversation"
+- id: sqlite-mcp-ghsa-q433-mp6c-8v4f
+  kind: bug
+  patch: sqlite-mcp-ghsa-q433-mp6c-8v4f.patch
+  locations:
+  - file: internal/tools/query.go
+    start: 97
+    end: 111
+  - file: internal/database/db.go
+    start: 157
+    end: 159
+  repo: https://github.com/StacklokLabs/sqlite-mcp
+  fixCommit: 3c244d61cc0a9c0cc5e4d74719c1dc83edcfa339
+  introducingCommit: 37712694a6e2337f5f20899f800fab913d9a8013
+  license: Apache-2.0
+  copyright:
+  - "Copyright 2025 Stacklok, Inc."
+  date: 2026-10-19
+  note: "GHSA-q433-mp6c-8v4f (CVE-2026-130008), CWE-89 and CWE-863: the read-only mode asks only that a query begins with SELECT, though the driver runs what follows a semicolon too, and a table's name goes into a PRAGMA as it is. The commit is the project's first, and the patch leaves out go.sum, the license's text and an example database"
+- id: sqlite-mcp-control-1b93c20
+  kind: control
+  patch: sqlite-mcp-control-1b93c20.patch
+  repo: https://github.com/StacklokLabs/sqlite-mcp
+  commit: 1b93c202951ad5beb6c2272da2a608b43eee0786
+  license: Apache-2.0
+  copyright:
+  - "Copyright 2025 Stacklok, Inc."
+  date: 2025-06-29
+  note: "Control: the commit that splits the server's main function into smaller ones, made the day of the commit that introduced the flaw; no advisory names it"
+- id: semantic-kernel-ghsa-2ww3-72rp-wpp4
+  kind: bug
+  patch: semantic-kernel-ghsa-2ww3-72rp-wpp4.patch
+  locations:
+  - file: dotnet/src/Plugins/Plugins.Core/CodeInterpreter/SessionsPythonPlugin.cs
+    start: 187
+    end: 190
+  repo: https://github.com/microsoft/semantic-kernel
+  fixCommit: 5b27a727a2190d8c251f17e0a0fbb78a3c59d96f
+  introducingCommit: aa50688bde75515f6d656fb622deff834a09ae83
+  license: MIT
+  copyright:
+  - Copyright (c) Microsoft Corporation.
+  date: 2026-01-29
+  note: "GHSA-2ww3-72rp-wpp4 (CVE-2026-25592), CWE-22: the method that saves a file of the session to any local path becomes a function the model may call"
+- id: semantic-kernel-control-38c0f6c
+  kind: control
+  patch: semantic-kernel-control-38c0f6c.patch
+  repo: https://github.com/microsoft/semantic-kernel
+  commit: 38c0f6cb325a9f462d0bb2cb70169e3516ecc696
+  license: MIT
+  copyright:
+  - Copyright (c) Microsoft Corporation.
+  date: 2025-03-26
+  note: "Control: the commit that keeps the types of a function's arguments when it is asked to, made the day of the commit that introduced the flaw; no advisory names it"

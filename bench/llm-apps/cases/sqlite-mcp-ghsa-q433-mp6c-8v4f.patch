@@ -1,0 +1,2039 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+new file mode 100644
+index 0000000..c3aea16
+--- /dev/null
++++ b/.github/workflows/build.yml
+@@ -0,0 +1,43 @@
++name: Build artifacts
++
++on:
++  workflow_call:
++
++permissions:
++  contents: read
++
++jobs:
++  build:
++    name: Build and Test
++    runs-on: ubuntu-latest
++    steps:
++      - name: Checkout code
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
++
++      - name: Set up Go
++        uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5
++        with:
++          go-version-file: 'go.mod'
++          cache: true
++
++      - name: Install Task
++        uses: arduino/setup-task@v2
++        with:
++          version: '3.x'
++          repo-token: ${{ secrets.GITHUB_TOKEN }}
++
++      - name: Install dependencies
++        run: task install
++
++      - name: Build
++        run: task build
++
++      - name: Test
++        run: task test
++
++      - name: Upload build artifacts
++        uses: actions/upload-artifact@v4
++        with:
++          name: sqlite-mcp
++          path: build/sqlite-mcp
++          retention-days: 7
+\ No newline at end of file
+diff --git a/.github/workflows/lint.yml b/.github/workflows/lint.yml
+new file mode 100644
+index 0000000..bb172d1
+--- /dev/null
++++ b/.github/workflows/lint.yml
+@@ -0,0 +1,25 @@
++name: Linting
++
++on:
++  workflow_call:
++
++permissions:
++  contents: read
++
++jobs:
++  lint:
++    name: Lint
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
++
++      - name: Set up Go
++        uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5
++        with:
++          go-version-file: 'go.mod'
++          cache: true
++
++      - name: Run golangci-lint
++        uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8.0.0
++        with:
++          args: --timeout=5m
+\ No newline at end of file
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+new file mode 100644
+index 0000000..2651403
+--- /dev/null
++++ b/.github/workflows/main.yml
+@@ -0,0 +1,21 @@
++# These workflows run on every push to the main branch
++name: Main Branch Checks
++permissions:
++  contents: read
++
++on:
++  workflow_dispatch:
++  push:
++    branches: [ main ]
++
++jobs:
++  linting:
++    name: Linting
++    uses: ./.github/workflows/lint.yml
++  tests:
++    name: Tests
++    uses: ./.github/workflows/test.yml
++  build:
++    name: Build
++    uses: ./.github/workflows/build.yml
++    needs: [linting, tests]
+\ No newline at end of file
+diff --git a/.github/workflows/pr.yml b/.github/workflows/pr.yml
+new file mode 100644
+index 0000000..cddb0ef
+--- /dev/null
++++ b/.github/workflows/pr.yml
+@@ -0,0 +1,16 @@
++# These set of workflows run on every pull request
++name: PR Checks
++permissions:
++  contents: read
++
++on:
++  workflow_dispatch:
++  pull_request:
++
++jobs:
++  linting:
++    name: Linting
++    uses: ./.github/workflows/lint.yml
++  tests:
++    name: Tests
++    uses: ./.github/workflows/test.yml
+\ No newline at end of file
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+new file mode 100644
+index 0000000..43c546b
+--- /dev/null
++++ b/.github/workflows/test.yml
+@@ -0,0 +1,29 @@
++name: Tests
++
++on:
++  workflow_call:
++
++permissions:
++  contents: read
++
++jobs:
++  test:
++    name: Test
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
++
++      - name: Set up Go
++        uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5
++        with:
++          go-version-file: 'go.mod'
++          cache: true
++
++      - name: Install Task
++        uses: arduino/setup-task@v2
++        with:
++          version: '3.x'
++          repo-token: ${{ secrets.GITHUB_TOKEN }}
++
++      - name: Test
++        run: task test
+\ No newline at end of file
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..567609b
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1 @@
++build/
+diff --git a/.golangci.yml b/.golangci.yml
+new file mode 100644
+index 0000000..e04696d
+--- /dev/null
++++ b/.golangci.yml
+@@ -0,0 +1,106 @@
++version: "2"
++run:
++  issues-exit-code: 1
++output:
++  formats:
++    text:
++      path: stdout
++      print-linter-name: true
++      print-issued-lines: true
++linters:
++  default: none
++  enable:
++    - depguard
++    - exhaustive
++    - goconst
++    - gocyclo
++    - gosec
++    - govet
++    - ineffassign
++    - lll
++    - paralleltest
++    - promlinter
++    - revive
++    - staticcheck
++    - thelper
++    - tparallel
++    - unparam
++    - unused
++  settings:
++    depguard:
++      rules:
++        prevent_unmaintained_packages:
++          list-mode: lax
++          files:
++            - $all
++            - '!$test'
++          deny:
++            - pkg: io/ioutil
++              desc: this is deprecated
++    gocyclo:
++      min-complexity: 15
++    gosec:
++      excludes:
++        - G601
++    lll:
++      line-length: 130
++    revive:
++      severity: warning
++      rules:
++        - name: blank-imports
++          severity: warning
++        - name: context-as-argument
++        - name: context-keys-type
++        - name: duplicated-imports
++        - name: error-naming
++        - name: error-return
++        - name: exported
++          severity: error
++        - name: if-return
++        - name: identical-branches
++        - name: indent-error-flow
++        - name: import-shadowing
++        - name: package-comments
++        - name: redefines-builtin-id
++        - name: struct-tag
++        - name: unconditional-recursion
++        - name: unnecessary-stmt
++        - name: unreachable-code
++        - name: unused-parameter
++        - name: unused-receiver
++        - name: unhandled-error
++          disabled: true
++  exclusions:
++    generated: lax
++    rules:
++      - linters:
++          - lll
++          - gocyclo
++          - errcheck
++          - dupl
++          - gosec
++          - paralleltest
++        path: (.+)_test\.go
++      - linters:
++          - lll
++        path: .golangci.yml
++    paths:
++      - third_party$
++      - builtin$
++      - examples$
++formatters:
++  enable:
++    - gci
++    - gofmt
++  settings:
++    gci:
++      sections:
++        - standard
++        - default
++        - prefix(github.com/StacklokLabs/sqlite-mcp)
++  exclusions:
++    generated: lax
++    paths:
++      - third_party$
++      - builtin$
++      - examples$
+diff --git a/.ko.yaml b/.ko.yaml
+new file mode 100644
+index 0000000..56c77b5
+--- /dev/null
++++ b/.ko.yaml
+@@ -0,0 +1,17 @@
++builds:
++- id: sqlite-mcp
++  dir: .
++  main: ./cmd/server
++  ldflags:
++  - -X main.version={{.Env.VERSION}}
++  labels:
++    org.opencontainers.image.created: "{{.Env.CREATION_TIME}}"
++    org.opencontainers.image.description: "SQLite MCP Server - A Model Context Protocol server for SQLite databases"
++    org.opencontainers.image.licenses: "Apache-2.0"
++    org.opencontainers.image.revision: "{{.Env.GITHUB_SHA}}"
++    org.opencontainers.image.source: "{{.Env.GITHUB_SERVER_URL}}/{{.Env.GITHUB_REPOSITORY}}"
++    org.opencontainers.image.title: "sqlite-mcp"
++    org.opencontainers.image.url: "{{.Env.GITHUB_SERVER_URL}}/{{.Env.GITHUB_REPOSITORY}}"
++    org.opencontainers.image.version: "{{.Env.VERSION}}"
++
++defaultImageName: ghcr.io/stackloklabs/sqlite-mcp
+\ No newline at end of file
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..96d9d22
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,183 @@
++# SQLite MCP Server
++
++A Model Context Protocol (MCP) server that provides tools and resources for querying SQLite databases. This server enables LLMs to interact with SQLite databases through a standardized protocol.
++
++## Features
++
++- **Database Query Tools**: Execute SELECT queries and data modification statements
++- **Schema Resources**: Access database schema information and table structures
++- **SSE Transport**: Server-Sent Events transport for real-time communication
++- **Read-Only Mode**: Optional read-only mode for safe database access
++- **Comprehensive Testing**: Full test coverage with testify
++- **Linting**: Code quality ensured with golangci-lint
++
++## Tools
++
++The server provides the following MCP tools:
++
++- `execute_query`: Execute SELECT queries against the SQLite database
++- `execute_statement`: Execute INSERT, UPDATE, or DELETE statements (only in read-write mode)
++- `list_tables`: List all tables in the database
++- `describe_table`: Get schema information for a specific table
++
++## Resources
++
++The server provides the following MCP resources:
++
++- `schema://tables`: List of all tables in the database
++- `schema://table/{name}`: Schema information for a specific table
++
++## Installation
++
++```bash
++go build -o sqlite-mcp .
++```
++
++## Usage
++
++### Basic Usage
++
++```bash
++./sqlite-mcp -db ./path/to/database.db
++```
++
++### Command Line Options
++
++```bash
++./sqlite-mcp [options]
++
++Options:
++  -addr string
++        Address to listen on (default ":8080")
++  -db string
++        Path to SQLite database file (default "./database.db")
++  -help
++        Show help message
++  -read-write
++        Whether to allow write operations on the database. When false, the server operates in read-only mode
++```
++
++### Environment Variables
++
++- `MCP_PORT`: Port to listen on (overrides -addr flag port)
++
++### Examples
++
++```bash
++# Start server with custom database and port
++./sqlite-mcp -db ./mydata.db -addr :9000
++
++# Start server in read-write mode
++./sqlite-mcp -db ./mydata.db -read-write
++
++# Use environment variable for port
++MCP_PORT=8080 ./sqlite-mcp -db ./mydata.db
++
++# Read-only mode (default)
++./sqlite-mcp -db ./mydata.db
++```
++
++## Development
++
++### Prerequisites
++
++- Go 1.21 or later
++- SQLite database file
++
++### Building
++
++```bash
++go build -o sqlite-mcp .
++```
++
++### Testing
++
++```bash
++# Run all tests
++go test ./...
++
++# Run tests with verbose output
++go test ./... -v
++
++# Run tests for specific package
++go test ./internal/database -v
++```
++
++### Linting
++
++```bash
++golangci-lint run
++```
++
++## Project Structure
++
++```
++sqlite-mcp/
++├── main.go                    # Entry point and server setup
++├── internal/
++│   ├── database/             # Database connection and operations
++│   │   ├── db.go
++│   │   └── db_test.go
++│   ├── tools/                # MCP tools implementation
++│   │   ├── query.go
++│   │   └── query_test.go
++│   ├── resources/            # MCP resources implementation
++│   │   ├── schema.go
++│   │   └── schema_test.go
++│   └── testutil/             # Common test utilities
++│       └── testdb.go
++├── testdata/                 # Test data files
++├── go.mod
++├── go.sum
++└── README.md
++```
++
++## API Endpoints
++
++When running, the server exposes the following endpoints:
++
++- `GET /mcp/sse`: Server-Sent Events endpoint for MCP communication
++- `POST /mcp/message`: Message endpoint for sending MCP requests
++
++## Security Considerations
++
++- **Read-Only Mode**: By default, the server runs in read-only mode to prevent accidental data modification
++- **Database Validation**: The server validates that the database file exists before starting
++- **Input Validation**: All SQL queries and parameters are validated before execution
++- **Error Handling**: Comprehensive error handling prevents information leakage
++
++## Dependencies
++
++- [mark3labs/mcp-go](https://github.com/mark3labs/mcp-go): MCP protocol implementation
++- [mattn/go-sqlite3](https://github.com/mattn/go-sqlite3): SQLite driver for Go
++- [stretchr/testify](https://github.com/stretchr/testify): Testing toolkit
++
++## License
++
++This project is part of the Stacklok ecosystem.
++
++## Contributing
++
++1. Fork the repository
++2. Create a feature branch
++3. Make your changes
++4. Add tests for new functionality
++5. Run tests and linting
++6. Submit a pull request
++
++## Troubleshooting
++
++### Common Issues
++
++1. **Database file not found**: Ensure the database file exists and the path is correct
++2. **Permission denied**: Check file permissions for the database file
++3. **Port already in use**: Use a different port with `-addr` flag or `MCP_PORT` environment variable
++
++### Debugging
++
++Enable verbose logging by checking the server output. The server logs all important events including:
++
++- Server startup and configuration
++- Database connection status
++- Available tools and resources
++- Error messages and stack traces
+\ No newline at end of file
+diff --git a/Taskfile.yml b/Taskfile.yml
+new file mode 100644
+index 0000000..dd18e36
+--- /dev/null
++++ b/Taskfile.yml
+@@ -0,0 +1,137 @@
++version: '3'
++
++vars:
++  BINARY_NAME: sqlite-mcp
++  BUILD_DIR: build
++  MAIN_PACKAGE: ./cmd/server
++  VERSION:
++    sh: git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0-dev"
++
++tasks:
++  default:
++    desc: Run tests and build the application
++    deps: [test, build]
++
++  build:
++    desc: Build the application
++    cmds:
++      - mkdir -p {{.BUILD_DIR}}
++      - go build -o {{.BUILD_DIR}}/{{.BINARY_NAME}} {{.MAIN_PACKAGE}}
++
++  run:
++    desc: Run the application with example database
++    deps: [build, create-example-db]
++    cmds:
++      - ./{{.BUILD_DIR}}/{{.BINARY_NAME}} -db testdata/example.db
++
++  run-rw:
++    desc: Run the application in read-write mode with example database
++    deps: [build, create-example-db]
++    cmds:
++      - ./{{.BUILD_DIR}}/{{.BINARY_NAME}} -db testdata/example.db -read-write
++
++  lint:
++    desc: Run linting tools
++    cmds:
++      - golangci-lint run ./...
++      - go vet ./...
++
++  lint-fix:
++    desc: Run linting tools, and apply fixes
++    cmds:
++      - golangci-lint run --fix ./...
++
++  test:
++    desc: Run tests
++    cmds:
++      - go test -v ./...
++
++  test-coverage:
++    desc: Run tests with coverage
++    cmds:
++      - go test -v -coverprofile=coverage.out ./...
++      - go tool cover -html=coverage.out -o coverage.html
++
++  clean:
++    desc: Clean the build directory and test artifacts
++    cmds:
++      - rm -rf {{.BUILD_DIR}}
++      - rm -f coverage.out coverage.html
++      - rm -f testdata/example.db
++
++  fmt:
++    desc: Format the code
++    cmds:
++      - go fmt ./...
++      - golangci-lint run --fix
++
++  deps:
++    desc: Update dependencies
++    cmds:
++      - go mod tidy
++
++  install:
++    desc: Install dependencies
++    cmds:
++      - go mod download
++
++  create-example-db:
++    desc: Create example SQLite database for testing
++    cmds:
++      - mkdir -p testdata
++      - |
++        sqlite3 testdata/example.db "
++        CREATE TABLE IF NOT EXISTS users (
++          id INTEGER PRIMARY KEY,
++          name TEXT NOT NULL,
++          email TEXT UNIQUE,
++          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
++        );
++        CREATE TABLE IF NOT EXISTS products (
++          id INTEGER PRIMARY KEY,
++          name TEXT NOT NULL,
++          price REAL NOT NULL,
++          category TEXT,
++          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
++        );
++        INSERT OR IGNORE INTO users (name, email) VALUES 
++          ('Alice Johnson', 'alice@example.com'),
++          ('Bob Smith', 'bob@example.com'),
++          ('Charlie Brown', 'charlie@example.com');
++        INSERT OR IGNORE INTO products (name, price, category) VALUES
++          ('Laptop', 999.99, 'Electronics'),
++          ('Coffee Mug', 12.99, 'Kitchen'),
++          ('Notebook', 5.99, 'Office');
++        "
++
++  ko-build:
++    desc: Build container image with ko
++    env:
++      VERSION: "{{.VERSION}}"
++      KO_DOCKER_REPO: ghcr.io/stackloklabs/sqlite-mcp
++    cmds:
++      - ko build --local --bare --tags={{.VERSION}},latest ./cmd/server
++
++  ko-run:
++    desc: Run container with ko
++    deps: [create-example-db]
++    cmds:
++      - ko run ./cmd/server -- -db /app/testdata/example.db
++
++  ci:
++    desc: Run CI pipeline (lint, test, build)
++    cmds:
++      - task: deps
++      - task: lint
++      - task: test
++      - task: build
++
++  release:
++    desc: Build release binaries for multiple platforms
++    cmds:
++      - mkdir -p {{.BUILD_DIR}}/release
++      - GOOS=linux GOARCH=amd64 go build -o {{.BUILD_DIR}}/release/{{.BINARY_NAME}}-linux-amd64 {{.MAIN_PACKAGE}}
++      - GOOS=linux GOARCH=arm64 go build -o {{.BUILD_DIR}}/release/{{.BINARY_NAME}}-linux-arm64 {{.MAIN_PACKAGE}}
++      - GOOS=darwin GOARCH=amd64 go build -o {{.BUILD_DIR}}/release/{{.BINARY_NAME}}-darwin-amd64 {{.MAIN_PACKAGE}}
++      - GOOS=darwin GOARCH=arm64 go build -o {{.BUILD_DIR}}/release/{{.BINARY_NAME}}-darwin-arm64 {{.MAIN_PACKAGE}}
++      - GOOS=windows GOARCH=amd64 go build -o {{.BUILD_DIR}}/release/{{.BINARY_NAME}}-windows-amd64.exe {{.MAIN_PACKAGE}}
+\ No newline at end of file
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+new file mode 100644
+index 0000000..c82a914
+--- /dev/null
++++ b/cmd/server/main.go
+@@ -0,0 +1,166 @@
++// Package main provides the entry point for the sqlite-mcp server application
++package main
++
++import (
++	"context"
++	"flag"
++	"fmt"
++	"log"
++	"os"
++	"os/signal"
++	"strconv"
++	"syscall"
++
++	"github.com/mark3labs/mcp-go/server"
++
++	"github.com/StacklokLabs/sqlite-mcp/internal/database"
++	"github.com/StacklokLabs/sqlite-mcp/internal/resources"
++	"github.com/StacklokLabs/sqlite-mcp/internal/tools"
++)
++
++const (
++	defaultDB = "./database.db"
++)
++
++func main() {
++	// Parse command line flags
++	dbPath := flag.String("db", defaultDB, "Path to SQLite database file")
++	addr := flag.String("addr", getDefaultAddress(), "Address to listen on")
++	readWrite := flag.Bool("read-write", false,
++		"Whether to allow write operations on the database. When false, the server operates in read-only mode")
++	help := flag.Bool("help", false, "Show help message")
++
++	flag.Parse()
++
++	if *help {
++		fmt.Printf("SQLite MCP Server - A Model Context Protocol server for SQLite databases\n\n")
++		fmt.Printf("Usage: %s [options]\n\n", os.Args[0])
++		fmt.Printf("Options:\n")
++		flag.PrintDefaults()
++		fmt.Printf("\nEnvironment Variables:\n")
++		fmt.Printf("  MCP_PORT    Port to listen on (overrides -addr flag port)\n")
++		fmt.Printf("\nExample:\n")
++		fmt.Printf("  %s -db ./mydata.db -addr :8080\n", os.Args[0])
++		fmt.Printf("  MCP_PORT=9000 %s -db ./mydata.db\n", os.Args[0])
++		return
++	}
++
++	// Create a context that can be cancelled
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	// Set up signal handling
++	sigCh := make(chan os.Signal, 1)
++	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
++	go func() {
++		<-sigCh
++		log.Println("Received shutdown signal")
++		cancel()
++	}()
++
++	// Validate database file exists (skip check for in-memory databases)
++	if *dbPath != ":memory:" {
++		if _, err := os.Stat(*dbPath); os.IsNotExist(err) {
++			log.Fatalf("Database file does not exist: %s", *dbPath)
++		}
++	}
++
++	// Initialize database connection with read-only mode detection
++	db, err := database.New(*dbPath, !*readWrite)
++	if err != nil {
++		log.Fatalf("Failed to connect to database: %v", err)
++	}
++	defer func() {
++		if err := db.Close(); err != nil {
++			log.Printf("Error closing database: %v", err)
++		}
++	}()
++
++	// Create MCP server with capabilities
++	mcpServer := server.NewMCPServer(
++		"sqlite-mcp",
++		"1.0.0",
++		server.WithToolCapabilities(false), // No tool list change notifications
++		server.WithResourceCapabilities(false, false), // No resource subscriptions or change notifications
++		server.WithLogging(),                          // Enable logging
++		server.WithRecovery(),                         // Enable panic recovery
++	)
++
++	// Initialize tools and resources
++	queryTools := tools.New(db)
++	schemaResources := resources.New(db)
++
++	// Register tools based on read-write mode
++	for _, tool := range queryTools.GetTools() {
++		// In read-only mode, skip write operations
++		if !*readWrite && (tool.Name == "execute_statement") {
++			log.Printf("Skipping write tool '%s' in read-only mode", tool.Name)
++			continue
++		}
++		mcpServer.AddTool(tool, queryTools.HandleTool)
++	}
++
++	// Register resources
++	for _, resource := range schemaResources.GetResources() {
++		mcpServer.AddResource(resource, schemaResources.HandleResource)
++	}
++
++	// Register resource templates
++	for _, template := range schemaResources.GetResourceTemplates() {
++		mcpServer.AddResourceTemplate(template, schemaResources.HandleResource)
++	}
++
++	// Create SSE server with defaults (following OSV pattern)
++	sseServer := server.NewSSEServer(mcpServer)
++
++	// Start server in a goroutine
++	errChan := make(chan error, 1)
++	go func() {
++		mode := "read-write"
++		if !*readWrite {
++			mode = "read-only"
++		}
++		log.Printf("Starting SQLite MCP Server on %s (%s mode)", *addr, mode)
++		log.Printf("Database: %s", *dbPath)
++
++		if *readWrite {
++			log.Printf("Available tools: execute_query, execute_statement, list_tables, describe_table")
++		} else {
++			log.Printf("Available tools: execute_query, list_tables, describe_table")
++		}
++		log.Printf("Available resources: schema://tables, schema://table/{name}")
++
++		errChan <- sseServer.Start(*addr)
++	}()
++
++	// Wait for signal or error
++	select {
++	case err := <-errChan:
++		if err != nil {
++			log.Fatalf("Server error: %v", err)
++		}
++	case <-ctx.Done():
++		log.Printf("Shutting down server...")
++	}
++
++	log.Println("Server shutdown complete")
++}
++
++// getDefaultAddress returns the address to listen on based on MCP_PORT environment variable.
++// If the environment variable is not set, returns ":8080".
++// If set, validates that the port is valid and returns ":<port>".
++func getDefaultAddress() string {
++	port := "8080"
++	if envPort := os.Getenv("MCP_PORT"); envPort != "" {
++		if portNum, err := strconv.Atoi(envPort); err == nil {
++			if portNum >= 0 && portNum <= 65535 {
++				port = envPort
++			} else {
++				log.Printf("Invalid MCP_PORT value: %s (must be between 0 and 65535), using default port 8080", envPort)
++			}
++		} else {
++			log.Printf("Invalid MCP_PORT value: %s (must be a valid number), using default port 8080", envPort)
++		}
++	}
++	return ":" + port
++}
+diff --git a/go.mod b/go.mod
+new file mode 100644
+index 0000000..4644f43
+--- /dev/null
++++ b/go.mod
+@@ -0,0 +1,30 @@
++module github.com/StacklokLabs/sqlite-mcp
++
++go 1.24.3
++
++require (
++	github.com/mark3labs/mcp-go v0.32.0
++	github.com/stretchr/testify v1.10.0
++	modernc.org/sqlite v1.34.4
++)
++
++require (
++	github.com/davecgh/go-spew v1.1.1 // indirect
++	github.com/dustin/go-humanize v1.0.1 // indirect
++	github.com/google/uuid v1.6.0 // indirect
++	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
++	github.com/mattn/go-isatty v0.0.20 // indirect
++	github.com/ncruces/go-strftime v0.1.9 // indirect
++	github.com/pmezard/go-difflib v1.0.0 // indirect
++	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
++	github.com/spf13/cast v1.7.1 // indirect
++	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
++	golang.org/x/sys v0.22.0 // indirect
++	gopkg.in/yaml.v3 v3.0.1 // indirect
++	modernc.org/gc/v3 v3.0.0-20240107210532-573471604cb6 // indirect
++	modernc.org/libc v1.55.3 // indirect
++	modernc.org/mathutil v1.6.0 // indirect
++	modernc.org/memory v1.8.0 // indirect
++	modernc.org/strutil v1.2.0 // indirect
++	modernc.org/token v1.1.0 // indirect
++)
+diff --git a/internal/database/db.go b/internal/database/db.go
+new file mode 100644
+index 0000000..abc8150
+--- /dev/null
++++ b/internal/database/db.go
+@@ -0,0 +1,165 @@
++// Package database provides SQLite database connection and query functionality
++package database
++
++import (
++	"database/sql"
++	"fmt"
++	"os"
++
++	_ "modernc.org/sqlite" // Pure Go SQLite driver
++)
++
++const (
++	// InMemoryDB represents the SQLite in-memory database identifier
++	InMemoryDB = ":memory:"
++)
++
++// DB wraps a SQLite database connection with common operations
++type DB struct {
++	conn *sql.DB
++	path string
++}
++
++// New creates a new database connection
++func New(dbPath string, readOnly bool) (*DB, error) {
++	// Check if database file exists (skip check for in-memory databases)
++	if dbPath != InMemoryDB {
++		if _, err := os.Stat(dbPath); os.IsNotExist(err) {
++			return nil, fmt.Errorf("database file does not exist: %s", dbPath)
++		}
++	}
++
++	// Construct the database URI with appropriate parameters
++	var dsn string
++	if dbPath == InMemoryDB {
++		dsn = InMemoryDB
++	} else {
++		// Convert file path to URI format
++		dsn = fmt.Sprintf("file:%s", dbPath)
++
++		// Add query parameters based on mode
++		if readOnly {
++			dsn += "?mode=ro"
++		} else {
++			dsn += "?mode=rwc"
++		}
++
++		// Configure SQLite for container environments with restricted filesystem access
++		dsn += "&_journal_mode=off&_temp_store=memory&_synchronous=off&_cache_size=-64000&_mmap_size=0"
++	}
++
++	fmt.Printf("Connecting to database: %s\n", dsn)
++	conn, err := sql.Open("sqlite", dsn)
++	if err != nil {
++		return nil, fmt.Errorf("failed to open database: %w", err)
++	}
++
++	// Test the connection
++	if err := conn.Ping(); err != nil {
++		if err := conn.Close(); err != nil {
++			return nil, fmt.Errorf("failed to close database connection after ping error: %w", err)
++		}
++		return nil, fmt.Errorf("failed to ping database: %w", err)
++	}
++
++	return &DB{
++		conn: conn,
++		path: dbPath,
++	}, nil
++}
++
++// Close closes the database connection
++func (db *DB) Close() error {
++	if db.conn != nil {
++		return db.conn.Close()
++	}
++	return nil
++}
++
++// Query executes a SELECT query and returns the results
++func (db *DB) Query(query string, args ...interface{}) ([]map[string]interface{}, error) {
++	rows, err := db.conn.Query(query, args...)
++	if err != nil {
++		return nil, fmt.Errorf("query failed: %w", err)
++	}
++	defer rows.Close()
++
++	columns, err := rows.Columns()
++	if err != nil {
++		return nil, fmt.Errorf("failed to get columns: %w", err)
++	}
++
++	var results []map[string]interface{}
++	for rows.Next() {
++		values := make([]interface{}, len(columns))
++		valuePtrs := make([]interface{}, len(columns))
++		for i := range values {
++			valuePtrs[i] = &values[i]
++		}
++
++		if err := rows.Scan(valuePtrs...); err != nil {
++			return nil, fmt.Errorf("failed to scan row: %w", err)
++		}
++
++		row := make(map[string]interface{})
++		for i, col := range columns {
++			val := values[i]
++			if b, ok := val.([]byte); ok {
++				row[col] = string(b)
++			} else {
++				row[col] = val
++			}
++		}
++		results = append(results, row)
++	}
++
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("row iteration error: %w", err)
++	}
++
++	return results, nil
++}
++
++// Execute runs an INSERT, UPDATE, or DELETE statement
++func (db *DB) Execute(statement string, args ...interface{}) (int64, error) {
++	result, err := db.conn.Exec(statement, args...)
++	if err != nil {
++		return 0, fmt.Errorf("execution failed: %w", err)
++	}
++
++	rowsAffected, err := result.RowsAffected()
++	if err != nil {
++		return 0, fmt.Errorf("failed to get rows affected: %w", err)
++	}
++
++	return rowsAffected, nil
++}
++
++// GetTables returns a list of all tables in the database
++func (db *DB) GetTables() ([]string, error) {
++	query := "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
++	rows, err := db.Query(query)
++	if err != nil {
++		return nil, err
++	}
++
++	var tables []string
++	for _, row := range rows {
++		if name, ok := row["name"].(string); ok {
++			tables = append(tables, name)
++		}
++	}
++
++	return tables, nil
++}
++
++// GetTableSchema returns the schema information for a specific table
++func (db *DB) GetTableSchema(tableName string) ([]map[string]interface{}, error) {
++	query := fmt.Sprintf("PRAGMA table_info(%s)", tableName)
++	return db.Query(query)
++}
++
++// Path returns the database file path
++func (db *DB) Path() string {
++	return db.path
++}
+diff --git a/internal/database/db_test.go b/internal/database/db_test.go
+new file mode 100644
+index 0000000..38d0c75
+--- /dev/null
++++ b/internal/database/db_test.go
+@@ -0,0 +1,157 @@
++package database
++
++import (
++	"path/filepath"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++func createTestDB(t *testing.T) string {
++	t.Helper()
++	tmpDir := t.TempDir()
++	dbPath := filepath.Join(tmpDir, "test.db")
++
++	// Create a test database with sample data
++	db, err := New(InMemoryDB, false)
++	require.NoError(t, err)
++	defer db.Close()
++
++	// Create test table and insert sample data
++	_, err = db.Execute(`
++		CREATE TABLE users (
++			id INTEGER PRIMARY KEY,
++			name TEXT NOT NULL,
++			email TEXT UNIQUE,
++			age INTEGER
++		)
++	`)
++	require.NoError(t, err)
++
++	_, err = db.Execute(`
++		INSERT INTO users (name, email, age) VALUES 
++		('Alice', 'alice@example.com', 30),
++		('Bob', 'bob@example.com', 25)
++	`)
++	require.NoError(t, err)
++
++	// Save to file
++	_, err = db.Execute("ATTACH DATABASE ? AS disk", dbPath)
++	require.NoError(t, err)
++
++	_, err = db.Execute("CREATE TABLE disk.users AS SELECT * FROM users")
++	require.NoError(t, err)
++
++	return dbPath
++}
++
++func TestNew(t *testing.T) {
++	t.Run("successful connection", func(t *testing.T) {
++		dbPath := createTestDB(t)
++
++		db, err := New(dbPath, false)
++		require.NoError(t, err)
++		assert.NotNil(t, db)
++		assert.Equal(t, dbPath, db.Path())
++
++		err = db.Close()
++		assert.NoError(t, err)
++	})
++
++	t.Run("non-existent file", func(t *testing.T) {
++		db, err := New("/non/existent/path.db", false)
++		assert.Error(t, err)
++		assert.Nil(t, db)
++		assert.Contains(t, err.Error(), "database file does not exist")
++	})
++}
++
++func TestQuery(t *testing.T) {
++	dbPath := createTestDB(t)
++	db, err := New(dbPath, false)
++	require.NoError(t, err)
++	defer db.Close()
++
++	t.Run("select all users", func(t *testing.T) {
++		results, err := db.Query("SELECT * FROM users ORDER BY id")
++		require.NoError(t, err)
++		assert.Len(t, results, 2)
++
++		assert.Equal(t, "Alice", results[0]["name"])
++		assert.Equal(t, "alice@example.com", results[0]["email"])
++		assert.Equal(t, int64(30), results[0]["age"])
++	})
++
++	t.Run("select with parameters", func(t *testing.T) {
++		results, err := db.Query("SELECT * FROM users WHERE age > ?", 27)
++		require.NoError(t, err)
++		assert.Len(t, results, 1)
++		assert.Equal(t, "Alice", results[0]["name"])
++	})
++
++	t.Run("invalid query", func(t *testing.T) {
++		_, err := db.Query("SELECT * FROM non_existent_table")
++		assert.Error(t, err)
++	})
++}
++
++func TestExecute(t *testing.T) {
++	dbPath := createTestDB(t)
++	db, err := New(dbPath, false)
++	require.NoError(t, err)
++	defer db.Close()
++
++	t.Run("insert new user", func(t *testing.T) {
++		rowsAffected, err := db.Execute(
++			"INSERT INTO users (name, email, age) VALUES (?, ?, ?)",
++			"Charlie", "charlie@example.com", 35,
++		)
++		require.NoError(t, err)
++		assert.Equal(t, int64(1), rowsAffected)
++
++		// Verify insertion
++		results, err := db.Query("SELECT COUNT(*) as count FROM users")
++		require.NoError(t, err)
++		assert.Equal(t, int64(3), results[0]["count"])
++	})
++
++	t.Run("update user", func(t *testing.T) {
++		rowsAffected, err := db.Execute("UPDATE users SET age = ? WHERE name = ?", 31, "Alice")
++		require.NoError(t, err)
++		assert.Equal(t, int64(1), rowsAffected)
++	})
++
++	t.Run("delete user", func(t *testing.T) {
++		rowsAffected, err := db.Execute("DELETE FROM users WHERE name = ?", "Bob")
++		require.NoError(t, err)
++		assert.Equal(t, int64(1), rowsAffected)
++	})
++}
++
++func TestGetTables(t *testing.T) {
++	dbPath := createTestDB(t)
++	db, err := New(dbPath, false)
++	require.NoError(t, err)
++	defer db.Close()
++
++	tables, err := db.GetTables()
++	require.NoError(t, err)
++	assert.Contains(t, tables, "users")
++}
++
++func TestGetTableSchema(t *testing.T) {
++	dbPath := createTestDB(t)
++	db, err := New(dbPath, false)
++	require.NoError(t, err)
++	defer db.Close()
++
++	schema, err := db.GetTableSchema("users")
++	require.NoError(t, err)
++	assert.Len(t, schema, 4) // id, name, email, age
++
++	// Check first column (id)
++	assert.Equal(t, "id", schema[0]["name"])
++	assert.Contains(t, []string{"INTEGER", "INT"}, schema[0]["type"]) // SQLite may return either
++	assert.Equal(t, int64(0), schema[0]["pk"])                        // Primary key flag
++}
+diff --git a/internal/resources/schema.go b/internal/resources/schema.go
+new file mode 100644
+index 0000000..867f42e
+--- /dev/null
++++ b/internal/resources/schema.go
+@@ -0,0 +1,118 @@
++// Package resources provides MCP resources for SQLite database schema information
++package resources
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"strings"
++
++	"github.com/mark3labs/mcp-go/mcp"
++
++	"github.com/StacklokLabs/sqlite-mcp/internal/database"
++)
++
++// SchemaResources provides MCP resources for SQLite database schema information
++type SchemaResources struct {
++	db *database.DB
++}
++
++// New creates a new SchemaResources instance
++func New(db *database.DB) *SchemaResources {
++	return &SchemaResources{db: db}
++}
++
++// GetResources returns all available MCP resources
++func (*SchemaResources) GetResources() []mcp.Resource {
++	return []mcp.Resource{
++		mcp.NewResource(
++			"schema://tables",
++			"Database Tables",
++			mcp.WithResourceDescription("List of all tables in the SQLite database"),
++			mcp.WithMIMEType("application/json"),
++		),
++	}
++}
++
++// GetResourceTemplates returns all available MCP resource templates
++func (*SchemaResources) GetResourceTemplates() []mcp.ResourceTemplate {
++	return []mcp.ResourceTemplate{
++		mcp.NewResourceTemplate(
++			"schema://table/{name}",
++			"Table Schema",
++			mcp.WithTemplateDescription("Schema information for a specific table"),
++			mcp.WithTemplateMIMEType("application/json"),
++		),
++	}
++}
++
++// HandleResource handles MCP resource requests
++func (sr *SchemaResources) HandleResource(ctx context.Context, request mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
++	uri := request.Params.URI
++
++	switch {
++	case uri == "schema://tables":
++		return sr.handleTablesList(ctx)
++	case strings.HasPrefix(uri, "schema://table/"):
++		tableName := strings.TrimPrefix(uri, "schema://table/")
++		return sr.handleTableSchema(ctx, tableName)
++	default:
++		return nil, fmt.Errorf("unknown resource URI: %s", uri)
++	}
++}
++
++// handleTablesList returns a list of all tables
++func (sr *SchemaResources) handleTablesList(_ context.Context) ([]mcp.ResourceContents, error) {
++	tables, err := sr.db.GetTables()
++	if err != nil {
++		return nil, fmt.Errorf("failed to get tables: %w", err)
++	}
++
++	jsonData, err := json.MarshalIndent(tables, "", "  ")
++	if err != nil {
++		return nil, fmt.Errorf("failed to marshal tables: %w", err)
++	}
++
++	return []mcp.ResourceContents{
++		mcp.TextResourceContents{
++			URI:      "schema://tables",
++			MIMEType: "application/json",
++			Text:     string(jsonData),
++		},
++	}, nil
++}
++
++// handleTableSchema returns schema information for a specific table
++func (sr *SchemaResources) handleTableSchema(_ context.Context, tableName string) ([]mcp.ResourceContents, error) {
++	if tableName == "" {
++		return nil, fmt.Errorf("table name is required")
++	}
++
++	schema, err := sr.db.GetTableSchema(tableName)
++	if err != nil {
++		return nil, fmt.Errorf("failed to get table schema for '%s': %w", tableName, err)
++	}
++
++	if len(schema) == 0 {
++		return nil, fmt.Errorf("table '%s' not found", tableName)
++	}
++
++	// Create a more structured response
++	tableInfo := map[string]interface{}{
++		"table_name": tableName,
++		"columns":    schema,
++	}
++
++	jsonData, err := json.MarshalIndent(tableInfo, "", "  ")
++	if err != nil {
++		return nil, fmt.Errorf("failed to marshal table schema: %w", err)
++	}
++
++	return []mcp.ResourceContents{
++		mcp.TextResourceContents{
++			URI:      fmt.Sprintf("schema://table/%s", tableName),
++			MIMEType: "application/json",
++			Text:     string(jsonData),
++		},
++	}, nil
++}
+diff --git a/internal/resources/schema_test.go b/internal/resources/schema_test.go
+new file mode 100644
+index 0000000..3368e46
+--- /dev/null
++++ b/internal/resources/schema_test.go
+@@ -0,0 +1,138 @@
++package resources
++
++import (
++	"context"
++	"testing"
++
++	"github.com/mark3labs/mcp-go/mcp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"github.com/StacklokLabs/sqlite-mcp/internal/testutil"
++)
++
++func TestNew(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	sr := New(db)
++	assert.NotNil(t, sr)
++}
++
++func TestGetResources(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	sr := New(db)
++	resources := sr.GetResources()
++
++	assert.Len(t, resources, 1)
++	assert.Equal(t, "schema://tables", resources[0].URI)
++	assert.Equal(t, "Database Tables", resources[0].Name)
++}
++
++func TestGetResourceTemplates(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	sr := New(db)
++	templates := sr.GetResourceTemplates()
++
++	assert.Len(t, templates, 1)
++	assert.Equal(t, "Table Schema", templates[0].Name)
++	// URITemplate is a complex type, so we'll just check it's not nil
++	assert.NotNil(t, templates[0].URITemplate)
++}
++
++func TestHandleTablesList(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	sr := New(db)
++	ctx := context.Background()
++
++	request := mcp.ReadResourceRequest{
++		Params: mcp.ReadResourceParams{
++			URI: "schema://tables",
++		},
++	}
++
++	contents, err := sr.HandleResource(ctx, request)
++	require.NoError(t, err)
++	assert.Len(t, contents, 1)
++
++	text := testutil.GetTextResourceContents(t, contents[0])
++	assert.Contains(t, text, "users")
++	assert.Contains(t, text, "products")
++}
++
++func TestHandleTableSchema(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	sr := New(db)
++	ctx := context.Background()
++
++	t.Run("existing table", func(t *testing.T) {
++		request := mcp.ReadResourceRequest{
++			Params: mcp.ReadResourceParams{
++				URI: "schema://table/users",
++			},
++		}
++
++		contents, err := sr.HandleResource(ctx, request)
++		require.NoError(t, err)
++		assert.Len(t, contents, 1)
++
++		text := testutil.GetTextResourceContents(t, contents[0])
++		assert.Contains(t, text, "table_name")
++		assert.Contains(t, text, "users")
++		assert.Contains(t, text, "columns")
++		assert.Contains(t, text, "id")
++		assert.Contains(t, text, "name")
++		assert.Contains(t, text, "email")
++		assert.Contains(t, text, "age")
++	})
++
++	t.Run("non-existent table", func(t *testing.T) {
++		request := mcp.ReadResourceRequest{
++			Params: mcp.ReadResourceParams{
++				URI: "schema://table/non_existent",
++			},
++		}
++
++		_, err := sr.HandleResource(ctx, request)
++		assert.Error(t, err)
++		assert.Contains(t, err.Error(), "table 'non_existent' not found")
++	})
++
++	t.Run("empty table name", func(t *testing.T) {
++		request := mcp.ReadResourceRequest{
++			Params: mcp.ReadResourceParams{
++				URI: "schema://table/",
++			},
++		}
++
++		_, err := sr.HandleResource(ctx, request)
++		assert.Error(t, err)
++		assert.Contains(t, err.Error(), "table name is required")
++	})
++}
++
++func TestHandleUnknownResource(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	sr := New(db)
++	ctx := context.Background()
++
++	request := mcp.ReadResourceRequest{
++		Params: mcp.ReadResourceParams{
++			URI: "unknown://resource",
++		},
++	}
++
++	_, err := sr.HandleResource(ctx, request)
++	assert.Error(t, err)
++	assert.Contains(t, err.Error(), "unknown resource URI")
++}
+diff --git a/internal/testutil/testdb.go b/internal/testutil/testdb.go
+new file mode 100644
+index 0000000..0c932db
+--- /dev/null
++++ b/internal/testutil/testdb.go
+@@ -0,0 +1,83 @@
++// Package testutil provides common test utilities for the SQLite MCP server
++package testutil
++
++import (
++	"database/sql"
++	"path/filepath"
++	"testing"
++
++	"github.com/mark3labs/mcp-go/mcp"
++	"github.com/stretchr/testify/require"
++	_ "modernc.org/sqlite" // Pure Go SQLite driver
++
++	"github.com/StacklokLabs/sqlite-mcp/internal/database"
++)
++
++// CreateTestDB creates a test SQLite database with sample data
++func CreateTestDB(t *testing.T) *database.DB {
++	t.Helper()
++	tmpDir := t.TempDir()
++	dbPath := filepath.Join(tmpDir, "test.db")
++
++	// Create a test database with sample data directly to file
++	conn, err := sql.Open("sqlite", dbPath)
++	require.NoError(t, err)
++	defer conn.Close()
++
++	// Create test table and insert sample data
++	_, err = conn.Exec(`
++		CREATE TABLE users (
++			id INTEGER PRIMARY KEY,
++			name TEXT NOT NULL,
++			email TEXT UNIQUE,
++			age INTEGER
++		)
++	`)
++	require.NoError(t, err)
++
++	_, err = conn.Exec(`
++		INSERT INTO users (name, email, age) VALUES 
++		('Alice', 'alice@example.com', 30),
++		('Bob', 'bob@example.com', 25)
++	`)
++	require.NoError(t, err)
++
++	// Create another test table
++	_, err = conn.Exec(`
++		CREATE TABLE products (
++			id INTEGER PRIMARY KEY,
++			name TEXT NOT NULL,
++			price REAL
++		)
++	`)
++	require.NoError(t, err)
++
++	_, err = conn.Exec(`
++		INSERT INTO products (name, price) VALUES 
++		('Widget', 9.99),
++		('Gadget', 19.99)
++	`)
++	require.NoError(t, err)
++
++	// Open with our database wrapper
++	db, err := database.New(dbPath, false)
++	require.NoError(t, err)
++
++	return db
++}
++
++// GetTextContent is a helper function to extract text from MCP Content
++func GetTextContent(t *testing.T, content mcp.Content) string {
++	t.Helper()
++	textContent, ok := mcp.AsTextContent(content)
++	require.True(t, ok, "Expected TextContent")
++	return textContent.Text
++}
++
++// GetTextResourceContents is a helper function to extract text from MCP ResourceContents
++func GetTextResourceContents(t *testing.T, content mcp.ResourceContents) string {
++	t.Helper()
++	textContent, ok := mcp.AsTextResourceContents(content)
++	require.True(t, ok, "Expected TextResourceContents")
++	return textContent.Text
++}
+diff --git a/internal/tools/query.go b/internal/tools/query.go
+new file mode 100644
+index 0000000..106cbae
+--- /dev/null
++++ b/internal/tools/query.go
+@@ -0,0 +1,195 @@
++// Package tools provides MCP tools for SQLite database operations
++package tools
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"strings"
++
++	"github.com/mark3labs/mcp-go/mcp"
++
++	"github.com/StacklokLabs/sqlite-mcp/internal/database"
++)
++
++// QueryTools provides MCP tools for SQLite database operations
++type QueryTools struct {
++	db *database.DB
++}
++
++// New creates a new QueryTools instance
++func New(db *database.DB) *QueryTools {
++	return &QueryTools{db: db}
++}
++
++// GetTools returns all available MCP tools
++func (qt *QueryTools) GetTools() []mcp.Tool {
++	return []mcp.Tool{
++		qt.executeQueryTool(),
++		qt.executeStatementTool(),
++		qt.listTablesTool(),
++		qt.describeTableTool(),
++	}
++}
++
++// executeQueryTool creates the execute_query tool for SELECT operations
++func (*QueryTools) executeQueryTool() mcp.Tool {
++	return mcp.NewTool(
++		"execute_query",
++		mcp.WithDescription("Execute a SELECT query against the SQLite database"),
++		mcp.WithString("query", mcp.Required(), mcp.Description("The SQL SELECT query to execute")),
++		mcp.WithArray("parameters", mcp.Description("Optional parameters for the query"), mcp.Items(map[string]any{"type": "string"})),
++	)
++}
++
++// executeStatementTool creates the execute_statement tool for INSERT/UPDATE/DELETE operations
++func (*QueryTools) executeStatementTool() mcp.Tool {
++	return mcp.NewTool(
++		"execute_statement",
++		mcp.WithDescription("Execute an INSERT, UPDATE, or DELETE statement against the SQLite database"),
++		mcp.WithString("statement", mcp.Required(), mcp.Description("The SQL statement to execute")),
++		mcp.WithArray("parameters",
++			mcp.Description("Optional parameters for the statement"),
++			mcp.Items(map[string]any{"type": "string"})),
++	)
++}
++
++// listTablesTool creates the list_tables tool
++func (*QueryTools) listTablesTool() mcp.Tool {
++	return mcp.NewTool(
++		"list_tables",
++		mcp.WithDescription("List all tables in the SQLite database"),
++	)
++}
++
++// describeTableTool creates the describe_table tool
++func (*QueryTools) describeTableTool() mcp.Tool {
++	return mcp.NewTool(
++		"describe_table",
++		mcp.WithDescription("Get the schema information for a specific table"),
++		mcp.WithString("table_name", mcp.Required(), mcp.Description("The name of the table to describe")),
++	)
++}
++
++// HandleTool handles MCP tool calls
++func (qt *QueryTools) HandleTool(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
++	switch request.Params.Name {
++	case "execute_query":
++		return qt.handleExecuteQuery(ctx, request)
++	case "execute_statement":
++		return qt.handleExecuteStatement(ctx, request)
++	case "list_tables":
++		return qt.handleListTables(ctx, request)
++	case "describe_table":
++		return qt.handleDescribeTable(ctx, request)
++	default:
++		return mcp.NewToolResultError(fmt.Sprintf("Unknown tool: %s", request.Params.Name)), nil
++	}
++}
++
++// handleExecuteQuery handles SELECT queries
++func (qt *QueryTools) handleExecuteQuery(_ context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
++	query := mcp.ParseString(request, "query", "")
++	if query == "" {
++		return mcp.NewToolResultError("query parameter is required"), nil
++	}
++
++	// Validate that it's a SELECT query
++	trimmedQuery := strings.TrimSpace(strings.ToUpper(query))
++	if !strings.HasPrefix(trimmedQuery, "SELECT") {
++		return mcp.NewToolResultError("only SELECT queries are allowed with execute_query"), nil
++	}
++
++	// Parse parameters
++	var params []interface{}
++	if paramArray := mcp.ParseArgument(request, "parameters", nil); paramArray != nil {
++		if paramSlice, ok := paramArray.([]interface{}); ok {
++			params = paramSlice
++		}
++	}
++
++	results, err := qt.db.Query(query, params...)
++	if err != nil {
++		return mcp.NewToolResultErrorFromErr("Query execution failed", err), nil
++	}
++
++	// Format results as JSON
++	jsonData, err := json.MarshalIndent(results, "", "  ")
++	if err != nil {
++		return mcp.NewToolResultErrorFromErr("Failed to format results", err), nil
++	}
++
++	return mcp.NewToolResultText(fmt.Sprintf("Query executed successfully. Results:\n```json\n%s\n```", string(jsonData))), nil
++}
++
++// handleExecuteStatement handles INSERT/UPDATE/DELETE statements
++func (qt *QueryTools) handleExecuteStatement(_ context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
++	statement := mcp.ParseString(request, "statement", "")
++	if statement == "" {
++		return mcp.NewToolResultError("statement parameter is required"), nil
++	}
++
++	// Validate that it's not a SELECT query
++	trimmedStatement := strings.TrimSpace(strings.ToUpper(statement))
++	if strings.HasPrefix(trimmedStatement, "SELECT") {
++		return mcp.NewToolResultError("SELECT queries should use execute_query tool"), nil
++	}
++
++	// Parse parameters
++	var params []interface{}
++	if paramArray := mcp.ParseArgument(request, "parameters", nil); paramArray != nil {
++		if paramSlice, ok := paramArray.([]interface{}); ok {
++			params = paramSlice
++		}
++	}
++
++	rowsAffected, err := qt.db.Execute(statement, params...)
++	if err != nil {
++		return mcp.NewToolResultErrorFromErr("Statement execution failed", err), nil
++	}
++
++	return mcp.NewToolResultText(fmt.Sprintf("Statement executed successfully. Rows affected: %d", rowsAffected)), nil
++}
++
++// handleListTables handles listing all tables
++func (qt *QueryTools) handleListTables(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
++	tables, err := qt.db.GetTables()
++	if err != nil {
++		return mcp.NewToolResultErrorFromErr("Failed to list tables", err), nil
++	}
++
++	if len(tables) == 0 {
++		return mcp.NewToolResultText("No tables found in the database"), nil
++	}
++
++	jsonData, err := json.MarshalIndent(tables, "", "  ")
++	if err != nil {
++		return mcp.NewToolResultErrorFromErr("Failed to format table list", err), nil
++	}
++
++	return mcp.NewToolResultText(fmt.Sprintf("Tables in database:\n```json\n%s\n```", string(jsonData))), nil
++}
++
++// handleDescribeTable handles table schema description
++func (qt *QueryTools) handleDescribeTable(_ context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
++	tableName := mcp.ParseString(request, "table_name", "")
++	if tableName == "" {
++		return mcp.NewToolResultError("table_name parameter is required"), nil
++	}
++
++	schema, err := qt.db.GetTableSchema(tableName)
++	if err != nil {
++		return mcp.NewToolResultErrorFromErr(fmt.Sprintf("Failed to describe table '%s'", tableName), err), nil
++	}
++
++	if len(schema) == 0 {
++		return mcp.NewToolResultError(fmt.Sprintf("Table '%s' not found", tableName)), nil
++	}
++
++	jsonData, err := json.MarshalIndent(schema, "", "  ")
++	if err != nil {
++		return mcp.NewToolResultErrorFromErr("Failed to format schema", err), nil
++	}
++
++	return mcp.NewToolResultText(fmt.Sprintf("Schema for table '%s':\n```json\n%s\n```", tableName, string(jsonData))), nil
++}
+diff --git a/internal/tools/query_test.go b/internal/tools/query_test.go
+new file mode 100644
+index 0000000..83ba3f4
+--- /dev/null
++++ b/internal/tools/query_test.go
+@@ -0,0 +1,287 @@
++package tools
++
++import (
++	"context"
++	"testing"
++
++	"github.com/mark3labs/mcp-go/mcp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"github.com/StacklokLabs/sqlite-mcp/internal/testutil"
++)
++
++func TestNew(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	qt := New(db)
++	assert.NotNil(t, qt)
++}
++
++func TestGetTools(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	qt := New(db)
++	tools := qt.GetTools()
++
++	assert.Len(t, tools, 4)
++
++	toolNames := make([]string, len(tools))
++	for i, tool := range tools {
++		toolNames[i] = tool.Name
++	}
++
++	assert.Contains(t, toolNames, "execute_query")
++	assert.Contains(t, toolNames, "execute_statement")
++	assert.Contains(t, toolNames, "list_tables")
++	assert.Contains(t, toolNames, "describe_table")
++}
++
++func TestHandleExecuteQuery(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	qt := New(db)
++	ctx := context.Background()
++
++	t.Run("successful select query", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "execute_query",
++				Arguments: map[string]interface{}{
++					"query": "SELECT * FROM users ORDER BY id",
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++		assert.NotNil(t, result)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "Alice")
++		assert.Contains(t, text, "Bob")
++	})
++
++	t.Run("query with parameters", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "execute_query",
++				Arguments: map[string]interface{}{
++					"query":      "SELECT * FROM users WHERE age > ?",
++					"parameters": []interface{}{"27"},
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++		assert.NotNil(t, result)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "Alice")
++		assert.NotContains(t, text, "Bob")
++	})
++
++	t.Run("non-select query rejected", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "execute_query",
++				Arguments: map[string]interface{}{
++					"query": "INSERT INTO users (name, email, age) VALUES ('Charlie', 'charlie@example.com', 35)",
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "only SELECT queries are allowed")
++	})
++
++	t.Run("missing query parameter", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name:      "execute_query",
++				Arguments: map[string]interface{}{},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "query parameter is required")
++	})
++}
++
++func TestHandleExecuteStatement(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	qt := New(db)
++	ctx := context.Background()
++
++	t.Run("successful insert", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "execute_statement",
++				Arguments: map[string]interface{}{
++					"statement":  "INSERT INTO users (name, email, age) VALUES (?, ?, ?)",
++					"parameters": []interface{}{"Charlie", "charlie@example.com", "35"},
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++		assert.NotNil(t, result)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "Rows affected: 1")
++	})
++
++	t.Run("successful update", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "execute_statement",
++				Arguments: map[string]interface{}{
++					"statement":  "UPDATE users SET age = ? WHERE name = ?",
++					"parameters": []interface{}{"31", "Alice"},
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++		assert.NotNil(t, result)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "Rows affected: 1")
++	})
++
++	t.Run("select query rejected", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "execute_statement",
++				Arguments: map[string]interface{}{
++					"statement": "SELECT * FROM users",
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "SELECT queries should use execute_query tool")
++	})
++}
++
++func TestHandleListTables(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	qt := New(db)
++	ctx := context.Background()
++
++	request := mcp.CallToolRequest{
++		Params: mcp.CallToolParams{
++			Name:      "list_tables",
++			Arguments: map[string]interface{}{},
++		},
++	}
++
++	result, err := qt.HandleTool(ctx, request)
++	require.NoError(t, err)
++	assert.NotNil(t, result)
++
++	text := testutil.GetTextContent(t, result.Content[0])
++	assert.Contains(t, text, "users")
++	assert.Contains(t, text, "products")
++}
++
++func TestHandleDescribeTable(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	qt := New(db)
++	ctx := context.Background()
++
++	t.Run("existing table", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "describe_table",
++				Arguments: map[string]interface{}{
++					"table_name": "users",
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++		assert.NotNil(t, result)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "id")
++		assert.Contains(t, text, "name")
++		assert.Contains(t, text, "email")
++		assert.Contains(t, text, "age")
++	})
++
++	t.Run("non-existent table", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name: "describe_table",
++				Arguments: map[string]interface{}{
++					"table_name": "non_existent",
++				},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "Table 'non_existent' not found")
++	})
++
++	t.Run("missing table name", func(t *testing.T) {
++		request := mcp.CallToolRequest{
++			Params: mcp.CallToolParams{
++				Name:      "describe_table",
++				Arguments: map[string]interface{}{},
++			},
++		}
++
++		result, err := qt.HandleTool(ctx, request)
++		require.NoError(t, err)
++
++		text := testutil.GetTextContent(t, result.Content[0])
++		assert.Contains(t, text, "table_name parameter is required")
++	})
++}
++
++func TestHandleUnknownTool(t *testing.T) {
++	db := testutil.CreateTestDB(t)
++	defer db.Close()
++
++	qt := New(db)
++	ctx := context.Background()
++
++	request := mcp.CallToolRequest{
++		Params: mcp.CallToolParams{
++			Name:      "unknown_tool",
++			Arguments: map[string]interface{}{},
++		},
++	}
++
++	result, err := qt.HandleTool(ctx, request)
++	require.NoError(t, err)
++
++	text := testutil.GetTextContent(t, result.Content[0])
++	assert.Contains(t, text, "Unknown tool: unknown_tool")
++}
