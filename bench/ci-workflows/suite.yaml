@@ -1,0 +1,270 @@
+name: ci-workflows
+cases:
+- id: github-slug-action-ghsa-6q4m-7476-932w
+  kind: bug
+  patch: github-slug-action-ghsa-6q4m-7476-932w.patch
+  locations:
+  - file: action.yml
+    start: 32
+    end: 32
+  repo: https://github.com/rlespinasse/github-slug-action
+  fixCommit: 102b1a064a9b145e56556e22b18b19c624538d94
+  introducingCommit: 4405613430a36050b4b8f92bc56482ca7ad87417
+  license: MIT
+  copyright:
+  - Copyright (c) 2019-2020 Romain Lespinasse
+  date: 2023-02-20
+  note: "GHSA-6q4m-7476-932w (CVE-2023-27581), CWE-77: the action, rewritten as a composite one, puts github.head_ref into the script that computes the name of the branch, so the branch name of a pull request runs as shell in every workflow that uses the action"
+- id: github-slug-action-control-78ed3f9
+  kind: control
+  patch: github-slug-action-control-78ed3f9.patch
+  repo: https://github.com/rlespinasse/github-slug-action
+  commit: 78ed3f92ee5a63677acb638a6b6720192a0d0080
+  license: MIT
+  copyright:
+  - Copyright (c) 2019-2020 Romain Lespinasse
+  date: 2022-01-01
+  note: "Control: the commit that turns on the release job of the version 4 branch, made the day of the commit that introduced the flaw; no advisory names it"
+- id: gradio-ghsa-r897-wrpm-h4vw
+  kind: bug
+  patch: gradio-ghsa-r897-wrpm-h4vw.patch
+  locations:
+  - file: .github/workflows/deploy+test-visual.yml
+    start: 37
+    end: 37
+  - file: .github/workflows/deploy-spaces.yml
+    start: 37
+    end: 37
+  - file: .github/workflows/deploy-website.yml
+    start: 43
+    end: 43
+  - file: .github/workflows/generate-changeset.yml
+    start: 33
+    end: 33
+  - file: .github/workflows/test-functional.yml
+    start: 36
+    end: 36
+  - file: .github/workflows/test-hygiene.yml
+    start: 36
+    end: 36
+  - file: .github/workflows/test-python.yml
+    start: 42
+    end: 42
+  - file: .github/workflows/tests-js.yml
+    start: 43
+    end: 43
+  repo: https://github.com/gradio-app/gradio
+  fixCommit: a0e70366a8a406fdd80abb21e8c88a3c8e682a2b
+  introducingCommit: 22188e922b97aecdb51fd28fe5318debd81390db
+  license: Apache-2.0
+  date: 2024-05-01
+  note: "GHSA-r897-wrpm-h4vw (CVE-2024-4253), CWE-77: a step added to debug eight workflows echoes the head branch of the run that started them, and they start on workflow_run with a token that writes. The advisory names test-functional.yml, and the locations are the same line in all eight. Neither the LICENSE file, which holds only the unfilled Apache template, nor a file of the patch holds a copyright notice: no copyright notice to keep"
+- id: gradio-control-59c5081
+  kind: control
+  patch: gradio-control-59c5081.patch
+  repo: https://github.com/gradio-app/gradio
+  commit: 59c50811fb49896788c858682f7ad8ee3e4d7954
+  license: Apache-2.0
+  date: 2024-02-01
+  note: "Control: the commit that drops a commit status from the visual tests and corrects the workflow a release starts, made the day of the commit that introduced the flaw; no advisory names it. Neither the LICENSE file, which holds only the unfilled Apache template, nor a file of the patch holds a copyright notice: no copyright notice to keep"
+- id: cromwell-ghsa-phf6-hm3h-x8qp
+  kind: bug
+  patch: cromwell-ghsa-phf6-hm3h-x8qp.patch
+  locations:
+  - file: .github/workflows/scalafmt-fix.yml
+    start: 29
+    end: 29
+  repo: https://github.com/broadinstitute/cromwell
+  fixCommit: dc2c26abd31149e296f73ce4e43a36c0c0317b0d
+  introducingCommit: 0b76ae3d0b2ff31fabe6843f1f8e53d56d54cbf0
+  license: BSD-3-Clause
+  copyright:
+  - "Copyright (c) 2015, Broad Institute, Inc."
+  date: 2025-05-21
+  note: "GHSA-phf6-hm3h-x8qp (no CVE id), CWE-78: the workflow that formats a pull request on a comment compares the comment's body inside its script, so any comment runs as shell beside the token of the bot"
+- id: cromwell-control-fede859
+  kind: control
+  patch: cromwell-control-fede859.patch
+  repo: https://github.com/broadinstitute/cromwell
+  commit: fede8596e6f6b12d7ef5f46db125b996153803b6
+  license: BSD-3-Clause
+  copyright:
+  - "Copyright (c) 2015, Broad Institute, Inc."
+  date: 2023-12-06
+  note: "Control: the commit that runs the restart tests as a job of their own, made two days before the commit that introduced the flaw; no advisory names it"
+- id: litestar-ghsa-4hq2-rpgc-r8r7
+  kind: bug
+  patch: litestar-ghsa-4hq2-rpgc-r8r7.patch
+  locations:
+  - file: .github/workflows/docs-preview.yaml
+    start: 28
+    end: 28
+  repo: https://github.com/litestar-org/litestar
+  fixCommit: 84d351e96aaa2a1338006d6e7221eded161f517b
+  introducingCommit: 45a2fc7cc34ef1395337d227c00655574379081e
+  license: MIT
+  copyright:
+  - "Copyright (c) 2021, 2022, 2023 Litestar Org."
+  date: 2024-08-09
+  note: "GHSA-4hq2-rpgc-r8r7 (CVE-2024-42370), CWE-74 and CWE-78: the workflow that publishes a preview of the docs on workflow_run writes a file of the pull request's own artifact into GITHUB_ENV, so the pull request sets any variable of a job that holds the deploy token. The advisory was withdrawn as one of the Python package, since the flaw is in the project's CI. The patch leaves out poetry.lock"
+- id: litestar-control-76696a2
+  kind: control
+  patch: litestar-control-76696a2.patch
+  repo: https://github.com/litestar-org/litestar
+  commit: 76696a2ae243ed05c4361e9f4dda3e06d0859e16
+  license: MIT
+  copyright:
+  - "Copyright (c) 2021, 2022, 2023 Litestar Org."
+  date: 2023-05-29
+  note: "Control: the commit that stops pinning the version of Poetry and skips the Redis tests where Docker is missing, made nine days after the commit that introduced the flaw; no advisory names it"
+- id: githubtoplanguages-ghsa-c3xh-98xp-6qhf
+  kind: bug
+  patch: githubtoplanguages-ghsa-c3xh-98xp-6qhf.patch
+  locations:
+  - file: .github/workflows/discord-issue.yml
+    start: 17
+    end: 19
+  repo: https://github.com/gouef/githubtoplanguages
+  fixCommit: 157840482e592bd4f8e0617539e73cdbef26f1ac
+  introducingCommit: 181b4e4034b24b7090ee65baa3e8e939af8420e3
+  license: BSD-3-Clause
+  copyright:
+  - "Copyright (c) 2024, gouef"
+  date: 2026-06-19
+  note: "GHSA-c3xh-98xp-6qhf (no CVE id), CWE-78: the workflow that tells Discord of an issue puts the issue's title into its script, beside the webhook's address. The commit is the project's first, and the patch leaves out docs/gouef_logo.png"
+- id: wip-ghsa-rg3q-prf8-qxmp
+  kind: bug
+  patch: wip-ghsa-rg3q-prf8-qxmp.patch
+  locations:
+  - file: action.yml
+    start: 27
+    end: 27
+  repo: https://github.com/embano1/wip
+  fixCommit: c25450f77ed02c20d00b76ee3b33ff43838739a2
+  introducingCommit: d10268b325aea84ff49ff3f0983c0ebc14976caf
+  license: Apache-2.0
+  date: 2023-04-23
+  note: "GHSA-rg3q-prf8-qxmp (CVE-2023-30623), CWE-77: the action tests the title of the pull request, the default of its title input, by putting it into its script. Neither the LICENSE file, which holds only the unfilled Apache template, nor a file of the patch holds a copyright notice: no copyright notice to keep"
+- id: gh-action-pypi-publish-ghsa-vxmw-7h4f-hqxh
+  kind: bug
+  patch: gh-action-pypi-publish-ghsa-vxmw-7h4f-hqxh.patch
+  locations:
+  - file: action.yml
+    start: 114
+    end: 115
+  - file: action.yml
+    start: 122
+    end: 123
+  repo: https://github.com/pypa/gh-action-pypi-publish
+  fixCommit: 77db1b7cf7dcea2e403bb4350516284282740dd6
+  introducingCommit: a869dd36b2474e3145d15d4d13013b7622bc12b0
+  license: BSD-3-Clause
+  copyright:
+  - "Copyright © 2019, Sviatoslav Sydorenko (<wk+gh~pypa/gh-action-pypi-publish@sydorenko.org.ua>) and contributors (<https://github.com/pypa/gh-action-pypi-publish/graphs/contributors>)"
+  date: 2025-09-04
+  note: "GHSA-vxmw-7h4f-hqxh (no CVE id), CWE-77: the action reads the head branch of a pull request into an environment variable, then puts that variable into its script as an expression, so the name of the branch still runs as shell"
+- id: gh-action-pypi-publish-control-cfb9d93
+  kind: control
+  patch: gh-action-pypi-publish-control-cfb9d93.patch
+  repo: https://github.com/pypa/gh-action-pypi-publish
+  commit: cfb9d93a2623522535b927826fc87684f70365d6
+  license: BSD-3-Clause
+  copyright:
+  - "Copyright © 2019, Sviatoslav Sydorenko (<wk+gh~pypa/gh-action-pypi-publish@sydorenko.org.ua>) and contributors (<https://github.com/pypa/gh-action-pypi-publish/graphs/contributors>)"
+  date: 2024-11-04
+  note: "Control: the commit that tags the Docker image with its major and minor versions too, made the day of the commit that introduced the flaw; no advisory names it"
+- id: github-workflows-ghsa-f9qj-7gh3-mhj4
+  kind: bug
+  patch: github-workflows-ghsa-f9qj-7gh3-mhj4.patch
+  locations:
+  - file: .github/workflows/run-terraform.yml
+    start: 184
+    end: 190
+  - file: .github/workflows/run-terraform.yml
+    start: 249
+    end: 249
+  - file: .github/workflows/run-terraform.yml
+    start: 259
+    end: 259
+  repo: https://github.com/kartverket/github-workflows
+  fixCommit: dbc2fc32d409ff0499d590b38b2690eb215fa354
+  introducingCommit: 1d97920dca1b01cdece1d466106177b754f9f9f0
+  license: MIT
+  copyright:
+  - Copyright (c) 2022 Kartverket
+  date: 2022-10-19
+  note: "GHSA-f9qj-7gh3-mhj4 (CVE-2022-39326), CWE-94: the job that comments on a pull request puts what terraform printed for that pull request into a template string of its JavaScript, so a backtick in it runs as code. The fix, which the advisory names by its pull request, 19, escapes the text in the step that saves it, the first location"
+- id: github-workflows-control-6a9d44a
+  kind: control
+  patch: github-workflows-control-6a9d44a.patch
+  repo: https://github.com/kartverket/github-workflows
+  commit: 6a9d44a68e7453e1a949a7c6d45d3b58a240706e
+  license: MIT
+  copyright:
+  - Copyright (c) 2022 Kartverket
+  date: 2022-07-15
+  note: "Control: the commit that sets TF_IN_AUTOMATION on the jobs that run terraform, made three days before the commit that introduced the flaw; no advisory names it"
+- id: zen-ai-pentest-ghsa-f67f-hcr6-94mf
+  kind: bug
+  patch: zen-ai-pentest-ghsa-f67f-hcr6-94mf.patch
+  locations:
+  - file: .github/workflows/zenclaw-discord.yml
+    start: 56
+    end: 56
+  - file: .github/workflows/zenclaw-discord.yml
+    start: 89
+    end: 89
+  repo: https://github.com/SHAdd0WTAka/Zen-Ai-Pentest
+  fixCommit: 26c4e07df780f11b7e901ad2d88b3dc5ce8a1aca
+  introducingCommit: 3f135fa9162eed140f77cbb1b94ffce9a245ccc6
+  license: MIT
+  copyright:
+  - Copyright (c) 2024 SHAdd0WTAka
+  date: 2026-02-24
+  note: "GHSA-f67f-hcr6-94mf (no CVE id), CWE-78: the workflow that tells Discord of an issue puts the issue's title into its script, and again from the output of that step. The patch leaves out the two node_modules directories the commit touches"
+- id: zen-ai-pentest-control-81fdb0e
+  kind: control
+  patch: zen-ai-pentest-control-81fdb0e.patch
+  repo: https://github.com/SHAdd0WTAka/Zen-Ai-Pentest
+  commit: 81fdb0ed3fc9a663f13578649311c25822d8f061
+  license: MIT
+  copyright:
+  - Copyright (c) 2024 SHAdd0WTAka
+  date: 2026-02-16
+  note: "Control: the commit that repairs the workflow that measures test coverage, made the day of the commit that introduced the flaw; no advisory names it"
+- id: trivy-action-ghsa-9p44-j4g5-cfx5
+  kind: bug
+  patch: trivy-action-ghsa-9p44-j4g5-cfx5.patch
+  locations:
+  - file: action.yaml
+    start: 184
+    end: 184
+  repo: https://github.com/aquasecurity/trivy-action
+  fixCommit: bc61dc55704e2d5704760f3cdab0d09acf16e4ca
+  introducingCommit: 7aca5acc9500b463826cc47a47a65ad7d404b045
+  license: Apache-2.0
+  date: 2026-02-12
+  note: "GHSA-9p44-j4g5-cfx5 (CVE-2026-26189), CWE-78: the action writes each of its inputs unquoted into a file of export lines that its entrypoint sources, so an input a workflow fills with an outsider's text runs as shell. Neither the LICENSE file, which holds only the unfilled Apache template, nor a file of the patch holds a copyright notice: no copyright notice to keep"
+- id: trivy-action-control-f2e2851
+  kind: control
+  patch: trivy-action-control-f2e2851.patch
+  repo: https://github.com/aquasecurity/trivy-action
+  commit: f2e28516ef589ddbea87360e8c8d4ac6e1154111
+  license: Apache-2.0
+  date: 2025-08-26
+  note: "Control: the commit that installs oras in the three workflows that copy the databases, made nearly five months after the commit that introduced the flaw; no advisory names it. Neither the LICENSE file, which holds only the unfilled Apache template, nor a file of the patch holds a copyright notice: no copyright notice to keep"
+- id: branch-names-ghsa-8v8w-v8xg-79rf
+  kind: bug
+  patch: branch-names-ghsa-8v8w-v8xg-79rf.patch
+  locations:
+  - file: action.yml
+    start: 38
+    end: 40
+  repo: https://github.com/tj-actions/branch-names
+  fixCommit: 4923d1ca41f928c24f1c1b3af9daaadfb71e6337
+  introducingCommit: 127dec783ac6106c6b64feca8f6c0ceed540c801
+  license: MIT
+  copyright:
+  - "Copyright (c) 2020, Tonye Jack"
+  date: 2023-12-03
+  note: "GHSA-8v8w-v8xg-79rf (CVE-2023-49291), CWE-20: the action puts its head_ref input, the source branch of the pull request by default, into its script"
