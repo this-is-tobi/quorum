@@ -89,6 +89,26 @@ export class GitHubFailure extends Error {
   }
 }
 
+/** Whether a failure leaves open what GitHub did with the request: the server failed, or its answer never came. */
+function isUnanswered({ code, status }: GitHubFailure): boolean {
+  return code === 'network' || code === 'timeout' || (code === 'http' && status !== undefined && status >= 500)
+}
+
+const READS: ReadonlySet<PostStep> = new Set<PostStep>([
+  'pull request read',
+  'issue comments read',
+  'review comments read',
+  'files read',
+])
+
+/**
+ * Whether what a failed write asked may be on the pull request all the same. GitHub answers a review of many comments with a 502
+ * and still posts it, the deadline can cut a request GitHub has taken, and a reply nobody can read comes after the write.
+ */
+export function mayHaveTaken(failure: GitHubFailure): boolean {
+  return !READS.has(failure.step) && (isUnanswered(failure) || failure.code === 'deadline' || failure.code === 'unreadable')
+}
+
 /** The time the client reads: the clock its deadlines and its pacing are timers and readings of, and the wait it makes on that clock. */
 export interface GitHubTime {
   readonly clock: Clock
@@ -334,10 +354,9 @@ export function gitHubClient(options: ClientOptions): GitHubClient {
     }
   }
 
-  /** Whether GitHub may not have applied what a failed request asked: a read and an update are tried again, a creation never. */
+  /** Whether a failed request is tried again: a read and an update that got no answer are, and a creation never is, since GitHub may have applied it. */
   function retried(method: 'GET' | 'POST' | 'PATCH', failure: GitHubFailure): boolean {
-    if (method === 'POST') return false
-    return failure.code === 'network' || failure.code === 'timeout' || (failure.code === 'http' && failure.status !== undefined && failure.status >= 500)
+    return method !== 'POST' && isUnanswered(failure)
   }
 
   function announce(reason: WaitRecord['reason'], ms: number, attempted: number, of: number, failure: GitHubFailure): void {

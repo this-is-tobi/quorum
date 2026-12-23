@@ -94,6 +94,8 @@ export interface FakeGitHub {
   readonly requests: FakeRequest[]
   /** Queues replies for a route: each request to it takes the next one, in place of its own answer, and a promise holds the request until a spec settles it. */
   readonly failNext: (route: FakeRoute, ...replies: Array<FakeReply | Promise<FakeReply>>) => void
+  /** Queues replies for a route as `failNext` does, after the fake has done what each request asked: the answer is lost, and not the write. */
+  readonly loseNext: (route: FakeRoute, ...replies: FakeReply[]) => void
   /** Settles once `count` requests have arrived, so a spec that holds a reply knows it is held. */
   readonly arrived: (count: number) => Promise<void>
 }
@@ -147,6 +149,7 @@ export function fakeGitHub(state: FakeGitHubState, options: FakeGitHubOptions = 
   const { repo = 'example/project', number = 1, repositoryId = 4242, login = 'quorum-bot', linkStyle = 'repos', linkOrigin } = options
   const requests: FakeRequest[] = []
   const queued = new Map<FakeRoute, Array<FakeReply | Promise<FakeReply>>>()
+  const losing = new Map<FakeRoute, FakeReply[]>()
   let waiting: Array<{ readonly count: number, readonly resolve: () => void }> = []
   const prefixes = [`/repos/${repo}`, `/repositories/${repositoryId}`]
   const author = { login }
@@ -352,9 +355,13 @@ export function fakeGitHub(state: FakeGitHubState, options: FakeGitHubOptions = 
     waiting = waiting.filter(waiter => !arrived.includes(waiter))
     for (const waiter of arrived) waiter.resolve()
     const located = locate(request)
+    const lost = located === undefined
+      ? undefined
+      : losing.get(located.route)?.shift()
+    if (located !== undefined && lost !== undefined) answer(located, request, origin)
     const failure = located === undefined
       ? undefined
-      : queued.get(located.route)?.shift()
+      : lost ?? queued.get(located.route)?.shift()
     const reply: FakeReply = failure !== undefined
       ? await failure
       : located === undefined || (located.route !== 'issueCommentUpdate' && located.id !== number)
@@ -377,6 +384,12 @@ export function fakeGitHub(state: FakeGitHubState, options: FakeGitHubOptions = 
     failNext: (route, ...replies) => {
       queued.set(route, [
         ...queued.get(route) ?? [],
+        ...replies,
+      ])
+    },
+    loseNext: (route, ...replies) => {
+      losing.set(route, [
+        ...losing.get(route) ?? [],
         ...replies,
       ])
     },

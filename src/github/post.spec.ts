@@ -760,7 +760,10 @@ describe('a write that fails halfway', () => {
     })
     expect(stop.failure).toBeInstanceOf(GitHubFailure)
     expect(stop.failure).toMatchObject({ step: 'review', code: 'http', status: 502 })
-    expect(stoppedLines(stop)).toEqual(['quorum post stopped at the review (http 502): GitHub failed: a re-run finishes the post'])
+    expect(stoppedLines(stop)).toEqual([
+      'quorum post stopped at the review (http 502): GitHub failed: a re-run finishes the post',
+      'GitHub may have taken the review all the same: a re-run finds it and posts nothing twice',
+    ])
     expect(JSON.stringify([
       stop.message,
       stoppedLines(stop),
@@ -774,6 +777,66 @@ describe('a write that fails halfway', () => {
     expect(run.state.issueComments).toEqual([])
     expect(run.time.paused).toEqual([])
     expect(run.waits).toEqual([])
+  })
+
+  it.each<[string, FakeReply]>([
+    [
+      'a 502',
+      {
+        status: 502,
+        body: { message: 'Bad Gateway' },
+      },
+    ],
+    [
+      'a dropped connection',
+      { drop: true },
+    ],
+    [
+      'a reply of another shape',
+      { status: 200, body: {} },
+    ],
+  ])('posts nothing twice on a re-run after a review GitHub took and answered with %s', async (_name, reply) => {
+    const run = await setup()
+    run.github.loseNext('review', reply)
+    const work = workOf([
+      found(1),
+      found(2),
+    ])
+    const stop = await stopOf(run.post(work))
+    expect(stop).toMatchObject({
+      failure: { step: 'review' },
+      posted: undefined,
+    })
+    expect(stoppedLines(stop).at(-1)).toBe('GitHub may have taken the review all the same: a re-run finds it and posts nothing twice')
+    expect(run.state.reviewComments).toHaveLength(2)
+    expect(run.state.issueComments).toEqual([])
+
+    await expect(run.post(work)).resolves.toMatchObject({
+      kind: 'posted',
+      summary: 'created',
+      counts: counted(0, 0, 2, 0),
+    })
+    expect(run.state.reviews).toHaveLength(1)
+    expect(run.state.reviewComments).toHaveLength(2)
+    expect(run.state.issueComments).toHaveLength(1)
+  })
+
+  it('leaves one summary comment on a re-run after a summary GitHub took and answered with a 502', async () => {
+    const run = await setup()
+    run.github.loseNext('issueComment', { status: 502 })
+    const work = workOf([
+      found(1),
+    ])
+    const stop = await stopOf(run.post(work))
+    expect(stoppedLines(stop)).toEqual([
+      'quorum post stopped at the summary comment (http 502): GitHub failed: a re-run finishes the post',
+      'posted on 7b2e4d0 before the stop: 1 line comment in a review, 0 on its file',
+      'GitHub may have taken the summary comment all the same: a re-run finds it and posts nothing twice',
+    ])
+
+    await expect(run.post(work)).resolves.toMatchObject({ summary: 'updated', otherSummaries: 0 })
+    expect(run.state.issueComments).toHaveLength(1)
+    expect(run.state.reviewComments).toHaveLength(1)
   })
 
   it('waits a 403 retry-after, then posts', async () => {

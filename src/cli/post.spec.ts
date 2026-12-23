@@ -1473,7 +1473,7 @@ describe('quorum post', () => {
       expect(done).toEqual({
         code: EXIT.runtime,
         stdout: '',
-        stderr: `quorum post stopped at the summary comment (http 500): GitHub failed: a re-run finishes the post\nposted on ${SHORT} before the stop: 1 line comment in a review, 0 on its file\n`,
+        stderr: `quorum post stopped at the summary comment (http 500): GitHub failed: a re-run finishes the post\nposted on ${SHORT} before the stop: 1 line comment in a review, 0 on its file\nGitHub may have taken the summary comment all the same: a re-run finds it and posts nothing twice\n`,
       })
       expect(state.reviewComments).toHaveLength(1)
     })
@@ -1578,7 +1578,7 @@ describe('quorum post', () => {
       expect(await run(['result.json'])).toEqual({
         code: EXIT.runtime,
         stdout: '',
-        stderr: 'quorum post stopped at the files read (network): GitHub was not reached: a re-run finishes the post\n',
+        stderr: 'quorum post stopped at the files read (network): the connection to GitHub failed: a re-run finishes the post\n',
       })
       vi.mocked(post).mockRejectedValueOnce(new Error('a bug'))
       expect(await run(['result.json'])).toEqual({ code: EXIT.runtime, stdout: '', stderr: 'Error: a bug\n' })
