@@ -1,0 +1,44 @@
+diff --git a/.github/workflows/sync-trivy-checks.yaml b/.github/workflows/sync-trivy-checks.yaml
+index 518742c..25cf1d3 100644
+--- a/.github/workflows/sync-trivy-checks.yaml
++++ b/.github/workflows/sync-trivy-checks.yaml
+@@ -11,7 +11,10 @@ jobs:
+     runs-on: ubuntu-latest
+     steps:
+       - uses: actions/checkout@v4
+-      
++
++      - name: setup-oras
++        uses: oras-project/setup-oras@v1.2.3
++
+       - name: Login to GitHub Packages Container registry
+         uses: docker/login-action@v3
+         with:
+diff --git a/.github/workflows/sync-trivy-db.yaml b/.github/workflows/sync-trivy-db.yaml
+index ef16e42..4d748ef 100644
+--- a/.github/workflows/sync-trivy-db.yaml
++++ b/.github/workflows/sync-trivy-db.yaml
+@@ -12,6 +12,9 @@ jobs:
+     steps:
+       - uses: actions/checkout@v4
+ 
++      - name: setup-oras
++        uses: oras-project/setup-oras@v1.2.3
++
+       - name: Login to GitHub Packages Container registry
+         uses: docker/login-action@v3
+         with:
+diff --git a/.github/workflows/sync-trivy-java-db.yaml b/.github/workflows/sync-trivy-java-db.yaml
+index 53cabdb..485e786 100644
+--- a/.github/workflows/sync-trivy-java-db.yaml
++++ b/.github/workflows/sync-trivy-java-db.yaml
+@@ -12,6 +12,9 @@ jobs:
+     steps:
+       - uses: actions/checkout@v4
+ 
++      - name: setup-oras
++        uses: oras-project/setup-oras@v1.2.3
++
+       - name: Login to GitHub Packages Container registry
+         uses: docker/login-action@v3
+         with:

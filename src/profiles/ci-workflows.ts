@@ -6,7 +6,8 @@ import { REFUTATION_VOTE } from './vote.ts'
  * advisory review: text of theirs run as a script, code of theirs run with a secret or a write token. It is the one built-in profile
  * with `paths`: its research reads the files a CI system runs and no other, and a change that holds none costs no call. It fails nothing
  * (`failOn: none`), asks for 20 findings a request and keeps a finding only near a line the change adds or removes, and it is deep-frozen
- * data as the other built-in profiles are. No labelled set measures it yet: it is design intent, not measured precision.
+ * data as the other built-in profiles are. Its labelled set is `bench/ci-workflows/`, of which no figure is published yet: it is design
+ * intent, not measured precision.
  *
  * Unpinned actions and missing `permissions` are on its do-not-report list: a workflow linter finds each by code, and one on every line
  * would fill the 20. No lens sets `relatedCode`, which reads programming languages and no YAML. It lists no review rule, since

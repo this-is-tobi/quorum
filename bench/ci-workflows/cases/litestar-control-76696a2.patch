@@ -1,0 +1,105 @@
+diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
+index 8037011f..c5250f5e 100644
+--- a/.github/workflows/ci.yaml
++++ b/.github/workflows/ci.yaml
+@@ -119,7 +119,6 @@ jobs:
+       - name: Install Poetry
+         uses: snok/install-poetry@v1
+         with:
+-          version: 1.4.0
+           virtualenvs-create: true
+           virtualenvs-in-project: true
+           installer-parallel: true
+diff --git a/.github/workflows/docs.yaml b/.github/workflows/docs.yaml
+index 47823d3a..3ffcaf03 100644
+--- a/.github/workflows/docs.yaml
++++ b/.github/workflows/docs.yaml
+@@ -15,7 +15,6 @@ jobs:
+       - name: Install Poetry
+         uses: snok/install-poetry@v1
+         with:
+-          version: 1.4.0
+           virtualenvs-create: false
+           installer-parallel: true
+           virtualenvs-in-project: true
+diff --git a/.github/workflows/publish.yaml b/.github/workflows/publish.yaml
+index e5ceba61..ee5cf0f5 100644
+--- a/.github/workflows/publish.yaml
++++ b/.github/workflows/publish.yaml
+@@ -19,7 +19,6 @@ jobs:
+       - name: Install Poetry
+         uses: snok/install-poetry@v1
+         with:
+-          version: 1.4.0
+           virtualenvs-create: true
+           virtualenvs-in-project: true
+           installer-parallel: true
+@@ -44,8 +43,6 @@ jobs:
+           python-version: "3.11"
+       - name: Install Poetry
+         uses: snok/install-poetry@v1
+-        with:
+-          version: 1.4.0
+       - name: Install dependencies
+         run: poetry install --no-interaction --no-root --no-dev
+       - name: publish
+diff --git a/.github/workflows/test.yaml b/.github/workflows/test.yaml
+index 17aae3e8..ec7b7b1b 100644
+--- a/.github/workflows/test.yaml
++++ b/.github/workflows/test.yaml
+@@ -32,7 +32,6 @@ jobs:
+       - name: Install Poetry
+         uses: snok/install-poetry@v1
+         with:
+-          version: 1.4.0
+           virtualenvs-create: true
+           virtualenvs-in-project: true
+           installer-parallel: true
+diff --git a/tests/channels/test_backends.py b/tests/channels/test_backends.py
+index f0a200c1..8d4aa442 100644
+--- a/tests/channels/test_backends.py
++++ b/tests/channels/test_backends.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import asyncio
++import sys
+ from datetime import timedelta
+ from typing import AsyncGenerator, cast
+ 
+@@ -13,7 +14,10 @@ from litestar.channels.backends.memory import MemoryChannelsBackend
+ from litestar.channels.backends.redis import RedisChannelsPubSubBackend, RedisChannelsStreamBackend
+ from litestar.utils.compat import async_next
+ 
+-pytestmark = [pytest.mark.usefixtures("redis_service")]
++pytestmark = [
++    pytest.mark.usefixtures("redis_service"),
++    pytest.mark.skipif(sys.platform != "linux", reason="docker not available on this platform"),
++]
+ 
+ 
+ @pytest.fixture(
+diff --git a/tests/channels/test_plugin.py b/tests/channels/test_plugin.py
+index 0a63545c..0d2257fe 100644
+--- a/tests/channels/test_plugin.py
++++ b/tests/channels/test_plugin.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import asyncio
++import sys
+ from secrets import token_hex
+ from typing import cast
+ from unittest.mock import AsyncMock, MagicMock
+@@ -19,7 +20,10 @@ from litestar.types.asgi_types import WebSocketMode
+ 
+ from .util import get_from_stream
+ 
+-pytestmark = [pytest.mark.usefixtures("redis_service")]
++pytestmark = [
++    pytest.mark.usefixtures("redis_service"),
++    pytest.mark.skipif(sys.platform != "linux", reason="docker not available on this platform"),
++]
+ 
+ 
+ @pytest.fixture

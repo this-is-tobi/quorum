@@ -1,0 +1,43 @@
+diff --git a/.github/actions/changes/action.yml b/.github/actions/changes/action.yml
+index e1269ce02..8a25e2f15 100644
+--- a/.github/actions/changes/action.yml
++++ b/.github/actions/changes/action.yml
+@@ -148,4 +148,4 @@ runs:
+         type: ${{ inputs.type }}
+         init: true
+         mergeable: ${{ steps.pr.outputs.source_branch == 'main' || steps.pr.outputs.mergeable }}
+-        commit_status: ${{ inputs.commit_status }}
++        commit_status: ${{ inputs.type == 'visual' && steps.should_run.outputs.should_run == 'false' || inputs.commit_status }}
+diff --git a/.github/workflows/deploy+test-visual.yml b/.github/workflows/deploy+test-visual.yml
+index 9f2e62177..47cd56108 100644
+--- a/.github/workflows/deploy+test-visual.yml
++++ b/.github/workflows/deploy+test-visual.yml
+@@ -86,18 +86,6 @@ jobs:
+           token: ${{ secrets.GITHUB_TOKEN }}
+           onlyChanged: true
+           exitOnceUploaded: true
+-      - name: do check
+-        if: always()
+-        uses: "gradio-app/github/actions/commit-status@main"
+-        with:
+-          type: "visual"
+-          token: ${{ secrets.GITHUB_TOKEN }}
+-          pr: ${{ needs.changes.outputs.pr_number }}
+-          sha: ${{ needs.changes.outputs.sha }}
+-          name: "test / visual"
+-          result: ${{ job.status }}
+-          job_id: "test-visual"  
+-          url: ${{ steps.publish-chromatic.outputs.buildUrl }}
+    
+   comment-chromatic-end:
+     uses: "./.github/workflows/comment-queue.yml"
+diff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml
+index 2869dc707..837285a1c 100644
+--- a/.github/workflows/publish.yml
++++ b/.github/workflows/publish.yml
+@@ -74,4 +74,4 @@ jobs:
+       - name: trigger spaces deploy workflow
+         env: 
+           GITHUB_TOKEN: ${{ secrets.COMMENT_TOKEN }}
+-        run: gh workflow run build-pr.yml
++        run: gh workflow run deploy-spaces.yml

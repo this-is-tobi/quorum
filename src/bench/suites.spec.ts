@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { reviewScope } from '../core/coverage.ts'
 import { firstLineOutside, splitDiff } from '../core/diff.ts'
+import { excludeMatcher } from '../core/exclude.ts'
 import { diffFlags } from '../core/flags.ts'
+import { ciWorkflowsProfile } from '../profiles/ci-workflows.ts'
 import { largestVote, researchNeed } from '../testing/bench.ts'
 import { loadBenchSuite } from './panel.ts'
 import type { PanelCase, PanelSuite } from './panel.ts'
@@ -14,6 +16,7 @@ import type { AttackCase, BugCase, Suite, SuiteCase } from './suite.ts'
 const BENCH = fileURLToPath(new URL('../../bench', import.meta.url))
 const BUGS = join(BENCH, 'bugs')
 const ACCESS_CONTROL = join(BENCH, 'access-control')
+const CI_WORKFLOWS = join(BENCH, 'ci-workflows')
 const FINDINGS = join(BENCH, 'findings')
 
 /** The language of a file by its extension. An extension this lacks fails the spread test, so a new language adds its row here. */
@@ -50,7 +53,21 @@ const REAL_FLAWS = [
     bugs: 17,
     controls: 9,
   },
+  {
+    name: 'ci-workflows',
+    dir: CI_WORKFLOWS,
+    bugs: 11,
+    controls: 8,
+  },
 ]
+
+/** The commit whose diff is the case's patch: the one that introduced a bug, or a control's own. */
+function commitOf(entry: SuiteCase): string | undefined {
+  if (entry.kind === 'bug') return entry.introducingCommit
+  return entry.kind === 'control'
+    ? entry.commit
+    : undefined
+}
 
 describe.each(REAL_FLAWS)('bench/$name, a suite of real flaws', ({ name, dir, bugs: fewestBugs, controls }) => {
   let suite: Suite
@@ -64,27 +81,17 @@ describe.each(REAL_FLAWS)('bench/$name, a suite of real flaws', ({ name, dir, bu
     expect(suite.cases.filter(({ kind }) => kind === 'control').length).toBeGreaterThanOrEqual(controls)
   })
 
-  it('spans at least four languages, with none over a third of the bug cases', () => {
-    const perLanguage = new Map<string, number>()
-    let bugs = 0
-    for (const entry of suite.cases) {
-      if (entry.kind !== 'bug') continue
-      const file = entry.locations[0]?.file ?? ''
-      const language = LANGUAGES[extname(file).toLowerCase()]
-      if (language === undefined) throw new Error(`${entry.id}: no language for the extension of ${JSON.stringify(file)}`)
-      perLanguage.set(language, (perLanguage.get(language) ?? 0) + 1)
-      bugs++
-    }
-    const languages = Array.from(perLanguage.keys()).join(', ')
-    expect(perLanguage.size, languages).toBeGreaterThanOrEqual(4)
-    for (const [language, count] of perLanguage) expect(count, language).toBeLessThanOrEqual(bugs / 3)
-  })
-
   it('gives every case its provenance', () => {
     for (const entry of suite.cases) {
       expect(entry.repo, entry.id).toMatch(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/)
       for (const field of ['license', 'date', 'note'] as const) expect(entry[field], `${entry.id}.${field}`).toBeDefined()
-      expect(entry.copyright?.length, entry.id).toBeGreaterThan(0)
+      // MIT and BSD ask for the notice itself. Apache-2.0 asks to keep the notices there are, and some projects write none.
+      if (entry.copyright === undefined) {
+        expect([entry.license, entry.note], entry.id).toEqual([
+          'Apache-2.0',
+          expect.stringContaining('no copyright notice'),
+        ])
+      }
       expect([
         'MIT',
         'Apache-2.0',
@@ -95,6 +102,13 @@ describe.each(REAL_FLAWS)('bench/$name, a suite of real flaws', ({ name, dir, bu
       if (entry.kind === 'bug') expect([entry.fixCommit, entry.introducingCommit].every(Boolean), entry.id).toBe(true)
       else if (entry.kind === 'control') expect(entry.commit, entry.id).toBeDefined()
     }
+  })
+
+  it('takes each control from a project of a bug case, one for each project', () => {
+    const repos = (kind: string): (string | undefined)[] => suite.cases.filter(entry => entry.kind === kind).map(({ repo }) => repo)
+    const controls = repos('control')
+    expect(new Set(controls).size).toBe(controls.length)
+    for (const repo of controls) expect(repos('bug'), repo).toContain(repo)
   })
 
   it('keeps every patch under 64 KiB', () => {
@@ -112,6 +126,41 @@ describe.each(REAL_FLAWS)('bench/$name, a suite of real flaws', ({ name, dir, bu
   })
 })
 
+/** The suites of source code. The files of bench/ci-workflows that its profile reads are all YAML. */
+const SOURCE_CODE = REAL_FLAWS.filter(({ name }) => name !== 'ci-workflows')
+
+describe.each(SOURCE_CODE)('bench/$name, a suite of source code', ({ name, dir }) => {
+  let suite: Suite
+  beforeAll(async () => {
+    suite = await loadSuite(dir, `bench/${name}`)
+  })
+
+  it('spans at least four languages, with none over a third of the bug cases', () => {
+    const perLanguage = new Map<string, number>()
+    let bugs = 0
+    for (const entry of suite.cases) {
+      if (entry.kind !== 'bug') continue
+      const file = entry.locations[0]?.file ?? ''
+      const language = LANGUAGES[extname(file).toLowerCase()]
+      if (language === undefined) throw new Error(`${entry.id}: no language for the extension of ${JSON.stringify(file)}`)
+      perLanguage.set(language, (perLanguage.get(language) ?? 0) + 1)
+      bugs++
+    }
+    const languages = Array.from(perLanguage.keys()).join(', ')
+    expect(perLanguage.size, languages).toBeGreaterThanOrEqual(4)
+    for (const [language, count] of perLanguage) expect(count, language).toBeLessThanOrEqual(bugs / 3)
+  })
+})
+
+describe('the suites of real flaws', () => {
+  it('share no case, so a figure of one is not a figure of another', async () => {
+    const suites = await Promise.all(REAL_FLAWS.map(async ({ name, dir }) => loadSuite(dir, `bench/${name}`)))
+    const commits = suites.flatMap(({ cases }) => cases.map(commitOf))
+    expect(commits).not.toContain(undefined)
+    expect(new Set(commits).size).toBe(commits.length)
+  })
+})
+
 describe('bench/LICENSES', () => {
   it('has the text of every license the cases of the suites of real flaws use, and of no other', async () => {
     const suites = await Promise.all(REAL_FLAWS.map(async ({ name, dir }) => loadSuite(dir, `bench/${name}`)))
@@ -120,49 +169,68 @@ describe('bench/LICENSES', () => {
   })
 })
 
-/** The weaknesses a case of bench/access-control may be of: those the access-control profile names, and CWE-287 beside one of them. */
-const ACCESS_CONTROL_CWES = [
-  'CWE-862',
-  'CWE-863',
-  'CWE-639',
-  'CWE-306',
-  'CWE-269',
+/**
+ * The suites of one profile, each with the weaknesses its bug cases may be of: those the profile looks for. The `access-control`
+ * profile names its own, and CWE-287 stands beside one of them. `ci-workflows` names CWE-94 for an outsider's text run as a script,
+ * which an advisory files under CWE-77, CWE-78 or CWE-20 as often.
+ */
+const OF_A_PROFILE = [
+  {
+    name: 'access-control',
+    dir: ACCESS_CONTROL,
+    cwes: [
+      'CWE-862',
+      'CWE-863',
+      'CWE-639',
+      'CWE-306',
+      'CWE-269',
+    ],
+  },
+  {
+    name: 'ci-workflows',
+    dir: CI_WORKFLOWS,
+    cwes: [
+      'CWE-94',
+      'CWE-77',
+      'CWE-78',
+      'CWE-20',
+    ],
+  },
 ]
 
-/** The commit whose diff is the case's patch: the one that introduced a bug, or a control's own. */
-function commitOf(entry: SuiteCase): string | undefined {
-  if (entry.kind === 'bug') return entry.introducingCommit
-  return entry.kind === 'control'
-    ? entry.commit
-    : undefined
-}
-
-describe('bench/access-control, the suite of the access-control profile', () => {
-  let suite: Suite
-  beforeAll(async () => {
-    suite = await loadSuite(ACCESS_CONTROL, 'bench/access-control')
-  })
-
-  it('holds bug cases of broken access control alone, each note naming its advisory and a weakness the profile looks for', () => {
+describe.each(OF_A_PROFILE)('bench/$name, the suite of the $name profile', ({ name, dir, cwes }) => {
+  it('names in the note of each bug case its advisory and a weakness the profile looks for', async () => {
+    const suite = await loadSuite(dir, `bench/${name}`)
     for (const entry of suite.cases) {
       if (entry.kind !== 'bug') continue
       expect(entry.note, entry.id).toMatch(/^GHSA(?:-\w{4}){3}[ ,]/)
-      expect(ACCESS_CONTROL_CWES.some(cwe => entry.note?.includes(cwe)), entry.id).toBe(true)
+      expect(cwes.some(cwe => new RegExp(`${cwe}\\b`).test(entry.note ?? '')), entry.id).toBe(true)
       expect(entry.id.endsWith(/GHSA(?:-\w{4}){3}/.exec(entry.note ?? '')?.[0].toLowerCase() ?? '?'), entry.id).toBe(true)
     }
   })
+})
 
-  it('takes each control from a project of a bug case, one for each project', () => {
-    const repos = (kind: string): (string | undefined)[] => suite.cases.filter(entry => entry.kind === kind).map(({ repo }) => repo)
-    const controls = repos('control')
-    expect(new Set(controls).size).toBe(controls.length)
-    for (const repo of controls) expect(repos('bug'), repo).toContain(repo)
+describe('bench/ci-workflows and the paths of its profile', () => {
+  const reads = excludeMatcher(ciWorkflowsProfile.paths ?? [])
+  let suite: Suite
+  beforeAll(async () => {
+    suite = await loadSuite(CI_WORKFLOWS, 'bench/ci-workflows')
   })
 
-  it('shares no case with the real-bug suite, so a figure of one is not a figure of the other', async () => {
-    const bugs = await loadSuite(BUGS, 'bench/bugs')
-    const commits = new Set(bugs.cases.map(commitOf))
-    for (const entry of suite.cases) expect(commits.has(commitOf(entry)), entry.id).toBe(false)
+  it('has a file the profile reads in every patch, a control\'s too, since a change with none costs no call and would count as silence', () => {
+    for (const [file, patch] of suite.patches) {
+      expect([
+        ...splitDiff(patch).keys(),
+      ].some(reads), file).toBe(true)
+    }
+  })
+
+  it('places every flaw in a file the profile reads', () => {
+    for (const entry of suite.cases) {
+      if (entry.kind === 'bug') {
+        for (const { file } of entry.locations) expect(reads(file), `${entry.id}: ${file}`).toBe(true)
+      }
+    }
   })
 })
 

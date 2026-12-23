@@ -5,8 +5,8 @@ import { REFUTATION_VOTE } from './vote.ts'
  * Broken access control that the changed lines bring in, as an advisory review: a caller who can read or do what they should not be
  * allowed to. It is one class of what `securityProfile` looks for, asked for alone, since a missing check is a gap in the code's logic
  * and not a pattern a scanner matches. It fails nothing (`failOn: none`), asks for 20 findings a request and keeps a finding only near a
- * line the change adds or removes, and it is deep-frozen data as the other built-in profiles are. No labelled set measures it yet: it
- * is design intent, not measured precision.
+ * line the change adds or removes, and it is deep-frozen data as the other built-in profiles are. Its labelled set is
+ * `bench/access-control/`, of which no figure is published yet: it is design intent, not measured precision.
  *
  * Its `unguarded` and `exposed` lenses set `relatedCode`: the check and the route often live in another file, which a review with related
  * code on gives their votes; `restricted` judges from the finding and sets none. It lists no review rule, since `requireRule` would drop a
