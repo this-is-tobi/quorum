@@ -109,7 +109,7 @@ Judge only from the blocks you receive. Default keep=false unless genuinely conv
 
 ### The built-in profiles' templates
 
-The `code-review`, `best-practices`, `performance` and `access-control` profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) vote with the template above, as it is: one shared text, so the built-in profiles' votes are worded alike and differ by their lens's question alone. Each has a research template of its own, used as written. Each says what to look for, what a finding's quote holds and what its category means, and names no field of a finding: the findings line and the fields paragraph that follow it are quorum's, and a profile that lists rules gets the one with six fields.
+The `code-review`, `best-practices`, `performance`, `access-control` and `ci-workflows` profiles ([The built-in profiles](./40-profiles.md#the-built-in-profiles)) vote with the template above, as it is: one shared text, so the built-in profiles' votes are worded alike and differ by their lens's question alone. Each has a research template of its own, used as written. Each says what to look for, what a finding's quote holds and what its category means, and names no field of a finding: the findings line and the fields paragraph that follow it are quorum's, and a profile that lists rules gets the one with six fields.
 
 `code-review`:
 
@@ -143,7 +143,20 @@ Review this diff for broken access control and nothing else: code the change add
 Compare each entry point the diff adds with the checks its neighbours make. A finding's quote is the code that acts without the check, or the check that is wrong, and its category is its CWE id: CWE-862 for a missing check, CWE-863 for a wrong one, CWE-639 for an object reached by an id the caller controls, CWE-306 for a critical function that asks for no login, or CWE-269 for a privilege the caller can give themselves.
 ```
 
-A research request of one of these is its template, then the do-not-report paragraph with the profile's list, then the findings line, which asks for at most 20 findings, then the fields: `code-review` and `access-control` list no rule and get the five fields, `best-practices` and `performance` get the six. The list reaches the finder alone, and a vote carries no text of the profile but its lens's question and the rule its finding cites.
+`ci-workflows`:
+
+```text
+Review this diff of CI workflow files for one thing: what an outsider, someone with no write access to the repository, can make them do. An outsider opens a pull request from a fork, files an issue or writes a comment, so its title, body, branch name, commit messages, file names and code are theirs. Look for:
+- their text put into a script before the shell reads it: a `github.event` or `github.head_ref` expression in a `run` step or in a script an action takes, an Azure Pipelines `$( )` macro, a double-quoted Groovy string in a Jenkinsfile, or a line written to `$GITHUB_ENV` or `$GITHUB_PATH`
+- their code run with rights a fork's pull request lacks: a workflow on `pull_request_target`, `workflow_run`, `issue_comment` or the like that checks out the pull request, then installs, builds, tests or runs any of it
+- a secret, a write token, a deployment or a self-hosted runner that a run they can start reaches
+- an artifact, a cache or an output that a run of their code wrote and a run with more rights trusts
+- a check of who started the run, or of what they sent, that they can pass
+
+An action's own input counts as theirs when a workflow would naturally pass it such text. A finding's quote is the line that lets them in: the expression, the checkout, the download or the check, or, when another line of the change is what opens it, such as a new trigger, that line. Its category is its CWE id: CWE-94 for text run as a script, CWE-829 for their code run with those rights, CWE-200 for a secret they can read, CWE-345 for an artifact or a cache trusted without a check, or CWE-863 for a check they can pass.
+```
+
+A research request of one of these is its template, then the do-not-report paragraph with the profile's list, then the findings line, which asks for at most 20 findings, then the fields: `code-review`, `access-control` and `ci-workflows` list no rule and get the five fields, `best-practices` and `performance` get the six. The list reaches the finder alone, and a vote carries no text of the profile but its lens's question and the rule its finding cites.
 
 ## Documents
 

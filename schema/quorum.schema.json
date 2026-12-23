@@ -335,7 +335,8 @@
               "code-review",
               "best-practices",
               "performance",
-              "access-control"
+              "access-control",
+              "ci-workflows"
             ]
           },
           "failOn": {

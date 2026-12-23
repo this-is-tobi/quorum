@@ -4,6 +4,7 @@ import type { Profile } from '../core/types.ts'
 import { flagged } from '../testing/related.ts'
 import { accessControlProfile } from './access-control.ts'
 import { bestPracticesProfile } from './best-practices.ts'
+import { ciWorkflowsProfile } from './ci-workflows.ts'
 import { codeReviewProfile } from './code-review.ts'
 import { BUILT_IN, BUILT_IN_IDS, BUILT_IN_PROFILES, UNMEASURED } from './index.ts'
 import { performanceProfile } from './performance.ts'
@@ -11,19 +12,21 @@ import { securityProfile } from './security.ts'
 import { REFUTATION_VOTE } from './vote.ts'
 
 describe('the built-in profiles', () => {
-  it('lists security, code-review, best-practices, performance and access-control by their own ids, security alone measured', () => {
+  it('lists security, code-review, best-practices, performance, access-control and ci-workflows by their own ids, security alone measured', () => {
     expect(BUILT_IN_IDS).toEqual([
       'security',
       'code-review',
       'best-practices',
       'performance',
       'access-control',
+      'ci-workflows',
     ])
     expect(UNMEASURED).toEqual(new Set([
       'code-review',
       'best-practices',
       'performance',
       'access-control',
+      'ci-workflows',
     ]))
     expect(BUILT_IN.get('code-review')).toBe(codeReviewProfile)
     expect([
@@ -35,6 +38,7 @@ describe('the built-in profiles', () => {
       [bestPracticesProfile, false],
       [performanceProfile, false],
       [accessControlProfile, false],
+      [ciWorkflowsProfile, false],
     ])
     expect(Object.isFrozen(BUILT_IN_PROFILES)).toBe(true)
     expect(BUILT_IN_PROFILES.every(entry => Object.isFrozen(entry))).toBe(true)
@@ -50,6 +54,7 @@ describe('the built-in profiles', () => {
     expect(Object.isFrozen(profile!.lenses)).toBe(true)
     expect(profile!.lenses.every(lens => Object.isFrozen(lens))).toBe(true)
     expect(Object.isFrozen(profile!.policy)).toBe(true)
+    if (profile!.paths !== undefined) expect(Object.isFrozen(profile!.paths)).toBe(true)
     if (profile!.rules !== undefined) {
       expect(Object.isFrozen(profile!.rules)).toBe(true)
       expect(profile!.rules.every(rule => Object.isFrozen(rule))).toBe(true)
@@ -66,10 +71,15 @@ describe('the built-in profiles', () => {
       codeReviewProfile,
       performanceProfile,
       accessControlProfile,
+      ciWorkflowsProfile,
     ]) {
       expect(Object.hasOwn(profile, 'testCoverage')).toBe(false)
       expect(profile.lenses.some(lens => Object.hasOwn(lens, 'testCoverage'))).toBe(false)
     }
+  })
+
+  it('reads the whole change in every profile but ci-workflows, which reads the files a CI system runs', () => {
+    expect(BUILT_IN_PROFILES.filter(({ profile }) => profile.paths !== undefined).map(({ profile }) => profile.id)).toEqual(['ci-workflows'])
   })
 
   it('flags the six built-in lenses and no other', () => {
@@ -117,6 +127,11 @@ describe('the built-in profiles', () => {
       'best-practices',
       bestPracticesProfile,
       flagged(bestPracticesProfile),
+    ],
+    [
+      'ci-workflows',
+      ciWorkflowsProfile,
+      flagged(ciWorkflowsProfile),
     ],
   ])('holds %s as the flagged copy the core\'s specs of related code run on', (_id, shipped, copy) => {
     expect(shipped).toStrictEqual(copy)

@@ -52,6 +52,14 @@ The other built-in profiles ([The built-in profiles](./40-profiles.md#the-built-
 | `exposed` | Can a caller who lacks that right reach this code: does a route, a message, a job or an exported action run it on their input or on their behalf? Keep=false for code that only an operator, a test or a trusted internal caller runs. |
 | `restricted` | Is what the code gives away meant to be restricted: the data of another user, tenant or role, or an action only they may take? Keep=false for what is public by design or already belongs to the caller. |
 
+`ci-workflows`:
+
+| Lens | Question |
+| --- | --- |
+| `outsider` | Can someone with no write access to the repository choose this text or code, or start this run: through a pull request from a fork, an issue, a comment, what a run of their code left behind, or an action's input that workflows fill with any of these? Keep=false for what only a maintainer sets, such as a tag, a release, a manual run's input or a branch of the repository itself. |
+| `gains` | Does it give that person something they lack: a secret, a write token, a release, a deployment, or a self-hosted runner to run their code on? Keep=false when the workflow runs only on `pull_request` and on hosted runners, since a fork's run then has a read-only token and no secret, and when all they change is the result of their own run. |
+| `unguarded` | Is it open as the file stands? Keep=false when something in the blocks you receive already stops it: the text reaches the shell through a quoted environment variable, the checkout takes the base branch, the job waits for a maintainer to approve that exact commit, or a condition limits it to trusted people. |
+
 Every lens's vote receives the one rule its finding cites, in the `rule` block ([The citation](./60-prompts.md#the-citation)), and the `asked` lens judges by it. `absent` speaks of a test-coverage block, which a lens that sets `testCoverage` is sent in a review that reads a coverage report ([Test coverage in a lens](#test-coverage-in-a-lens)). The built-in `best-practices` profile reads test coverage and its `absent` lens alone is sent the cited file's line, in a review given an lcov report with `--lcov` ([Test coverage](./87-test-coverage.md)); in any other review, its voters judge from the diff and the other blocks they do receive, as they always did. The clause about the block is in the lens's text whatever the review reads, so the text, and with it every vote's digest, is the same with a coverage report and without, and a bench of `best-practices` before and after compares.
 
 ### Test coverage in a lens
@@ -106,7 +114,7 @@ Six built-in lenses set it, the ones whose question rests on code the diff does 
 | `access-control`'s `unguarded` | The check is often in a middleware, a policy or the code that calls this one |
 | `access-control`'s `exposed` | Whether a caller without the right reaches the code depends on the route or the caller around it |
 
-Every other lens judges from the finding and the diff, and its request is the one it always was: `impact` of `security`; `introduced` and `consequential` of `code-review`; `asked`, `absent` and `introduced` of `best-practices`; `visible` and `unmitigated` of `performance`; `restricted` of `access-control`. `absent` and `unmitigated` speak of "the other blocks" in their questions too, and stay unflagged until a suite has measured the lenses that ask.
+Every other lens judges from the finding and the diff, and its request is the one it always was: `impact` of `security`; `introduced` and `consequential` of `code-review`; `asked`, `absent` and `introduced` of `best-practices`; `visible` and `unmitigated` of `performance`; `restricted` of `access-control`; the three of `ci-workflows`, whose files are in no language related code reads. `absent` and `unmitigated` speak of "the other blocks" in their questions too, and stay unflagged until a suite has measured the lenses that ask.
 
 A config sets it on a lens as it sets `testCoverage`:
 

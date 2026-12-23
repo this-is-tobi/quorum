@@ -1077,7 +1077,12 @@ describe('a panel suite\'s fingerprint', () => {
     const resolved = asData(config.profiles[0].profile)
     const form = formOf(config).profiles[0].profile
     const kept = (resolved.documents ?? []).filter(({ kind }: { kind: string }) => kind !== 'do-not-report')
-    const left = ['testCoverage', 'doNotReport', 'maxFindings']
+    const left = [
+      'testCoverage',
+      'doNotReport',
+      'maxFindings',
+      'paths',
+    ]
     expect(Object.keys(form).toSorted()).toEqual(Object.keys(resolved).filter(key => !left.includes(key) && (key !== 'documents' || kept.length > 0)).toSorted())
     for (const key of Object.keys(form).filter(key => !['prompts', 'lenses', 'documents'].includes(key))) {
       expect(form[key], key).toEqual(resolved[key])

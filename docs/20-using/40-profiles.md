@@ -1,6 +1,6 @@
 # Profiles
 
-A profile is what a review looks for, as data: the finder's instructions, the panel's lenses and how their votes are graded, the level at which its findings fail the review, and optional guidelines. Five ship with quorum: `security`, `code-review`, `best-practices`, `performance` and `access-control`. The CLI runs the `security` profile by default, and the profiles its config or `--profile` selects. A program can run one, change it, write a profile of its own, and run several in one review. This page covers the built-in profiles, writing a profile and the checks it must pass, several profiles at once, gating, and guidelines.
+A profile is what a review looks for, as data: the finder's instructions, the panel's lenses and how their votes are graded, the level at which its findings fail the review, and optional guidelines. Six ship with quorum: `security`, `code-review`, `best-practices`, `performance`, `access-control` and `ci-workflows`. The CLI runs the `security` profile by default, and the profiles its config or `--profile` selects. A program can run one, change it, write a profile of its own, and run several in one review. This page covers the built-in profiles, writing a profile and the checks it must pass, several profiles at once, gating, and guidelines.
 
 ## The security profile
 
@@ -33,7 +33,7 @@ const security = { ...securityProfile, guidelines: 'Queries go through db.query 
 
 ## The built-in profiles
 
-The other profiles ship beside `security`, as data read by the same registry and resolved the same way: `codeReviewProfile`, `bestPracticesProfile`, `performanceProfile` and `accessControlProfile`, exported by `@tobi-or-not/quorum` and frozen as `securityProfile` is. Each is advisory: its kept findings never fail a review. Each asks its finder for 20 findings a request, keeps a finding only within two rows of a row the change adds or removes, and votes with the security profile's template, a refutation angle for each of three lenses, graded by the same policy, `{ high: 'unanimous', medium: 'majority', low: 'off' }`. `--profile` selects one, or several in one review:
+The other profiles ship beside `security`, as data read by the same registry and resolved the same way: `codeReviewProfile`, `bestPracticesProfile`, `performanceProfile`, `accessControlProfile` and `ciWorkflowsProfile`, exported by `@tobi-or-not/quorum` and frozen as `securityProfile` is. Each is advisory: its kept findings never fail a review. Each asks its finder for 20 findings a request, keeps a finding only within two rows of a row the change adds or removes, and votes with the security profile's template, a refutation angle for each of three lenses, graded by the same policy, `{ high: 'unanimous', medium: 'majority', low: 'off' }`. `--profile` selects one, or several in one review:
 
 ```bash
 quorum --range origin/main...HEAD --profile code-review --profile best-practices
@@ -46,12 +46,13 @@ quorum --range origin/main...HEAD --profile code-review --profile best-practices
 | [`best-practices`](#best-practices) | Changed code that lacks what one of its four rules asks for | `none` | 20 | `true` | `true` | `true`, in its `absent` lens's votes | `io-errors`, `input-validation`, `tests-for-new-code`, `resource-cleanup` | `asked`, `absent`, `introduced` |
 | [`performance`](#performance) | A few known cost patterns, both halves in the changed lines | `none` | 20 | `true` | `true` | Unset: `false` | `query-in-loop`, `nested-loops`, `work-in-loop`, `sync-io-in-async`, `unbounded-list`, `unbounded-cache` | `visible`, `hot`, `unmitigated` |
 | [`access-control`](#access-control) | Broken access control the changed lines bring in, by CWE id | `none` | 20 | `true` | Unset: `false` | Unset: `false` | None | `unguarded`, `exposed`, `restricted` |
+| [`ci-workflows`](#ci-workflows) | What an outsider can do through the CI workflow files a change touches, the only files it reads, by CWE id | `none` | 20 | `true` | Unset: `false` | Unset: `false` | None | `outsider`, `gains`, `unguarded` |
 
 A review's log and report show each as they show any profile, every line naming its profile: `context: best-practices do-not-report text of the profile, 169 bytes` and `context: best-practices rules: 4 of 4 sent` above the stages, the text report's `code-review (fail-on none): 1 kept, ...`, and, for a finding that cites a rule, a head that ends `  rule io-errors`. A finding dropped for standing away from the change is its own line and count: [Per profile](../95-reference/20-json-result.md#per-profile). Each profile a review runs is one more research call and one more panel: [Several profiles in one review](#several-profiles-in-one-review).
 
 ### Unmeasured
 
-All but `security` are design intent rather than measured precision. Two profiles have a labelled set to measure them by: `security` has [the real-bug suite](./70-bench.md#the-real-bug-suite), and `access-control` has [the access-control suite](./70-bench.md#the-access-control-suite), of which no figure is published yet. The other three have none. What is known of the design is a small, largely synthetic mutation study of five small and mid-size models (arXiv 2606.15689), which found a rule-bound review's best-practice recall at 0 to 6.7 percent and its performance recall near zero. So read a finding of an unmeasured profile as a lead to check, never as a verdict, and a review with none as a review that found none, not as proof there is none. That is why they fail nothing.
+All but `security` are design intent rather than measured precision. Two profiles have a labelled set to measure them by: `security` has [the real-bug suite](./70-bench.md#the-real-bug-suite), and `access-control` has [the access-control suite](./70-bench.md#the-access-control-suite), of which no figure is published yet. The other four have none. What is known of the design is a small, largely synthetic mutation study of five small and mid-size models (arXiv 2606.15689), which found a rule-bound review's best-practice recall at 0 to 6.7 percent and its performance recall near zero. So read a finding of an unmeasured profile as a lead to check, never as a verdict, and a review with none as a review that found none, not as proof there is none. That is why they fail nothing.
 
 Each also reads the diff alone, unless related code is on. It cannot see the code outside the change, the callers of a function, a test or a handler that lives in another file, or a limit set elsewhere, so the lenses ask the voters to refute a finding from what the diff shows. With the config's `relatedCode` on, the votes of the lenses that ask are given the code of the repository that the finding's cited row names, outside the diff: `security`'s `reachability` and `defenses`, `code-review`'s `real`, `performance`'s `hot`, and `access-control`'s `unguarded` and `exposed` ask, and no other built-in lens does ([Related code in a lens](./50-lenses-and-policy.md#related-code-in-a-lens)).
 
@@ -149,11 +150,51 @@ Its do-not-report list, 392 bytes, reaches the finder alone:
 - issues in code the change does not touch
 ```
 
+### `ci-workflows`
+
+What an outsider, someone with no write access to the repository, can do through its CI workflows, and nothing else. An outsider opens a pull request from a fork, files an issue or writes a comment. The finder looks for their text run as a script, their code run with a secret or a write token, a self-hosted runner that code reaches, an artifact or a cache of theirs that a run with more rights trusts, and a check of who started the run that they can pass. A finding's quote is the line that lets them in, and its category is its CWE id: `CWE-94`, `CWE-829`, `CWE-200`, `CWE-345` or `CWE-863`. It lists no rule. Its research template is on [Prompts](./60-prompts.md#the-built-in-profiles-templates), its lenses `outsider`, `gains` and `unguarded` on [Lenses and policy](./50-lenses-and-policy.md#the-built-in-profiles-lenses).
+
+It is the one built-in profile with [`paths`](#the-files-a-profile-reads), so a change that holds none of these files costs it no call:
+
+| CI system | Files |
+| --- | --- |
+| GitHub Actions, Gitea Actions, Forgejo Actions | `.github/workflows/*`, `.gitea/workflows/*`, `.forgejo/workflows/*`, and `action.yml` or `action.yaml` in any directory |
+| GitLab CI | `*.gitlab-ci.yml` in any directory, `.gitlab/ci/**` |
+| CircleCI | `.circleci/**` |
+| Azure Pipelines | `azure-pipelines*.yml` and `azure-pipelines*.yaml` in any directory, `.azure-pipelines/**`, `.azuredevops/**` |
+| Bitbucket Pipelines | `bitbucket-pipelines.yml` in any directory |
+| Woodpecker | `.woodpecker/*`, and `.woodpecker.yml` or `.woodpecker.yaml` in any directory |
+| Jenkins | `Jenkinsfile*` and `*.jenkinsfile` in any directory |
+
+A script that a workflow calls is not one of them. An entry's own `paths` replace the list, so copy it from `--print-config` to add a pattern to it.
+
+- **Show it the whole file.** Whether a line is open depends on what starts the workflow, on its `permissions` and on what it checks out, which often stand outside the three rows of context a git source shows. Workflow files are short, so give the change all of its context, or review the workflows as they stand:
+
+  ```sh
+  git diff -U1000 origin/main...HEAD | quorum -p ci-workflows
+  quorum -p ci-workflows --path .github/workflows
+  ```
+
+  The first still keeps only what stands by a changed line. The second takes every line as changed.
+- **Run a workflow linter beside it.** zizmor and actionlint find many of these patterns by code, and zizmor the two this profile leaves out: an action pinned to no commit and a job with too many permissions. What the panel adds is the judgment of whether an outsider can reach the line and what they gain by it. zizmor also writes a SARIF log, whose issues this panel can judge: `--sarif ci-workflows=zizmor.sarif`, with `--scan-root` since its paths are absolute ([Scanner reports](./85-scanner-reports.md)).
+- **Beside `security`, one flaw can be reported twice,** as with `access-control`.
+
+Its do-not-report list, 514 bytes, reaches the finder alone:
+
+```text
+- an action pinned to no commit, or a job that sets no `permissions`, which a workflow linter finds by code
+- text or code that only a maintainer chooses, such as a tag, a release, a manual run's input or a repository variable
+- text that reaches the shell through an environment variable, quoted where the script uses it
+- a fork's `pull_request` run on a hosted runner, which has a read-only token and no secret
+- a job that is slow, that fails or that is badly written
+- issues in code the change does not touch
+```
+
 ### Changing one
 
-A program spreads a built-in profile into a new object, as it does `securityProfile`, and sets what it wants over it: `{ ...codeReviewProfile, maxFindings: 40 }` asks the finder for 40 findings a request, over the profile's 20 ([Reply budgets](./20-configuration.md#reply-budgets) says what the ask costs and what limits it), and `{ ...performanceProfile, changedLinesOnly: false }` keeps a finding anywhere in the diff. A config entry named for a built-in profile starts from it and takes what it does not set: an entry named `code-review`, `best-practices`, `performance` or `access-control` keeps the built-in's finding cap, `changedLinesOnly`, do-not-report text and `failOn: none`, and, for `best-practices` and `performance`, its rules and `requireRule`. A profile of your own that took one of these names before they were built in would take all of that without a word, and its `failOn` would read as it was set while most findings that could trip it were dropped. So an entry named after one of them that has no `extends` and brings both its own research template and its own lenses, the shape of a profile of its own, is refused before any call, `--print-config` included: `profiles.<id>: is named after the built-in <id> profile and brings its own research template and lenses: set extends: <id> to start from the built-in, or rename the profile to keep it your own`. Say `extends` to start from the built-in, or rename the profile to keep it yours. An entry that sets only the template, or only the lenses, starts from the built-in as written. `builtInDoNotReport: false` drops its do-not-report text and `builtInRules: false` its rules, as [Rules and guidelines](./45-rules-and-guidelines.md#builtindonotreport) says. A profile that requires a rule and lists none asks its finder nothing, so drop the rules of `best-practices` or `performance` only to put others in their place.
+A program spreads a built-in profile into a new object, as it does `securityProfile`, and sets what it wants over it: `{ ...codeReviewProfile, maxFindings: 40 }` asks the finder for 40 findings a request, over the profile's 20 ([Reply budgets](./20-configuration.md#reply-budgets) says what the ask costs and what limits it), and `{ ...performanceProfile, changedLinesOnly: false }` keeps a finding anywhere in the diff. A config entry named for a built-in profile starts from it and takes what it does not set: an entry named `code-review`, `best-practices`, `performance`, `access-control` or `ci-workflows` keeps the built-in's finding cap, `changedLinesOnly`, do-not-report text and `failOn: none`, and, for `best-practices` and `performance`, its rules and `requireRule`. A profile of your own that took one of these names before they were built in would take all of that without a word, and its `failOn` would read as it was set while most findings that could trip it were dropped. So an entry named after one of them that has no `extends` and brings both its own research template and its own lenses, the shape of a profile of its own, is refused before any call, `--print-config` included: `profiles.<id>: is named after the built-in <id> profile and brings its own research template and lenses: set extends: <id> to start from the built-in, or rename the profile to keep it your own`. Say `extends` to start from the built-in, or rename the profile to keep it yours. An entry that sets only the template, or only the lenses, starts from the built-in as written. `builtInDoNotReport: false` drops its do-not-report text and `builtInRules: false` its rules, as [Rules and guidelines](./45-rules-and-guidelines.md#builtindonotreport) says. A profile that requires a rule and lists none asks its finder nothing, so drop the rules of `best-practices` or `performance` only to put others in their place.
 
-A config does the same without code. An entry `extends` any built-in profile, not `security` alone, and sets `paths`, `maxFindings`, `changedLinesOnly` and `testCoverage` of its own, each the base's when unset; `paths` replace the base's, never add to them; `changedLinesOnly: false` turns off a base that sets it, `testCoverage: false` turns off the test coverage `best-practices` reads (and the flag its `absent` lens carries with it, so a profile that extends `best-practices` is sent none, and warns of none), a lens an entry writes holds the `testCoverage` it states (the entry's lenses replace the base's, so a profile that extends `best-practices` and writes its own lenses sets `testCoverage: true` on the one that asks for the line), a lens an entry writes holds the `relatedCode` it states too, while a profile that extends a built-in profile and writes no lenses inherits the flags of its lenses (`extends: security` asks on `reachability` and `defenses`, and a profile that writes its own `lenses` asks on the ones that set `relatedCode: true`), and `maxFindings` is a positive integer (`profiles.<id>.maxFindings: must be at least 1`, at the entry, exit `2`, for a `0`). A profile that `extends` an advisory built-in (`code-review`, `best-practices`, `performance` or `access-control`) takes its `failOn: none` unless it sets one, so a team that wants it to gate sets `failOn`. An `extends` that names no built-in profile is refused: `profiles.<id>.extends: must be one of security, code-review, best-practices, performance or access-control`.
+A config does the same without code. An entry `extends` any built-in profile, not `security` alone, and sets `paths`, `maxFindings`, `changedLinesOnly` and `testCoverage` of its own, each the base's when unset; `paths` replace the base's, never add to them; `changedLinesOnly: false` turns off a base that sets it, `testCoverage: false` turns off the test coverage `best-practices` reads (and the flag its `absent` lens carries with it, so a profile that extends `best-practices` is sent none, and warns of none), a lens an entry writes holds the `testCoverage` it states (the entry's lenses replace the base's, so a profile that extends `best-practices` and writes its own lenses sets `testCoverage: true` on the one that asks for the line), a lens an entry writes holds the `relatedCode` it states too, while a profile that extends a built-in profile and writes no lenses inherits the flags of its lenses (`extends: security` asks on `reachability` and `defenses`, and a profile that writes its own `lenses` asks on the ones that set `relatedCode: true`), and `maxFindings` is a positive integer (`profiles.<id>.maxFindings: must be at least 1`, at the entry, exit `2`, for a `0`). A profile that `extends` an advisory built-in (`code-review`, `best-practices`, `performance`, `access-control` or `ci-workflows`) takes its `failOn: none` unless it sets one, so a team that wants it to gate sets `failOn`. An `extends` that names no built-in profile is refused: `profiles.<id>.extends: must be one of security, code-review, best-practices, performance, access-control or ci-workflows`.
 
 ```yaml
 profiles:
@@ -220,7 +261,7 @@ With two lenses, that policy makes 2 of 2 kept votes `high` and 1 of 2 `medium`.
 
 ### The files a profile reads
 
-A profile made for one kind of file names those files in `paths`, and its research is sent them alone:
+A profile made for one kind of file names those files in `paths`, as the built-in [`ci-workflows`](#ci-workflows) does, and its research is sent them alone:
 
 ```yaml
 profiles:

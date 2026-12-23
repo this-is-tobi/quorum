@@ -141,6 +141,7 @@ export type {
 export { GitError } from './git/run.ts'
 export { accessControlProfile } from './profiles/access-control.ts'
 export { bestPracticesProfile } from './profiles/best-practices.ts'
+export { ciWorkflowsProfile } from './profiles/ci-workflows.ts'
 export { codeReviewProfile } from './profiles/code-review.ts'
 export { performanceProfile } from './profiles/performance.ts'
 export { securityProfile } from './profiles/security.ts'
