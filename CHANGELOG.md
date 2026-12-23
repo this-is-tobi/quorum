@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.22.0](https://github.com/this-is-tobi/quorum/compare/v0.21.2...v0.22.0) (2026-12-23)
+
+
+### Features
+
+* add bench/access-control, 17 broken access controls and 9 controls ([4a94d9e](https://github.com/this-is-tobi/quorum/commit/4a94d9ebbb6786bbb955c79683a60cf5f8d29fda))
+* add bench/ci-workflows, 11 ways into a CI workflow and 8 controls ([bcac844](https://github.com/this-is-tobi/quorum/commit/bcac8443750410df029367d723fe7123c472d9f7))
+* add bench/llm-apps, 17 flaws around a language model and 10 controls ([f299419](https://github.com/this-is-tobi/quorum/commit/f2994195d24e2afde78c2a46818f414e245fcefc))
+* add the access-control profile ([1e7e9bc](https://github.com/this-is-tobi/quorum/commit/1e7e9bc43028506b357dc36adb59a34f9550d90b))
+* add the ci-workflows profile ([10603ed](https://github.com/this-is-tobi/quorum/commit/10603ed2435b330f2413238d7feaadce95dbddbb))
+* add the llm-apps profile ([d7691a5](https://github.com/this-is-tobi/quorum/commit/d7691a5a9164e118a92d20a416cb4262c601c14a))
+* let a profile name the files its research reads ([9d7d46f](https://github.com/this-is-tobi/quorum/commit/9d7d46fbc64d88bf6d174c0afa14d9fdfd8984f0))
+
+
+### Bug Fixes
+
+* say when GitHub may have taken a write that quorum post stopped at ([7327429](https://github.com/this-is-tobi/quorum/commit/7327429a9307a6aa5d195959cfdaf58ef7267d18))
+
 ## [0.21.2](https://github.com/this-is-tobi/quorum/compare/v0.21.1...v0.21.2) (2026-12-22)
 
 
