@@ -11,7 +11,7 @@ import { codeSpan, inertLine } from '../core/sanitize.ts'
 import { plural } from '../core/words.ts'
 import { SHORT_COMMIT } from '../report/lines.ts'
 import { SUMMARY_MARKER } from '../report/markdown.ts'
-import { MAX_PAGES, REQUEST_TIMEOUT_MS } from './client.ts'
+import { MAX_PAGES, mayHaveTaken, REQUEST_TIMEOUT_MS } from './client.ts'
 import type { FailureCode, GitHubFailure, PostStep, WaitRecord } from './client.ts'
 import type { PostCounts } from './plan.ts'
 
@@ -158,7 +158,7 @@ export function recordLines(record: PostRecord): string[] {
 function hintOf(code: Exclude<FailureCode, 'pages'>, status: number | undefined, deadlineMs: number): string {
   switch (code) {
     case 'http': return httpHint(status)
-    case 'network': return 'GitHub was not reached: a re-run finishes the post'
+    case 'network': return 'the connection to GitHub failed: a re-run finishes the post'
     case 'timeout': return `GitHub did not answer within a request's ${REQUEST_TIMEOUT_MS / 1000} seconds: a re-run finishes the post`
     case 'deadline': return `quorum post's deadline of ${durationText(deadlineMs)} passed: a re-run finishes the post`
     case 'rate-limited': return 'GitHub\'s rate limit lasted past four waits, or past the deadline: a re-run finishes the post'
@@ -176,7 +176,7 @@ function httpHint(status: number | undefined): string {
   return 'GitHub failed: a re-run finishes the post'
 }
 
-/** The lines a stopped post is printed as, each for stderr: where and why it stopped, and what it had posted, which stands. */
+/** The lines a stopped post is printed as, each for stderr: where and why it stopped, what it had posted, which stands, and whether the write it stopped at may stand too. */
 export function stoppedLines(stop: PostStopped): string[] {
   const { failure, posted } = stop
   const { code, status } = failure
@@ -194,6 +194,7 @@ export function stoppedLines(stop: PostStopped): string[] {
   if (posted !== undefined && posted.inReview + posted.onFile > 0) {
     lines.push(`posted on ${shortOf(stop.head)} before the stop: ${plural(posted.inReview, 'line comment')} in a review, ${posted.onFile} on its file`)
   }
+  if (mayHaveTaken(failure)) lines.push(`GitHub may have taken the ${failure.step} all the same: a re-run finds it and posts nothing twice`)
   return lines.map(inertLine)
 }
 

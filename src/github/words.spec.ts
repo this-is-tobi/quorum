@@ -242,11 +242,11 @@ describe('stoppedLines', () => {
     [500, 'GitHub failed: a re-run finishes the post'],
     [502, 'GitHub failed: a re-run finishes the post'],
   ])('stops on http %i with its hint', (status, hint) => {
-    expect(stopLine('review comment', 'http', status)).toEqual([`quorum post stopped at the review comment (http ${status}): ${hint}`])
+    expect(stopLine('review comment', 'http', status).at(0)).toBe(`quorum post stopped at the review comment (http ${status}): ${hint}`)
   })
 
   it.each([
-    ['network', 'GitHub was not reached: a re-run finishes the post'],
+    ['network', 'the connection to GitHub failed: a re-run finishes the post'],
     ['timeout', 'GitHub did not answer within a request\'s 60 seconds: a re-run finishes the post'],
     ['deadline', 'quorum post\'s deadline of 10m00s passed: a re-run finishes the post'],
     ['rate-limited', 'GitHub\'s rate limit lasted past four waits, or past the deadline: a re-run finishes the post'],
@@ -262,13 +262,13 @@ describe('stoppedLines', () => {
 
   it('writes the deadline in the form every duration is', () => {
     const line = (deadlineMs: number): string[] => stoppedLines(new PostStopped({
-      failure: new GitHubFailure('review', 'deadline'),
+      failure: new GitHubFailure('files read', 'deadline'),
       head: HEAD_COMMIT,
       deadlineMs,
       posted: undefined,
     }))
-    expect(line(90_000)).toEqual(['quorum post stopped at the review (deadline): quorum post\'s deadline of 1m30s passed: a re-run finishes the post'])
-    expect(line(4_300)).toEqual(['quorum post stopped at the review (deadline): quorum post\'s deadline of 4.3s passed: a re-run finishes the post'])
+    expect(line(90_000)).toEqual(['quorum post stopped at the files read (deadline): quorum post\'s deadline of 1m30s passed: a re-run finishes the post'])
+    expect(line(4_300)).toEqual(['quorum post stopped at the files read (deadline): quorum post\'s deadline of 4.3s passed: a re-run finishes the post'])
   })
 
   it.each([
@@ -281,7 +281,47 @@ describe('stoppedLines', () => {
     'file comment',
     'summary comment',
   ] as const)('names the step %s as it is', (step) => {
-    expect(stopLine(step, 'network')[0]).toBe(`quorum post stopped at the ${step} (network): GitHub was not reached: a re-run finishes the post`)
+    expect(stopLine(step, 'network')[0]).toBe(`quorum post stopped at the ${step} (network): the connection to GitHub failed: a re-run finishes the post`)
+  })
+
+  it.each([
+    ['http', 500],
+    ['http', 502],
+    ['network', undefined],
+    ['timeout', undefined],
+    ['deadline', undefined],
+    ['unreadable', undefined],
+  ] as const)('says that GitHub may have taken a write that ended on %s %s', (code, status) => {
+    for (const step of [
+      'review',
+      'review comment',
+      'file comment',
+      'summary comment',
+    ] as const) {
+      expect(stopLine(step, code, status).slice(1)).toEqual([`GitHub may have taken the ${step} all the same: a re-run finds it and posts nothing twice`])
+    }
+  })
+
+  it.each([
+    ['http', 307],
+    ['http', 400],
+    ['http', 403],
+    ['http', 422],
+    ['rate-limited', 429],
+  ] as const)('says nothing of the kind when GitHub refused the write, on %s %i', (code, status) => {
+    expect(stopLine('review', code, status)).toHaveLength(1)
+  })
+
+  it('says nothing of the kind of a read, which leaves nothing on the pull request', () => {
+    for (const step of [
+      'pull request read',
+      'issue comments read',
+      'review comments read',
+      'files read',
+    ] as const) {
+      expect(stopLine(step, 'http', 502)).toHaveLength(1)
+      expect(stopLine(step, 'network')).toHaveLength(1)
+    }
   })
 
   it('says what was posted before the stop, on a second line', () => {
@@ -294,6 +334,7 @@ describe('stoppedLines', () => {
     expect(stoppedLines(stop)).toEqual([
       'quorum post stopped at the file comment (http 502): GitHub failed: a re-run finishes the post',
       `posted on ${SHORT} before the stop: 2 line comments in a review, 1 on its file`,
+      'GitHub may have taken the file comment all the same: a re-run finds it and posts nothing twice',
     ])
   })
 
@@ -309,18 +350,17 @@ describe('stoppedLines', () => {
   })
 
   it('says nothing of a post that posted nothing', () => {
-    expect(stoppedLines(new PostStopped({
-      failure: new GitHubFailure('review', 'network'),
-      head: HEAD_COMMIT,
-      deadlineMs: DEADLINE_MS,
-      posted: undefined,
-    }))).toHaveLength(1)
-    expect(stoppedLines(new PostStopped({
-      failure: new GitHubFailure('review', 'network'),
-      head: HEAD_COMMIT,
-      deadlineMs: DEADLINE_MS,
-      posted: { inReview: 0, onFile: 0 },
-    }))).toHaveLength(1)
+    for (const posted of [
+      undefined,
+      { inReview: 0, onFile: 0 },
+    ]) {
+      expect(stoppedLines(new PostStopped({
+        failure: new GitHubFailure('review', 'http', 403),
+        head: HEAD_COMMIT,
+        deadlineMs: DEADLINE_MS,
+        posted,
+      }))).toHaveLength(1)
+    }
   })
 
   it('says a list of too many pages as the line for it, whatever step read it', () => {
@@ -449,7 +489,7 @@ describe('a text from outside', () => {
         head: HIDDEN_HEAD,
         deadlineMs: DEADLINE_MS,
         posted: { inReview: 1, onFile: 1 },
-      })).slice(1),
+      })).slice(1, 2),
     ]
     for (const text of named) {
       expect(text).toContain('4b1d0c<U+202E>')

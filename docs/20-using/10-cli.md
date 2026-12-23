@@ -839,6 +839,7 @@ stdout stays empty. Every line is on stderr, written from fixed words, numbers, 
 | `GitHub failed (http 502): trying again in 0.3s, try 2 of 4` | Before a retry | none |
 | `too many issue comments to read (over 50 pages): nothing was posted` | A list is longer than 50 pages (`issue comments`, `review comments` or `files`) | `3` |
 | `quorum post stopped at the summary comment (http 500): GitHub failed: a re-run finishes the post` | A request failed for good, then, when something was posted: `posted on 7b2e4d0 before the stop: 1 line comment in a review, 0 on its file`, which stands | `3` |
+| `GitHub may have taken the review all the same: a re-run finds it and posts nothing twice` | Last, when the stop was at a write that got no answer `quorum post` could read (an `http` status from 500 up, `network`, `timeout`, `deadline` or `unreadable`): GitHub sometimes fails to answer a write it has made, so look at the pull request, or run the post again | `3` |
 | `interrupted` | The signal aborted, as a review's does | `130` |
 
 The four counts are the same everywhere, in one order: the line comments of the review, the findings already posted, the comments on a file (a finding about a file, about line 0 or about a line GitHub cannot comment on) and the findings left in the summary alone, whether a filter, the cap, a file the pull request does not list or GitHub's refusal put them there.
@@ -853,7 +854,7 @@ A stop names the step, `pull request read`, `issue comments read`, `review comme
 | `http 422` | `GitHub did not take it as sent` |
 | `http 3xx` | `a redirect, which quorum post does not follow: check the API URL` |
 | any other `http` status | `GitHub failed: a re-run finishes the post` |
-| `network` | `GitHub was not reached: a re-run finishes the post` |
+| `network` | `the connection to GitHub failed: a re-run finishes the post` |
 | `timeout` | `GitHub did not answer within a request's 60 seconds: a re-run finishes the post` |
 | `deadline` | `quorum post's deadline of 10m00s passed: a re-run finishes the post` |
 | `rate-limited` | `GitHub's rate limit lasted past four waits, or past the deadline: a re-run finishes the post` |
