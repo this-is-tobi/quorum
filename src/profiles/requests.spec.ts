@@ -7,6 +7,7 @@ import { rulesBlock } from '../core/rules.ts'
 import type { Profile } from '../core/types.ts'
 import { accessControlProfile } from './access-control.ts'
 import { bestPracticesProfile } from './best-practices.ts'
+import { ciWorkflowsProfile } from './ci-workflows.ts'
 import { codeReviewProfile } from './code-review.ts'
 import { performanceProfile } from './performance.ts'
 import { securityProfile } from './security.ts'
@@ -26,12 +27,40 @@ const USERS_DIFF = [
   '',
 ].join('\n')
 
-/** The finding each profile's finder lists on `USERS_DIFF`: one, at line 3, in the category and under the rule its profile defines. */
+/** The change `ci-workflows` reviews, since it reads no source file: line 7 of the workflow runs an issue's title as a script. */
+const TRIAGE_DIFF = [
+  'diff --git a/.github/workflows/triage.yml b/.github/workflows/triage.yml',
+  '--- a/.github/workflows/triage.yml',
+  '+++ b/.github/workflows/triage.yml',
+  '@@ -4,3 +4,4 @@ on:',
+  ' jobs:',
+  '   triage:',
+  '     steps:',
+  `+    - run: echo "\${{ github.event.issue.title }}"`,
+  '',
+].join('\n')
+
+/** The finding every finder but `ci-workflows`'s lists on `USERS_DIFF`, at line 3. */
+const LOOP = {
+  file: 'src/users.js',
+  line: 3,
+  quote: 'for (const id of ids) out.push(await db.one(id))',
+  summary: 'one call per id',
+} as const
+
+/** The one finding each profile's finder lists, in the category and under the rule its profile defines. */
 const REPORTED = {
-  'code-review': { category: 'data' },
-  'best-practices': { category: 'error-handling', rule: 'io-errors' },
-  performance: { category: 'perf', rule: 'query-in-loop' },
-  'access-control': { category: 'CWE-639' },
+  'code-review': { ...LOOP, category: 'data' },
+  'best-practices': { ...LOOP, category: 'error-handling', rule: 'io-errors' },
+  performance: { ...LOOP, category: 'perf', rule: 'query-in-loop' },
+  'access-control': { ...LOOP, category: 'CWE-639' },
+  'ci-workflows': {
+    file: '.github/workflows/triage.yml',
+    line: 7,
+    quote: `echo "\${{ github.event.issue.title }}"`,
+    summary: 'the title of an issue runs as a script',
+    category: 'CWE-94',
+  },
 } as const
 
 const isVote = (request: CompletionRequest): boolean => request.output.name === 'panel_vote'
@@ -99,16 +128,12 @@ async function reviewed(profiles: readonly Profile[], diff: string, listed: (sys
   return { requests, keys }
 }
 
-/** A review of `USERS_DIFF` by one new profile alone. */
+/** A review by one new profile alone, of the change that holds the finding its finder lists. */
 async function reviewedAlone(profile: Profile): Promise<{ readonly requests: CompletionRequest[], readonly keys: string[] }> {
-  const reported = REPORTED[profile.id as keyof typeof REPORTED]
-  return reviewed([profile], USERS_DIFF, () => ({
-    file: 'src/users.js',
-    line: 3,
-    quote: 'for (const id of ids) out.push(await db.one(id))',
-    summary: 'one call per id',
-    ...reported,
-  }))
+  const diff = profile === ciWorkflowsProfile
+    ? TRIAGE_DIFF
+    : USERS_DIFF
+  return reviewed([profile], diff, () => REPORTED[profile.id as keyof typeof REPORTED])
 }
 
 const NEW_PROFILES: ReadonlyArray<[string, Profile, string, string]> = [
@@ -135,6 +160,12 @@ const NEW_PROFILES: ReadonlyArray<[string, Profile, string, string]> = [
     accessControlProfile,
     FINDING_FIELDS,
     '1010ae25a2999e9977bd0293159e5361864c266fbf40f898794810031e0e7c45',
+  ],
+  [
+    ciWorkflowsProfile.id,
+    ciWorkflowsProfile,
+    FINDING_FIELDS,
+    '45ac724059d7e036d4498f8cf067c524b075ab1387dad80f8c226bb4976ec616',
   ],
 ]
 
@@ -211,6 +242,7 @@ describe('the requests of the built-in profiles', () => {
         bestPracticesProfile,
         performanceProfile,
         accessControlProfile,
+        ciWorkflowsProfile,
       ],
       pinned,
       (system) => {
@@ -225,6 +257,8 @@ describe('the requests of the built-in profiles', () => {
     const research = requests.find(request => !isVote(request) && request.system.startsWith(securityProfile.prompts.research))
     const reachability = requests.find(request => isVote(request) && request.system.includes('Refutation angle: reachability.'))
     expect(research?.system).toContain('List at most 50 findings, the most serious first.')
+    // The change holds no file a CI system runs, so ci-workflows asks nothing of it.
+    expect(requests.filter(request => !isVote(request))).toHaveLength(5)
     expect(keys).toContain(keyOf('research', '9332a0a8136fce260d587532024e35f86770b01eca89c4fbf8f5467d327ea63f', research!))
     expect(keys).toContain(keyOf('vote', 'fe469cddd24059068c2f23e261a56dce57d0d262ba03bb18040463909015542d', reachability!))
   })
