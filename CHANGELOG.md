@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/this-is-tobi/quorum/compare/v0.22.0...v0.22.1) (2027-01-02)
+
+
+### Dependencies
+
+* **deps:** update dependency @modelcontextprotocol/server to v2.6.0 ([969bd49](https://github.com/this-is-tobi/quorum/commit/969bd498225017d1c6be8691edb9e9b8dd367b69))
+
 ## [0.22.0](https://github.com/this-is-tobi/quorum/compare/v0.21.2...v0.22.0) (2026-12-23)
 
 
